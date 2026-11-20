@@ -9,6 +9,7 @@ advances, so a test expresses "this, then that" without matching stale output.
 """
 
 import json
+import struct
 import os
 import re
 import shlex
@@ -64,6 +65,31 @@ for _c, _q in {"_": "minus", "+": "equal", "<": "comma", ">": "dot",
     _KEYS[_c] = (True, _q)
 
 
+_SYMS = None
+
+
+def elf_symbols():
+    """Symbol name -> address of the kernel under test (nm on its ELF)."""
+    global _SYMS
+    if _SYMS is None:
+        out = subprocess.run(["nm", os.path.join(BUILD, "booleos.elf")],
+                             capture_output=True, text=True, check=True).stdout
+        _SYMS = {}
+        for line in out.splitlines():
+            p = line.split()
+            if len(p) == 3:
+                _SYMS[p[2]] = int(p[0], 16)
+    return _SYMS
+
+
+def process_h_sizes():
+    """PROCESS_MAX and PROCESS_NAME_MAX from kernel/process.h."""
+    with open(os.path.join(ROOT, "kernel", "process.h")) as f:
+        text = f.read()
+    return (int(re.search(r"#define PROCESS_MAX (\d+)", text).group(1)),
+            int(re.search(r"#define PROCESS_NAME_MAX (\d+)", text).group(1)))
+
+
 def make_disk_template():
     """A pristine 32 MB FAT16 disk (tools/make_disk.sh), built once per run.
     Tests never touch the developer's build/ (nor its disk.img). TEST_DISK=<img> uses
@@ -98,6 +124,9 @@ class Vm:
         self.cursor = 0          # serial read cursor (byte offset)
         self.last_screen = None
         self.cmdline = None
+        self.t_start = None
+        self.timeline = []       # (seconds since start, serial line), see track()
+        self._tl_off = 0
 
     # ── lifecycle ────────────────────────────────────────────────
 
@@ -140,6 +169,7 @@ class Vm:
                 "-object", "filter-dump,id=f0,netdev=n0,file=%s" % self.pcap_path]
         args += shlex.split(os.environ.get("QEMU_EXTRA", ""))
         self.cmdline = " ".join(shlex.quote(a) for a in args)
+        self.t_start = time.monotonic()
         with open(os.path.join(self.dir, "cmdline.txt"), "w") as f:
             f.write(self.cmdline + "\n")
         self._stderr = open(os.path.join(self.dir, "qemu.stderr"), "wb")
@@ -224,7 +254,31 @@ class Vm:
         except FileNotFoundError:
             return ""
 
+    def track(self):
+        """Records the arrival time of every complete serial line not seen
+        yet (resolution: the 50 ms poll of the waits, which call this).
+        Saved by write_timeline(), to see where the time of a slow run went."""
+        data = self.serial()
+        end = data.rfind("\n", self._tl_off)
+        if end < 0 or self.t_start is None:
+            return
+        now = time.monotonic() - self.t_start
+        for line in data[self._tl_off:end].split("\n"):
+            self.timeline.append((now, line.rstrip("\r")))
+        self._tl_off = end + 1
+
+    def write_timeline(self, path, since=0.0):
+        self.track()
+        with open(path, "w", encoding="latin-1") as f:
+            prev = None
+            for t, line in self.timeline:
+                if t < since:
+                    continue
+                f.write("%8.2f %+6.2f  %s\n" % (t, 0.0 if prev is None else t - prev, line))
+                prev = t
+
     def _alive_check(self):
+        self.track()
         if self.proc is not None and self.proc.poll() is not None:
             raise TestFailure("QEMU exited unexpectedly (code %d)" % self.proc.returncode)
 
@@ -272,6 +326,76 @@ class Vm:
             rows.append("".join(chr(b) if 32 <= b < 127 else " " for b in row).rstrip())
         self.last_screen = "\n".join(rows)
         return self.last_screen
+
+    # ── state dump (for slow or hung runs) ───────────────────────
+
+    def hmp(self, command):
+        return self._qmp_cmd("human-monitor-command", **{"command-line": command})
+
+    def read_u32(self, addr, signed=False):
+        path = os.path.join(self.dir, ".mem.bin")
+        self._qmp_cmd("pmemsave", val=addr, size=4, filename=path)
+        with open(path, "rb") as f:
+            data = f.read()
+        os.remove(path)
+        return struct.unpack("<i" if signed else "<I", data)[0]
+
+    def dump_state(self, out_dir):
+        """Writes state.txt to out_dir with the VM as it is now: HMP `info
+        status`, `info registers`, `info pic`, the timer tick count, the ATA
+        wait globals and the process table (read from guest memory with the
+        symbol addresses of the ELF under test). Best effort: a part that
+        cannot be read is reported as such, never raises."""
+        os.makedirs(out_dir, exist_ok=True)
+        parts = []
+        for cmd in ("info status", "info registers", "info pic"):
+            try:
+                parts.append("== %s\n%s" % (cmd, self.hmp(cmd).rstrip()))
+            except Exception as e:  # noqa: BLE001
+                parts.append("== %s\n(failed: %s)" % (cmd, e))
+        try:
+            parts.append("== kernel state\n" + "\n".join(self._kernel_state()))
+        except Exception as e:  # noqa: BLE001
+            parts.append("== kernel state\n(failed: %s)" % e)
+        with open(os.path.join(out_dir, "state.txt"), "w") as f:
+            f.write("\n\n".join(parts) + "\n")
+
+    def _kernel_state(self):
+        syms = elf_symbols()
+        lines = []
+        for name, signed in (("ticks", False), ("g_ata_busy", True), ("g_irq_fired", True),
+                             ("g_irq_waiter", False), ("g_gate_waiter_count", False)):
+            if name in syms:
+                v = self.read_u32(syms[name], signed)
+                lines.append("%s = %s" % (name, ("0x%08x" % v) if name == "g_irq_waiter" else v))
+        if "process_table" not in syms:
+            lines.append("process_table: symbol not found")
+            return lines
+        pmax, name_max = process_h_sizes()
+        # process_t (kernel/process.h): pid, name[NAME_MAX], then 16 32-bit
+        # fields: state entry arg esp stack stack_size cr3 user_stack
+        # user_esp wake_tick ticks_run runs cwd_cluster stdin_redirect
+        # stdout_redirect waiting_for_pid. Update here if the struct changes.
+        size = 4 + name_max + 16 * 4
+        path = os.path.join(self.dir, ".ptab.bin")
+        self._qmp_cmd("pmemsave", val=syms["process_table"], size=size * pmax, filename=path)
+        with open(path, "rb") as f:
+            tab = f.read()
+        os.remove(path)
+        states = ["UNUSED", "READY", "RUNNING", "SLEEPING", "BLOCKED", "ZOMBIE"]
+        base = syms["process_table"]
+        for i in range(pmax):
+            e = tab[i * size:(i + 1) * size]
+            pid = struct.unpack("<I", e[:4])[0]
+            name = e[4:4 + name_max].split(b"\0")[0].decode("latin-1")
+            f = struct.unpack("<16I", e[4 + name_max:])
+            if f[0] == 0:
+                continue
+            st = states[f[0]] if f[0] < len(states) else str(f[0])
+            lines.append("slot %2d @0x%08x pid %-3d %-10s %-8s esp=0x%08x wake_tick=%d "
+                         "ticks_run=%d runs=%d waiting_for=%d"
+                         % (i, base + i * size, pid, name, st, f[3], f[9], f[10], f[11], f[15]))
+        return lines
 
     def red_cells(self):
         """Cells with a red background (the crash handler paints its banner

@@ -1,27 +1,152 @@
 """`run selftest` in the shell: every test passes. The shell has no bare
 `selftest` command; programs are started with `run <name>`, which does not
-wait, so the summary line is the synchronization point."""
+wait, so the summary line is the synchronization point.
 
-from qemu_driver import booted_vm, TestFailure
+With RUNS=N it boots N fresh VMs and runs the selftest once in each, to hunt
+rare stalls. A run is SLOW when it takes more than SLOW_FACTOR x the median
+of the runs before it (FIRST_SLOW_S until MIN_SAMPLES runs exist), or never
+finishes within LIMIT_S. The moment a run crosses that line, while the VM is
+still stuck, the harness saves the state (HMP info status/registers/pic,
+ticks, ATA wait globals, process table) to <case dir>/slow_<n>/state.txt,
+then keeps waiting up to LIMIT_S and saves serial.log, screen.txt, the
+[ATA] IRQ timeout lines and timeline.txt (arrival time of each serial line,
+50 ms resolution) there too. summary.txt has the time distribution."""
+
+import os
+import re
+import shutil
+import statistics
+import time
+
+from qemu_driver import booted_vm, TestFailure, Timeout, TEST_DIR
 
 ORDER = 2
 EXPECTED_TOTAL = 34   # docs/testing.md; bump when a selftest is added
-# Wall-clock limit for the whole run. Under plain TCG it takes ~6 s; the
-# idle-loop lost wakeup (fixed, docs/scheduler.md "Idle loop") made it ~120 s.
+# Wall-clock limit for one run. Under plain TCG it takes ~6 s; the idle-loop
+# lost wakeup (fixed, docs/scheduler.md "Idle loop") made it ~120 s.
 LIMIT_S = 60
+SLOW_FACTOR = 2.0
+MIN_SAMPLES = 5
+FIRST_SLOW_S = 12.0   # 2 x the ~6 s measured, until there is a median
+
+SUMMARY_RE = r"Selftest: (\d+)/(\d+) passed"
+ATA_TIMEOUT_RE = r"\[ATA\] IRQ timeout[^\n]*|\[ATA\] channel reset[^\n]*"
+
+
+def one_run(ctx, n, threshold, base):
+    """Returns (seconds or None, problems, slow_dir or None)."""
+    problems = []
+    slow_dir = None
+    with booted_vm(ctx, subdir="run") as vm:
+        start = vm.cursor
+        vm.type_line("run selftest")
+        t0 = time.monotonic()
+        m = None
+        try:
+            m = vm.wait_serial(SUMMARY_RE, threshold)
+        except Timeout:
+            # Slow: dump now, while it is still stuck, then wait for the rest.
+            slow_dir = os.path.join(base, "slow_%d" % n)
+            vm.dump_state(slow_dir)
+            with open(os.path.join(slow_dir, "dumped_at.txt"), "w") as f:
+                f.write("state dumped %.1f s after Enter (threshold %.1f s)\n"
+                        % (time.monotonic() - t0, threshold))
+            try:
+                m = vm.wait_serial(SUMMARY_RE, max(0.1, LIMIT_S - (time.monotonic() - t0)))
+            except Timeout:
+                problems.append("no summary within %d s" % LIMIT_S)
+                vm.dump_state(os.path.join(slow_dir, "at_limit"))
+        dt = time.monotonic() - t0 if m else None
+        out = vm.serial()[start:]
+        fails = [l.strip() for l in out.splitlines() if "[FAIL]" in l]
+        if fails:
+            problems.append("%d FAIL line(s), first: %s" % (len(fails), fails[0]))
+        if m:
+            passed, total = int(m.group(1)), int(m.group(2))
+            if passed != total or total != EXPECTED_TOTAL:
+                problems.append("Selftest: %d/%d, expected %d/%d"
+                                % (passed, total, EXPECTED_TOTAL, EXPECTED_TOTAL))
+        if slow_dir:
+            vm.screen_text_safe()
+            with open(os.path.join(slow_dir, "serial.log"), "w", encoding="latin-1") as f:
+                f.write(vm.serial())
+            with open(os.path.join(slow_dir, "screen.txt"), "w") as f:
+                f.write((vm.last_screen or "") + "\n")
+            # time of arrival of each serial line from the Enter on
+            # (seconds since QEMU started, delta to the previous line)
+            vm.write_timeline(os.path.join(slow_dir, "timeline.txt"), since=t0 - vm.t_start)
+            ata = re.findall(ATA_TIMEOUT_RE, vm.serial())
+            with open(os.path.join(slow_dir, "ata_timeouts.txt"), "w") as f:
+                f.write("\n".join(ata) + ("\n" if ata else "(none)\n"))
+            with open(os.path.join(slow_dir, "result.txt"), "w") as f:
+                f.write("run %d: %s; problems: %s\n"
+                        % (n, "%.1f s" % dt if dt else "did not finish", problems or "none"))
+        elif dt is not None and not os.path.exists(os.path.join(base, "baseline_timeline.txt")):
+            # the first normal run: what a timeline.txt of a slow run is compared with
+            vm.write_timeline(os.path.join(base, "baseline_timeline.txt"), since=t0 - vm.t_start)
+    return dt, problems, slow_dir
 
 
 def run(ctx):
-    with booted_vm(ctx) as vm:
-        start = vm.cursor
-        vm.type_line("run selftest")
-        m = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", LIMIT_S)
-        out = vm.serial()[start:m.end()]
-        fails = [l for l in out.splitlines() if "[FAIL]" in l]
-        passed, total = int(m.group(1)), int(m.group(2))
-        ctx.note("Selftest: %d/%d passed" % (passed, total))
-        if fails:
-            raise TestFailure("%d FAIL line(s), first: %s" % (len(fails), fails[0].strip()))
-        if passed != total or total != EXPECTED_TOTAL:
-            raise TestFailure("Selftest: %d/%d, expected %d/%d"
-                              % (passed, total, EXPECTED_TOTAL, EXPECTED_TOTAL))
+    runs = ctx.runs or 1
+    base = os.path.join(TEST_DIR, ctx.name)
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base, exist_ok=True)
+    times, bad, slow = [], [], []
+    for n in range(1, runs + 1):
+        if len(times) >= MIN_SAMPLES:
+            threshold = SLOW_FACTOR * statistics.median(times)
+        else:
+            threshold = FIRST_SLOW_S
+        threshold = min(threshold, LIMIT_S)
+        dt, problems, slow_dir = one_run(ctx, n, threshold, base)
+        if dt is not None:
+            times.append(dt)
+        if problems:
+            bad.append((n, problems))
+        if slow_dir:
+            ata = open(os.path.join(slow_dir, "ata_timeouts.txt")).read().strip()
+            slow.append((n, dt, ata))
+            ctx.note("run %d SLOW: %s (threshold %.1f s), ATA timeouts: %s"
+                     % (n, "%.1f s" % dt if dt else "did not finish", threshold,
+                        ata.replace("\n", "; ")))
+        if problems:
+            ctx.note("run %d: %s" % (n, "; ".join(problems)))
+        elif runs > 1 and n % 25 == 0:
+            ctx.note("%d/%d runs done, median so far %.2f s" % (n, runs, statistics.median(times)))
+
+    summary = summarize(times, runs, slow, bad)
+    with open(os.path.join(base, "summary.txt"), "w") as f:
+        f.write(summary + "\n")
+    for line in summary.splitlines():
+        ctx.note(line)
+    if bad:
+        raise TestFailure("%d/%d run(s) failed, first: run %d: %s"
+                          % (len(bad), runs, bad[0][0], "; ".join(bad[0][1])))
+
+
+def summarize(times, runs, slow, bad):
+    if not times:
+        return "no run finished"
+    ts = sorted(times)
+
+    def pct(p):
+        return ts[min(len(ts) - 1, int(round(p / 100.0 * (len(ts) - 1))))]
+
+    lines = ["Selftest: %d/%d passed" % (EXPECTED_TOTAL, EXPECTED_TOTAL) if runs == 1 and not bad
+             else "%d runs, %d finished, %d slow, %d failed" % (runs, len(times), len(slow), len(bad))]
+    if runs > 1:
+        lines.append("time (s): min %.2f  median %.2f  p90 %.2f  p99 %.2f  max %.2f"
+                     % (ts[0], statistics.median(ts), pct(90), pct(99), ts[-1]))
+        edges = [5, 6, 7, 8, 10, 15, 30, 60]
+        hist, lo = [], 0
+        for e in edges:
+            c = sum(1 for t in ts if lo <= t < e)
+            if c:
+                hist.append("%g-%gs: %d" % (lo, e, c))
+            lo = e
+        c = sum(1 for t in ts if t >= edges[-1])
+        if c:
+            hist.append(">=%gs: %d" % (edges[-1], c))
+        lines.append("histogram: " + ", ".join(hist))
+    return "\n".join(lines)

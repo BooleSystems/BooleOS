@@ -450,7 +450,7 @@ about 4 times in 10.
 | Case | What it checks |
 |---|---|
 | `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` and `[NET] ARP: 10.0.2.2 is at` lines. A boot without the disk is only reported here (that is `boot_flake`'s job). |
-| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. It takes ~6 s; the 60 s limit catches a return of the ~120 s idle-loop bug. |
+| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. It takes ~6 s; the 60 s limit catches a return of the ~120 s idle-loop bug. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
 | `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then, informative only: kills `selftest` with Ctrl+C after `[PASS] file create` and reports how `Heap` and `Mem PMM` moved. It reproduces the 44-byte heap item of `docs/TODO.md` every time (229344 to 229300 B, PMM unchanged). |
 | `net_arp` | parses `net.pcap` (plain pcap, read by hand): exactly one who-has 10.0.2.2 from 10.0.2.15, the gateway's reply, and exactly one reply from 10.0.2.15 to 02:00:00:00:00:99 (the responder answering the boot self-test's synthetic request). It waits for the `ARP responder: reply sent` line, never for a fixed time. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
@@ -459,6 +459,36 @@ about 4 times in 10.
 A boot hit by the known "no disk" is retried (up to 3 boots, each retry
 printed) by `selftest` and `pmm_leak`, so the probe bug does not hide what
 those cases test. `boot_flake` is the case that measures it.
+
+### Hunting rare stalls: `make test CASE=selftest RUNS=200`
+
+A run is slow when it takes more than 2x the median of the runs before it
+(12 s until 5 runs exist), or does not finish within 60 s. When a run
+crosses that line, the harness dumps the VM state right then, while it is
+still stuck, into `build-test/test/selftest/slow_<n>/`:
+
+- `state.txt`: HMP `info status`, `info registers` (EIP, EFLAGS, `HLT=`),
+  `info pic`, then the kernel state read from guest memory with the symbol
+  addresses of the ELF under test: `ticks`, the ATA wait globals
+  (`g_ata_busy`, `g_irq_fired`, `g_irq_waiter`, `g_gate_waiter_count`) and
+  every used slot of `process_table` (state, saved ESP, wake tick, runs).
+  The table layout is decoded in `Vm._kernel_state()` from
+  `kernel/process.h`; update it if `process_t` changes.
+- `dumped_at.txt`, then, once the run ends or hits the limit, `serial.log`,
+  `screen.txt`, `result.txt`, `ata_timeouts.txt` (the `[ATA] IRQ timeout`
+  and channel reset lines, to tell a lost disk IRQ from anything else) and
+  `timeline.txt`: every serial line from the Enter on, with the time it
+  arrived and the gap since the previous line (50 ms resolution, the poll
+  period of the waits). A run that never finishes gets a second dump in
+  `at_limit/`.
+
+The first normal run leaves `baseline_timeline.txt` next to them, so a slow
+run's gaps can be compared line by line (`sort -k2 -g -r timeline.txt`
+lists the biggest gaps). `summary.txt` in the case directory has the time
+distribution (min, median, p90, p99, max, histogram). Slow runs alone do
+not fail the case; a `[FAIL]`, a wrong count or a run that never finishes
+does. Every run of the case deletes the case directory first: copy the
+`slow_<n>/` directories somewhere else before running it again.
 
 ### Artifacts
 

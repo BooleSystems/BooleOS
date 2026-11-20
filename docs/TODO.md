@@ -35,8 +35,13 @@ Measured by the headless harness (`make test`, docs/testing.md), 2026-11-20:
   240 s headless, stopping at a different test each time (3, 7, 27, 28, 30).
   The idle-loop lost wakeup only cost a tick per wait (the PIT always runs),
   so it does not explain a run that stops for good. After the fix: 0 hangs in
-  20 runs without the trace, plus every `make test` since, selftest 5.8-6.5 s,
-  except one run of 15.0 s (log not kept). Not proven gone. If it shows
+  20 runs without the trace, then 0 in 200 and 0 in 60 more (`make test
+  CASE=selftest RUNS=N`, 2026-11-20), every run finished. Not proven gone.
+  The ~15 s runs seen meanwhile (13 of 200, 5 of 60; median 6.07 s) are host
+  disk latency, not the guest: the timeline shows every disk test ~2x slower
+  instead of one stall, no `[ATA] IRQ timeout` appears, and with the disk
+  image on tmpfs instead of btrfs the selftest takes 1.30-1.56 s with 0 slow
+  runs in 60 (each guest FLUSH is an fdatasync on the host). If it shows
   again: the `selftest` case keeps serial.log and screen.txt; also dump
   `info registers`, `info pic` and `process_table` over QMP at that moment.
   `ata_wait_irq()` now times out instead of blocking forever, so a lost ATA
