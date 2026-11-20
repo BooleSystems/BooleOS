@@ -107,33 +107,12 @@ static uint8_t  g_lba_sel   = 0;    /* 0xE0=master LBA, 0xF0=slave LBA */
 static volatile int  g_irq_fired  = 0;
 static process_t    *g_irq_waiter = 0;
 
-/* TEMP-DEBUG(ata-wait): serial-only trace of every IRQ wait, to find the
-   lost wakeup measured by the headless harness (docs/TODO.md). Per wait:
-   the operation, the IRQs that arrived between outb(CMD) and the wait,
-   whether g_irq_fired was already set on entry, the tick on entry and on
-   exit, and the IRQs during the wait. An entry line with no exit line is a
-   wait that never returned. Remove all TEMP-DEBUG(ata-wait) lines once the
-   cause is fixed. */
-static volatile uint32_t g_wdbg_irqs   = 0;   /* ATA IRQs since boot */
-static uint32_t          g_wdbg_at_cmd = 0;   /* g_wdbg_irqs at the last outb(CMD) */
-static char              g_wdbg_op     = '?'; /* R(ead) W(rite) F(lush) */
-static volatile uint32_t g_wdbg_irq_tick = 0; /* tick of the last ATA IRQ */
-static void wdbg_s(const char *s) { while (*s) serial_putchar(*s++); }
-static void wdbg_u(uint32_t v) {
-    char b[11]; int i = 10; b[i] = 0;
-    do { b[--i] = (char)('0' + v % 10); v /= 10; } while (v);
-    wdbg_s(b + i);
-}
-#define WDBG_CMD(op) do { g_wdbg_op = (op); g_wdbg_at_cmd = g_wdbg_irqs; } while (0)
-
 /* Short by design: just acknowledges the drive's IRQ line and flips
    the waiter (if any) back to READY. Never touches the scheduler or
    does a context switch, so it can't race with one being in progress. */
 static void ata_irq_handler(uint32_t int_no) {
     (void)int_no;
     (void)inb(g_base + REG_STATUS);   /* reading Status clears the drive's IRQ line */
-    g_wdbg_irqs++;   /* TEMP-DEBUG(ata-wait) */
-    g_wdbg_irq_tick = timer_get_ticks();   /* TEMP-DEBUG(ata-wait) */
     g_irq_fired = 1;
     if (g_irq_waiter) {
         /* only wake it if it's still the same blocked wait we set up —
@@ -162,31 +141,16 @@ static void ata_irq_init(int channel) {
 
    Race-free by construction: the "did it already fire?" check and
    the "go to sleep" transition happen in the same irq_save/irq_restore
-   section,
-   so an IRQ that arrives early (before we decided to block) is never
-   missed — we just see the flag already set and skip blocking. */
+   section, so an IRQ that arrives early (before we decided to block) is
+   never missed: we just see the flag already set and skip blocking. */
 static void ata_wait_irq(void) {
     process_t *self = process_current();
     if (!self) return;
-
-    /* TEMP-DEBUG(ata-wait): entry snapshot */
-    uint32_t wd_t0 = timer_get_ticks();
-    uint32_t wd_c0 = g_wdbg_irqs;
-    int wd_pre = g_irq_fired;
-    char wd_op = g_wdbg_op;
-    wdbg_s("[ATAW] > "); serial_putchar(wd_op);
-    wdbg_s(" t0="); wdbg_u(wd_t0);
-    wdbg_s(" irqs_since_cmd="); wdbg_u(wd_c0 - g_wdbg_at_cmd);
-    wdbg_s(" pre="); wdbg_u((uint32_t)wd_pre); wdbg_s("\n");
 
     uint32_t flags = irq_save();
     if (g_irq_fired) {
         g_irq_fired = 0;
         irq_restore(flags);
-        /* TEMP-DEBUG(ata-wait) */
-        wdbg_s("[ATAW] < "); serial_putchar(wd_op); wdbg_s(" t1="); wdbg_u(timer_get_ticks());
-        wdbg_s(" dt="); wdbg_u(timer_get_ticks() - wd_t0); wdbg_s(" irqs_during=");
-        wdbg_u(g_wdbg_irqs - wd_c0); wdbg_s(" fast\n");
         return;
     }
     g_irq_waiter = self;
@@ -195,12 +159,6 @@ static void ata_wait_irq(void) {
 
     scheduler_block_current();   /* resumes once ata_irq_handler wakes us */
     g_irq_fired = 0;             /* consume it for the next operation */
-
-    /* TEMP-DEBUG(ata-wait): exit */
-    wdbg_s("[ATAW] < "); serial_putchar(wd_op); wdbg_s(" t1="); wdbg_u(timer_get_ticks());
-    wdbg_s(" dt="); wdbg_u(timer_get_ticks() - wd_t0); wdbg_s(" irqs_during=");
-    wdbg_u(g_wdbg_irqs - wd_c0); wdbg_s(" irq_at="); wdbg_u(g_wdbg_irq_tick);
-    wdbg_s(" blocked\n");
 }
 
 /* ── exclusion gate ───────────────────────────────────────────
@@ -406,7 +364,6 @@ int ata_read_sector(uint32_t lba, void *buf) {
     /* Discard whatever g_irq_fired held from a PREVIOUS command, before
        issuing this one (see the comment on g_irq_fired for why before). */
     g_irq_fired = 0;
-    WDBG_CMD('R');   /* TEMP-DEBUG(ata-wait) */
     outb(g_base + REG_CMD,        CMD_READ);
 
     /* READ SECTORS asserts an IRQ once the sector is ready (BSY=0,
@@ -443,7 +400,6 @@ int ata_write_sector(uint32_t lba, const void *buf) {
     outb(g_base + REG_LBA_MID,    (uint8_t)(lba >> 8));
     outb(g_base + REG_LBA_HI,     (uint8_t)(lba >> 16));
     g_irq_fired = 0;   /* before the outb: see the comment on g_irq_fired */
-    WDBG_CMD('W');   /* TEMP-DEBUG(ata-wait) */
     outb(g_base + REG_CMD,        CMD_WRITE);
     ata_delay();
 
@@ -475,7 +431,6 @@ int ata_write_sector(uint32_t lba, const void *buf) {
        mean the data is gone, so this is NOT propagated as a write
        failure. */
     g_irq_fired = 0;   /* before the outb: see the comment on g_irq_fired */
-    WDBG_CMD('F');   /* TEMP-DEBUG(ata-wait) */
     outb(g_base + REG_CMD, CMD_FLUSH);
     if (process_current()) {
         ata_wait_irq();
