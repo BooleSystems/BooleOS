@@ -354,9 +354,23 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     console_puts(msg(MSG_BOOT_SHELL_STARTED));
     console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
 
+    /* Idle loop. Halt only when nothing is READY, and decide that with
+       interrupts OFF: an IRQ that wakes a process (the ATA completion, the
+       keyboard, a timer sleeper) can land at any point while interrupts are
+       on, including right after a process blocked and switched back here.
+       Checked with interrupts on, such a wakeup was missed and the CPU sat
+       in hlt until the next PIT tick (10 ms per disk wait, ~120 s per
+       headless selftest; docs/scheduler.md, "Idle loop"). "sti; hlt" must
+       stay one asm statement with nothing in between: sti only lets
+       interrupts in after the NEXT instruction, so an IRQ pending from the
+       check on is taken by the hlt itself and wakes it, never lost. */
     for (;;) {
         scheduler_run_once();
-        __asm__ volatile ("sti; hlt");
+        __asm__ volatile ("cli" ::: "memory");
+        if (scheduler_has_ready())
+            __asm__ volatile ("sti" ::: "memory");
+        else
+            __asm__ volatile ("sti; hlt" ::: "memory");
     }
 
 hang:

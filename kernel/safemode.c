@@ -32,13 +32,19 @@ static safemode_reason_t g_reason;
 
 // ── small helpers ────────────────────────────────────────────────────
 
-// Blocks until a key is available. Interrupts are on, so hlt wakes on the
-// keyboard IRQ (or the timer).
+// Blocks until a key is available; hlt wakes on the keyboard IRQ (or the
+// timer). The check runs with interrupts off and "sti; hlt" is one asm
+// statement, so a key that arrives between the check and the hlt wakes the hlt
+// instead of waiting for the next timer tick (docs/scheduler.md, "Idle loop").
 static int read_key(void) {
     for (;;) {
+        __asm__ volatile ("cli" ::: "memory");
         int c = input_poll_key();
-        if (c != -1) return c;
-        __asm__ volatile ("hlt");
+        if (c != -1) {
+            __asm__ volatile ("sti" ::: "memory");
+            return c;
+        }
+        __asm__ volatile ("sti; hlt" ::: "memory");
     }
 }
 

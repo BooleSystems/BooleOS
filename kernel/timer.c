@@ -48,11 +48,17 @@ uint32_t timer_get_ticks(void) {
     return ticks;
 }
 
+/* Check with interrupts off, then "sti; hlt" as one statement, so the tick
+   that ends the sleep cannot land between the check and the hlt and add a
+   whole extra tick (docs/scheduler.md, "Idle loop"). */
 void timer_sleep(uint32_t ms) {
     uint32_t end = ticks + (ms * tick_freq / 1000);
-    while (ticks < end) {
-        __asm__ volatile ("hlt");
+    for (;;) {
+        __asm__ volatile ("cli" ::: "memory");
+        if (ticks >= end) break;
+        __asm__ volatile ("sti; hlt" ::: "memory");
     }
+    __asm__ volatile ("sti" ::: "memory");
 }
 
 static inline uint8_t pit_inb(uint16_t port) {

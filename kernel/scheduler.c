@@ -50,14 +50,32 @@ void scheduler_tick(uint32_t tick) {
     process_wake_sleepers(tick);
 }
 
-void scheduler_run_once(void) {
-    if (!scheduler_ready)
-        return;
+/* The one place that decides which process runs next: the first READY slot
+   after the last one that ran (round-robin). Returns its index, or -1. Both
+   scheduler_run_once() and scheduler_has_ready() go through it, so the idle
+   loop's "is anything runnable?" can never disagree with what run_once()
+   would pick. */
+static int pick_next(void) {
     for (uint32_t scanned = 0; scanned < PROCESS_MAX; scanned++) {
         uint32_t index = (current_index + 1 + scanned) % PROCESS_MAX;
         process_t *process = process_at(index);
-        if (!process || process->state != PROCESS_READY)
-            continue;
+        if (process && process->state == PROCESS_READY)
+            return (int)index;
+    }
+    return -1;
+}
+
+int scheduler_has_ready(void) {
+    return scheduler_ready && pick_next() >= 0;
+}
+
+void scheduler_run_once(void) {
+    if (!scheduler_ready)
+        return;
+    int next = pick_next();
+    if (next >= 0) {
+        uint32_t index = (uint32_t)next;
+        process_t *process = process_at(index);
         current_index = index;
         process_set_current(process);
         process->state = PROCESS_RUNNING;
@@ -68,7 +86,6 @@ void scheduler_run_once(void) {
         if (process->state == PROCESS_RUNNING)
             process->state = PROCESS_READY;
         process_set_current(0);
-        return;
     }
 }
 

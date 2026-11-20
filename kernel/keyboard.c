@@ -112,9 +112,16 @@ void keyboard_init(void) {
     pic_unmask_irq(1);
 }
 
+/* Check with interrupts off, then "sti; hlt" as one statement: a key that
+   arrives between the check and the hlt wakes it (docs/scheduler.md,
+   "Idle loop"). */
 char keyboard_getchar(void) {
-    while (kb_head == kb_tail)
-        __asm__ volatile ("hlt");
+    for (;;) {
+        __asm__ volatile ("cli" ::: "memory");
+        if (kb_head != kb_tail) break;
+        __asm__ volatile ("sti; hlt" ::: "memory");
+    }
+    __asm__ volatile ("sti" ::: "memory");
     char c = kb_buffer[kb_tail];
     kb_tail = (kb_tail + 1) % KB_BUFFER_SIZE;
     return c;
