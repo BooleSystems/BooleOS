@@ -21,11 +21,12 @@ Working on `0.24.0-nightly` (`BOOLEOS_PHASE` stays `23` until Phase 24 closes).
 ### Test harness (2026-11-20)
 
 `cd tools && make test` validates headless (docs/testing.md); it builds into
-`build-test/` and never touches `build/`. Its first runs found two ATA bugs,
-both in docs/TODO.md ("Measured by the headless harness"): the selftest takes
-~143 s headless and sometimes hangs (lost-wakeup suspect in `ata.c`, being
-worked on before 24-C), and the probe "no disk" now reproduces (~3-20% of
-boots). 24-B's ARP is validated in QEMU by the `net_arp` case (one who-has).
+`build-test/` and never touches `build/`. Its first runs found the idle-loop
+lost wakeup (fixed: docs/scheduler.md "Idle loop", selftest ~120 s -> ~6 s)
+and added a timeout + channel reset to `ata_wait_irq()` (docs/filesystem.md).
+Still open in docs/TODO.md: the probe "no disk" (~3% of boots) and the
+selftest hangs seen only before the idle-loop fix. 24-B's ARP is validated
+in QEMU by the `net_arp` case (one who-has).
 
 ### In progress: 0.24.0 / 24-B (ARP)
 

@@ -387,13 +387,14 @@ make test-fast                    # -icount mode: fast, NOT faithful (below)
 Output:
 
 ```
-PASS  boot_ok          4.8s
-XFAIL selftest        65.4s  Timeout: serial: no match for 'Selftest: (\\d+)/(\\d+) passed' within 60s
-PASS  pmm_leak        68.0s
+PASS  boot_ok          4.9s
+PASS  selftest        11.4s
+PASS  pmm_leak        67.8s
 PASS  net_arp          4.9s
-XFAIL boot_flake     109.8s  TestFailure: 1/30 boots without a disk (see .../build-test/test/boot_flake/fail_*)
+PASS  ata_timeout     11.0s
+XFAIL boot_flake     109.1s  TestFailure: 2/30 boots without a disk (see .../build-test/test/boot_flake/fail_*)
 
-Summary: 3 passed, 0 failed, 2 xfail, 0 xpass (5 cases, 252.8s total)
+Summary: 5 passed, 0 failed, 1 xfail, 0 xpass (6 cases, ~210s total)
 ```
 
 The exit code is non-zero if any case is FAIL or XPASS.
@@ -422,33 +423,37 @@ dependencies (`docs/setup.md`). Environment knobs:
 `make test` runs the same machine as `make run` (plain TCG, `-display none`
 instead of SDL). `make test-fast` adds `-icount shift=auto,sleep=off`: guest
 time then advances by instruction count and jumps straight to the next timer
-deadline whenever the CPU halts. The selftest takes about 2 s that way
-instead of about 143 s, but this mode is **not faithful**. It hides any bug
-where the guest misses an event and only gets going again on a timer. The
-ATA lost wakeup in `docs/TODO.md` is one of those, and in fast mode it does
-not show at all. Use `test-fast` while iterating, never as the "done"
-check. The cases whose known failure the fast mode hides set
-`XFAIL_FAST = False`, so they report a plain PASS/FAIL there instead of XPASS.
+deadline whenever the CPU halts, so idle time costs nothing. This mode is
+**not faithful**: it hides any bug where the guest misses an event and only
+gets going again on a timer. The idle-loop lost wakeup fixed in 0.24.0
+(docs/scheduler.md, "Idle loop") was one of those: it made the selftest take
+~120 s under `make test` and ~2 s under `make test-fast`, where it did not
+show at all. Use `test-fast` while iterating, never as the "done" check. A
+case whose known failure the fast mode hides sets `XFAIL_FAST = False`, so it
+reports a plain PASS/FAIL there instead of XPASS.
 
 ### Known failures (XFAIL / XPASS)
 
 A case with `XFAIL = "<reason, docs/TODO.md item>"` is a known failure. When
 it fails it reports XFAIL and does not fail the run. When it passes it
 reports **XPASS and fails the run**, so somebody removes the mark once the
-bug is fixed. Today:
+bug is fixed (that is how `selftest` lost its mark after the idle-loop fix).
 
-- `selftest`: the ATA lost wakeup makes it take ~143 s (and sometimes never
-  finish); the case allows 60 s.
-- `boot_flake`: the intermittent "no disk" of the ATA probe.
+For an intermittent bug a clean run proves nothing, so a case can set
+`XFAIL_STRICT = False`: a clean run then reports PASS with a note, never
+XPASS. Today the only known failure is `boot_flake` (the intermittent "no
+disk" of the ATA probe), non-strict: at its ~3% rate, 30 clean boots happen
+about 4 times in 10.
 
 ### The cases
 
 | Case | What it checks |
 |---|---|
 | `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` and `[NET] ARP: 10.0.2.2 is at` lines. A boot without the disk is only reported here (that is `boot_flake`'s job). |
-| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. |
+| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. It takes ~6 s; the 60 s limit catches a return of the ~120 s idle-loop bug. |
 | `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then, informative only: kills `selftest` with Ctrl+C after `[PASS] file create` and reports how `Heap` and `Mem PMM` moved. It reproduces the 44-byte heap item of `docs/TODO.md` every time (229344 to 229300 B, PMM unchanged). |
 | `net_arp` | parses `net.pcap` (plain pcap, read by hand): exactly one who-has 10.0.2.2 from 10.0.2.15, the gateway's reply, and exactly one reply from 10.0.2.15 to 02:00:00:00:00:99 (the responder answering the boot self-test's synthetic request). It waits for the `ARP responder: reply sent` line, never for a fixed time. |
+| `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
 | `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATADBG]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case (XFAIL today); with an explicit `RUNS=` it is informative only. |
 
 A boot hit by the known "no disk" is retried (up to 3 boots, each retry
@@ -467,7 +472,7 @@ case fails, `screen.txt` (the last decoded 80x25 screen) and `failure.txt`
 
 A case is `tools/test/cases/<name>.py` with a `run(ctx)` function. It fails
 by raising (`TestFailure`, `AssertionError`, anything). Module attributes:
-`ORDER` (run order), `XFAIL`, `XFAIL_FAST`. `ctx.runs` is the `RUNS=` value
+`ORDER` (run order), `XFAIL`, `XFAIL_FAST`, `XFAIL_STRICT`. `ctx.runs` is the `RUNS=` value
 (0 when not given), `ctx.note(text)` prints an informative line.
 
 ```python

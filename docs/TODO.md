@@ -30,40 +30,25 @@ Known, intermittent, NOT blocking any phase:
 
 Measured by the headless harness (`make test`, docs/testing.md), 2026-11-20:
 
-- TODO: ATA lost wakeup. Headless (`-display none`), `run selftest` takes
-  ~143 s instead of a few seconds, advancing in steps of ~2.7 s (2.7, 5.4,
-  10.7, 28 s between tests), and in about 1 run of 3 it never finishes (240 s
-  limit). Same timeline on v0.23.0, so not a Phase 24 regression. Experiments,
-  N=3 each: plain TCG 143 s (1 hang), `-accel kvm` 146 s (1 hang), a QMP
-  `pmemsave` every 50 ms (keeps QEMU's main loop awake) 143 s (1 hang), no
-  effect, so not QEMU's main loop sleeping and not a TCG-only quirk;
-  `-icount shift=auto,sleep=off` 1.7 s, no hang: the guest waits on the clock
-  for something it missed. During a stall the PIT ticks at 100 Hz, the PIC has
-  nothing masked or pending, `g_ata_busy` is 1, `g_irq_waiter` is 0 and no
-  process is on the gate. Suspect (read, not yet proven): `ata_read_sector()`
-  and the FLUSH in `ata_write_sector()` clear `g_irq_fired` AFTER
-  `outb(CMD)`, so an IRQ that arrives in between is erased and
-  `ata_wait_irq()` blocks with no timeout. That explains the hangs, not yet the
-  ~2.7 s steps. The `selftest` harness case is XFAIL until this is fixed.
-  Measured with `TEMP-DEBUG(ata-wait)` (7 selftest runs, ~14 000 waits each,
-  119-125 s): no IRQ was lost (0 waits with an IRQ between `outb(CMD)` and the
-  wait while `g_irq_fired` was 0; every wait returned). Per run: 654 reads,
-  6639 writes, 6639 flushes. Every flush and ~65% of reads/writes block, the
-  IRQ arrives in the same tick as the wait starts, and the process runs again
-  1 tick later (~90%) or 2 (~10%): ~11 000 x 10 ms = the ~120 s. So the time
-  goes between the IRQ marking the process READY and the scheduler running
-  it. Lead: the idle loop in kmain (`scheduler_run_once(); sti; hlt`) halts
-  even when a process became READY while the CPU was switching back to it,
-  so the process waits for the next PIT tick. Not yet confirmed.
-  Clearing `g_irq_fired` before `outb(CMD)` (commit after the trace) is
-  right but changed nothing: 120.5 / 119.7 / 127.1 s, same distribution.
-  Related files: kernel/drivers/ata.c, kernel/scheduler.c, kernel/main.c (idle loop).
+- TODO: unexplained selftest hangs, seen BEFORE the idle-loop fix (0.24.0,
+  docs/scheduler.md "Idle loop"): about 1 run in 3 never finished within
+  240 s headless, stopping at a different test each time (3, 7, 27, 28, 30).
+  The idle-loop lost wakeup only cost a tick per wait (the PIT always runs),
+  so it does not explain a run that stops for good. After the fix: 0 hangs in
+  20 runs without the trace, plus every `make test` since, selftest 5.8-6.5 s,
+  except one run of 15.0 s (log not kept). Not proven gone. If it shows
+  again: the `selftest` case keeps serial.log and screen.txt; also dump
+  `info registers`, `info pic` and `process_table` over QMP at that moment.
+  `ata_wait_irq()` now times out instead of blocking forever, so a lost ATA
+  IRQ would show as `[ATA] IRQ timeout` on the serial port.
+  Related files: kernel/main.c, kernel/scheduler.c, kernel/drivers/ata.c.
 - TODO: `probe()` "no disk" now reproduces headless: 10 of 100 boots in
   total. 2/10, 2/10 and 2/10 on fresh disks from make_disk.sh and 2/10 on a
   used disk, each set run with two VMs in parallel; 1/30 and 1/30 in two
   boot_flake runs with one VM. So ~3% alone and ~20% with the host busier,
   which looks like a timing race. Also on v0.23.0. The disk content is not
-  the cause. Signature, every time: `altstatus BEFORE soft reset
+  the cause. Then 0/30 twice after the idle-loop fix, which does not touch
+  probe() (it runs before the scheduler): chance (~16%) until shown otherwise. Signature, every time: `altstatus BEFORE soft reset
   0x00000000` on 0x1F0 (master and slave), then status 0x00 after IDENTIFY.
   `make test CASE=boot_flake RUNS=50` collects the logs. The `boot_flake`
   case is XFAIL until this is fixed. Related files: kernel/drivers/ata.c.

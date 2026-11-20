@@ -6,6 +6,45 @@
 - Context switch in assembly (saves/restores callee-saved registers via ESP)
 - TSS configured for a per-process kernel stack (SS0:ESP0)
 - Processes that never call yield are preempted by the timer automatically
+- Idle loop that halts only when nothing is READY (see "Idle loop" below)
+
+## Idle loop: `cli`, check the queue, `sti; hlt`
+
+When no process can run, `kmain` sits in its idle loop (`kernel/main.c`):
+
+```c
+for (;;) {
+    scheduler_run_once();
+    cli;
+    if (scheduler_has_ready()) sti;
+    else                       sti; hlt;   /* one asm statement */
+}
+```
+
+The rule, for this loop and for any other loop that halts until an
+interrupt changes something: **check the condition with interrupts off, and
+halt with `sti; hlt` emitted as one asm statement with nothing in between.**
+`sti` only lets interrupts in after the next instruction, so an IRQ that
+became pending during the check is taken by the `hlt` itself and wakes it.
+Checked with interrupts on, an IRQ landing between the check and the `hlt`
+does its work (marks a process READY) and the CPU halts anyway, until the
+next interrupt, normally the next PIT tick 10 ms later.
+
+`scheduler_has_ready()` uses `pick_next()`, the same function that
+`scheduler_run_once()` uses to choose the next process, so the two never
+disagree. Nothing new is locked: interrupts off is enough on one CPU.
+
+Why it matters: `context_switch()` does not save EFLAGS, so after a process
+blocks with interrupts on (`ata_wait_irq()`, a pipe, `waitpid`) the
+scheduler resumes with IF=1 and returns to this loop. Until 0.24.0 the loop
+was `scheduler_run_once(); sti; hlt;`: a disk IRQ arriving in that window
+(nearly every flush in QEMU, which completes in microseconds) left the
+process READY behind a halted CPU, and the loop also halted after running
+one process while others were READY. Every disk wait cost 1-2 ticks: ~11 000
+waits made the selftest take ~120 s headless. With the check it takes ~6 s
+(measured with `make test`, docs/testing.md). The same check-then-`hlt`
+window was closed in the Safe Mode `read_key()`s, `keyboard_getchar()` and
+`timer_sleep()`.
 
 ## Program execution and foreground control
 - `SYS_EXEC (10)`: receives a user virtual pointer to the program name; `sys_exec` copies the string byte by byte from user space via `vmm_get_phys_from_dir(cur->cr3, vaddr)` (identity-map), calls the kernel's `exec()`, and returns the new process's PID or -1

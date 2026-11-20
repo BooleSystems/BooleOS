@@ -47,6 +47,7 @@ at the time.
 - `pt_next` in `kernel/memory/vmm.c` started on top of the two identity-map page tables, so the first new kernel page table would have overwritten the 0–4 MB map. It never happened because no kernel mapping outside 0–8 MB existed until the e1000 one.
 
 ### Changed
+- Docs: docs/scheduler.md gets an "Idle loop" section with the rule for any loop that halts until an interrupt (interrupts off for the check, `sti; hlt` as one statement); docs/filesystem.md describes the `ata_wait_irq()` timeout and the reset-before-`outb` order; docs/testing.md lists the `ata_timeout` case and non-strict XFAIL; docs/TODO.md drops the ATA lost-wakeup item (the cause was the idle loop) and records the selftest hangs seen before the fix as still unexplained.
 - `vmm_create_directory()` copies every kernel PDE present at that moment, not only PDE 0/1, so boot-time kernel mappings above 8 MB reach every process. `process_fork()` skips PDEs without `VMM_USER` (it would otherwise have tried to share MMIO frames and failed every fork), and `vmm_map_user_page_flags()` refuses an address whose PDE is a kernel one.
 - `kernel/version.h` is `0.24.0-nightly`.
 - `tools/prev/` now holds the v0.23.0 snapshot (kernel + ramfs built from the `v0.23.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.23.0.
