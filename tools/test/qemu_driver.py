@@ -1,0 +1,378 @@
+"""Headless QEMU driver for the BooleOS test harness (host tool, stdlib only).
+
+One VM per `with Vm(case) as vm:` block. Every wait has a hard timeout; on a
+failure or timeout inside the block, the artifacts of the case are kept in
+build-test/test/<case>/ (serial.log, screen.txt, net.pcap, cmdline.txt).
+
+Serial reads are ordered: wait_serial() searches from a cursor that each match
+advances, so a test expresses "this, then that" without matching stale output.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# The harness never reads or writes the developer's build/: `make test`
+# builds into its own directory (build-test/ by default) and passes it here.
+BUILD = os.path.abspath(os.environ.get("BOOLEOS_TEST_BUILD", os.path.join(ROOT, "build-test")))
+TEST_DIR = os.path.join(BUILD, "test")
+ISO = os.path.join(BUILD, "booleos.iso")
+DISK_TEMPLATE = os.path.join(TEST_DIR, "disk-template.img")
+
+QEMU = os.environ.get("QEMU", "qemu-system-i386")
+
+# Poll period of the wait loops. This is how often a condition is re-checked,
+# never a synchronization delay: every wait returns as soon as its condition
+# holds, and fails when its deadline passes.
+POLL = 0.05
+
+PROMPT_RE = r"\n> "
+
+
+class TestFailure(Exception):
+    pass
+
+
+class Timeout(TestFailure):
+    pass
+
+
+# US layout, char -> (shift, qcode)
+_KEYS = {" ": (False, "spc"), "\n": (False, "ret"), "\t": (False, "tab")}
+for _c in "abcdefghijklmnopqrstuvwxyz":
+    _KEYS[_c] = (False, _c)
+    _KEYS[_c.upper()] = (True, _c)
+for _c in "0123456789":
+    _KEYS[_c] = (False, _c)
+for _c, _q in {".": "dot", "/": "slash", "-": "minus", "=": "equal",
+               ",": "comma", ";": "semicolon", "'": "apostrophe",
+               "\\": "backslash", "[": "bracket_left", "]": "bracket_right",
+               "`": "grave_accent"}.items():
+    _KEYS[_c] = (False, _q)
+for _c, _q in {"_": "minus", "+": "equal", "<": "comma", ">": "dot",
+               "?": "slash", ":": "semicolon", '"': "apostrophe",
+               "|": "backslash", "{": "bracket_left", "}": "bracket_right",
+               "~": "grave_accent", "!": "1", "@": "2", "#": "3", "$": "4",
+               "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0"}.items():
+    _KEYS[_c] = (True, _q)
+
+
+def make_disk_template():
+    """A pristine 32 MB FAT16 disk (tools/make_disk.sh), built once per run.
+    Tests never touch the developer's build/ (nor its disk.img). TEST_DISK=<img> uses
+    that image as the template instead (it is copied, never written)."""
+    if os.environ.get("TEST_DISK"):
+        return os.path.abspath(os.environ["TEST_DISK"])
+    os.makedirs(TEST_DIR, exist_ok=True)
+    if not os.path.exists(DISK_TEMPLATE):
+        subprocess.run(["bash", os.path.join(ROOT, "tools", "make_disk.sh"), DISK_TEMPLATE],
+                       check=True, stdout=subprocess.DEVNULL)
+    return DISK_TEMPLATE
+
+
+class Vm:
+    def __init__(self, case, subdir=None, keep_dir=False):
+        """case: name of the case (artifact dir build/test/<case>/).
+        subdir: optional sub-directory, for cases that boot several VMs.
+        keep_dir: do not wipe the artifact dir first."""
+        self.case = case
+        self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
+        if os.path.isdir(self.dir) and not keep_dir:
+            shutil.rmtree(self.dir)
+        os.makedirs(self.dir, exist_ok=True)
+        self.serial_path = os.path.join(self.dir, "serial.log")
+        self.pcap_path = os.path.join(self.dir, "net.pcap")
+        self.disk_path = os.path.join(self.dir, "disk.img")
+        self._sockdir = tempfile.mkdtemp(prefix="booleos-qmp-")
+        self.qmp_path = os.path.join(self._sockdir, "qmp.sock")
+        self.proc = None
+        self.qmp = None
+        self._qbuf = b""
+        self.cursor = 0          # serial read cursor (byte offset)
+        self.last_screen = None
+        self.cmdline = None
+
+    # ── lifecycle ────────────────────────────────────────────────
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            self.screen_text_safe()
+            self.save_artifacts()
+        self.quit()
+        if exc_type is None and not os.environ.get("KEEP_ARTIFACTS"):
+            # Passing case: drop the disk copy (32 MB each), keep the logs.
+            try:
+                os.remove(self.disk_path)
+            except OSError:
+                pass
+        return False
+
+    def start(self, timeout=10):
+        shutil.copyfile(make_disk_template(), self.disk_path)
+        for p in (self.serial_path, self.pcap_path):
+            if os.path.exists(p):
+                os.remove(p)
+        # QEMU_FLAGS of tools/Makefile, with -display none instead of sdl and
+        # the serial port in a file instead of stdio.
+        args = [QEMU,
+                "-boot", "d",
+                "-cdrom", ISO,
+                "-drive", "file=%s,format=raw,if=ide" % self.disk_path,
+                "-m", "256M",
+                "-serial", "file:%s" % self.serial_path,
+                "-no-shutdown",
+                "-display", "none",
+                "-qmp", "unix:%s,server,nowait" % self.qmp_path,
+                "-no-reboot",
+                "-netdev", "user,id=n0",
+                "-device", "e1000,netdev=n0",
+                "-object", "filter-dump,id=f0,netdev=n0,file=%s" % self.pcap_path]
+        args += shlex.split(os.environ.get("QEMU_EXTRA", ""))
+        self.cmdline = " ".join(shlex.quote(a) for a in args)
+        with open(os.path.join(self.dir, "cmdline.txt"), "w") as f:
+            f.write(self.cmdline + "\n")
+        self._stderr = open(os.path.join(self.dir, "qemu.stderr"), "wb")
+        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL,
+                                     stdout=self._stderr, stderr=self._stderr)
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.proc.poll() is not None:
+                raise TestFailure("QEMU exited at startup (code %d), see %s"
+                                  % (self.proc.returncode, self._stderr.name))
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(5)
+                s.connect(self.qmp_path)
+                self.qmp = s
+                break
+            except OSError:
+                s.close()
+                if time.monotonic() > deadline:
+                    raise Timeout("QMP socket did not come up in %ss" % timeout)
+                time.sleep(POLL)
+        self._qmp_read()                      # greeting
+        self._qmp_cmd("qmp_capabilities")
+
+    def quit(self, timeout=3):
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
+            try:
+                self._qmp_cmd("quit")
+            except Exception:
+                pass
+            try:
+                self.proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=5)
+        if self.qmp:
+            self.qmp.close()
+            self.qmp = None
+        self._stderr.close()
+        shutil.rmtree(self._sockdir, ignore_errors=True)
+        self.proc = None
+
+    def save_artifacts(self):
+        """serial.log, net.pcap and cmdline.txt already live in self.dir;
+        this adds screen.txt (the last decoded screen)."""
+        if self.last_screen is not None:
+            with open(os.path.join(self.dir, "screen.txt"), "w") as f:
+                f.write(self.last_screen + "\n")
+
+    # ── QMP ─────────────────────────────────────────────────────
+
+    def _qmp_read(self):
+        while b"\n" not in self._qbuf:
+            chunk = self.qmp.recv(65536)
+            if not chunk:
+                raise TestFailure("QMP connection closed")
+            self._qbuf += chunk
+        line, self._qbuf = self._qbuf.split(b"\n", 1)
+        return json.loads(line)
+
+    def _qmp_cmd(self, cmd, **arguments):
+        msg = {"execute": cmd}
+        if arguments:
+            msg["arguments"] = arguments
+        self.qmp.sendall(json.dumps(msg).encode() + b"\n")
+        while True:
+            r = self._qmp_read()
+            if "event" in r:
+                continue
+            if "error" in r:
+                raise TestFailure("QMP %s: %s" % (cmd, r["error"]))
+            return r.get("return")
+
+    # ── serial ──────────────────────────────────────────────────
+
+    def serial(self):
+        try:
+            with open(self.serial_path, "rb") as f:
+                return f.read().decode("latin-1")
+        except FileNotFoundError:
+            return ""
+
+    def _alive_check(self):
+        if self.proc is not None and self.proc.poll() is not None:
+            raise TestFailure("QEMU exited unexpectedly (code %d)" % self.proc.returncode)
+
+    def wait_serial(self, regex, timeout, advance=True):
+        """Wait until `regex` matches serial output after the cursor. Returns
+        the match (against the whole log; m.start() is an absolute offset)."""
+        pat = re.compile(regex)
+        deadline = time.monotonic() + timeout
+        while True:
+            m = pat.search(self.serial(), self.cursor)
+            if m:
+                if advance:
+                    self.cursor = m.end()
+                return m
+            self._alive_check()
+            if time.monotonic() > deadline:
+                raise Timeout("serial: no match for %r within %ss" % (regex, timeout))
+            time.sleep(POLL)
+
+    def wait_prompt(self, timeout=30):
+        return self.wait_serial(PROMPT_RE, timeout)
+
+    # ── screen ──────────────────────────────────────────────────
+
+    def screen_raw(self):
+        """4000 bytes of VGA text memory at 0xB8000 (char, attribute pairs)."""
+        path = os.path.join(self.dir, ".vga.bin")
+        self._qmp_cmd("pmemsave", val=0xB8000, size=4000, filename=path)
+        with open(path, "rb") as f:
+            data = f.read()
+        os.remove(path)
+        return data
+
+    def screen_text_safe(self):
+        try:
+            return self.screen_text()
+        except Exception:
+            return None
+
+    def screen_text(self):
+        raw = self.screen_raw()
+        rows = []
+        for r in range(25):
+            row = raw[r * 160:(r + 1) * 160:2]
+            rows.append("".join(chr(b) if 32 <= b < 127 else " " for b in row).rstrip())
+        self.last_screen = "\n".join(rows)
+        return self.last_screen
+
+    def red_cells(self):
+        """Cells with a red background (the crash handler paints its banner
+        white-on-red, kernel/idt.c)."""
+        raw = self.screen_raw()
+        return sum(1 for i in range(1, 4000, 2) if (raw[i] >> 4) & 0x7 == 4)
+
+    def wait_screen(self, regex, timeout):
+        pat = re.compile(regex)
+        deadline = time.monotonic() + timeout
+        while True:
+            m = pat.search(self.screen_text())
+            if m:
+                return m
+            self._alive_check()
+            if time.monotonic() > deadline:
+                raise Timeout("screen: no match for %r within %ss" % (regex, timeout))
+            time.sleep(POLL)
+
+    # ── keyboard ────────────────────────────────────────────────
+
+    def press(self, *keys, hold_ms=20):
+        """One chord of QMP qcodes, e.g. press("ctrl", "c")."""
+        self._qmp_cmd("send-key", keys=[{"type": "qcode", "data": k} for k in keys],
+                      **{"hold-time": hold_ms})
+
+    def type_text(self, text):
+        for ch in text:
+            if ch not in _KEYS:
+                raise ValueError("type_text: no qcode for %r" % ch)
+            shift, q = _KEYS[ch]
+            self.press(*(["shift", q] if shift else [q]))
+
+    def type_line(self, text, echo_timeout=10):
+        """Type `text`, wait for the shell to echo it back (backpressure: the
+        keyboard buffer is never flooded), then press Enter."""
+        self.type_text(text)
+        if text:
+            self.wait_serial(re.escape(text), echo_timeout)
+        self.press("ret")
+
+    def command(self, text, timeout=30):
+        """Type a shell command and wait for the next prompt. Returns the
+        serial output between the echoed command and that prompt."""
+        self.type_line(text)
+        start = self.cursor
+        m = self.wait_prompt(timeout)
+        return self.serial()[start:m.start()]
+
+
+NO_DISK_MSG = "ATA probe reported no disk"
+
+
+def boot_to_shell(vm, timeout=60, require_disk=True):
+    """Wait for the shell prompt. With require_disk, a boot where the ATA
+    probe found no disk fails with a reason that names it (the known
+    intermittent "no disk", docs/TODO.md), instead of failing later on a
+    file test with a confusing message."""
+    vm.wait_serial(r"Shell started!", timeout)
+    vm.wait_prompt(10)
+    if require_disk and "[FAT16] Initializing... OK" not in vm.serial():
+        raise NoDisk("boot: %s (known intermittent, docs/TODO.md); FAT16 not "
+                     "mounted" % NO_DISK_MSG)
+
+
+class NoDisk(TestFailure):
+    pass
+
+
+def booted_vm(ctx, attempts=3, **kw):
+    """Start a VM and boot it to the shell with the disk mounted. A boot hit
+    by the known intermittent ATA "no disk" (docs/TODO.md; boot_flake is the
+    case that measures it) is retried, up to `attempts` boots, and every
+    retry is reported with ctx.note(). Returns a started Vm; the caller
+    must use it as a context manager: `with booted_vm(ctx) as vm:`."""
+    for n in range(1, attempts + 1):
+        vm = Vm(ctx.name, **kw)
+        vm.start()
+        try:
+            boot_to_shell(vm)
+            return _Booted(vm)
+        except NoDisk:
+            vm.quit()
+            ctx.note("boot %d: ATA probe found no disk (known, docs/TODO.md), rebooting" % n)
+            if n == attempts:
+                raise
+        except BaseException:
+            vm.screen_text_safe()
+            vm.save_artifacts()
+            vm.quit()
+            raise
+
+
+class _Booted:
+    """Context manager around an already started and booted Vm."""
+
+    def __init__(self, vm):
+        self.vm = vm
+
+    def __enter__(self):
+        return self.vm
+
+    def __exit__(self, *exc):
+        return self.vm.__exit__(*exc)

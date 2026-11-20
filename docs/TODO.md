@@ -17,7 +17,8 @@ only) whenever a version is closed.
 
 Known, intermittent, NOT blocking any phase:
 
-- TODO later: `probe()` in `kernel/drivers/ata.c` occasionally reports "no disk"
+- TODO later (now measured, see "Measured by the headless harness" below):
+  `probe()` in `kernel/drivers/ata.c` occasionally reports "no disk"
   at boot (seen in 17-B, in a Phase 20 test session, never reproduced on demand:
   9 cycles in 17-C and a 6-boot crash/reboot session in Phase 20 all showed
   `bsy cleared` in 1-2 ticks and status `0x58` after IDENTIFY). The temporary
@@ -26,6 +27,34 @@ Known, intermittent, NOT blocking any phase:
   the next occurrence: when it happens, keep the serial log of that boot and of the
   one before it, look at `altstatus BEFORE soft reset` and the step that failed,
   fix the cause, then REMOVE the trace. Related files: kernel/drivers/ata.c.
+
+Measured by the headless harness (`make test`, docs/testing.md), 2026-11-20:
+
+- TODO: ATA lost wakeup. Headless (`-display none`), `run selftest` takes
+  ~143 s instead of a few seconds, advancing in steps of ~2.7 s (2.7, 5.4,
+  10.7, 28 s between tests), and in about 1 run of 3 it never finishes (240 s
+  limit). Same timeline on v0.23.0, so not a Phase 24 regression. Experiments,
+  N=3 each: plain TCG 143 s (1 hang), `-accel kvm` 146 s (1 hang), a QMP
+  `pmemsave` every 50 ms (keeps QEMU's main loop awake) 143 s (1 hang), no
+  effect, so not QEMU's main loop sleeping and not a TCG-only quirk;
+  `-icount shift=auto,sleep=off` 1.7 s, no hang: the guest waits on the clock
+  for something it missed. During a stall the PIT ticks at 100 Hz, the PIC has
+  nothing masked or pending, `g_ata_busy` is 1, `g_irq_waiter` is 0 and no
+  process is on the gate. Suspect (read, not yet proven): `ata_read_sector()`
+  and the FLUSH in `ata_write_sector()` clear `g_irq_fired` AFTER
+  `outb(CMD)`, so an IRQ that arrives in between is erased and
+  `ata_wait_irq()` blocks with no timeout. That explains the hangs, not yet the
+  ~2.7 s steps. The `selftest` harness case is XFAIL until this is fixed.
+  Related files: kernel/drivers/ata.c, kernel/scheduler.c, kernel/main.c (idle loop).
+- TODO: `probe()` "no disk" now reproduces headless: 10 of 100 boots in
+  total. 2/10, 2/10 and 2/10 on fresh disks from make_disk.sh and 2/10 on a
+  used disk, each set run with two VMs in parallel; 1/30 and 1/30 in two
+  boot_flake runs with one VM. So ~3% alone and ~20% with the host busier,
+  which looks like a timing race. Also on v0.23.0. The disk content is not
+  the cause. Signature, every time: `altstatus BEFORE soft reset
+  0x00000000` on 0x1F0 (master and slave), then status 0x00 after IDENTIFY.
+  `make test CASE=boot_flake RUNS=50` collects the logs. The `boot_flake`
+  case is XFAIL until this is fixed. Related files: kernel/drivers/ata.c.
 
 Found during Phase 23-B, outside its scope (not memory release):
 
@@ -44,7 +73,8 @@ Found during Phase 23-B, outside its scope (not memory release):
   PT_LOAD segment; two segments sharing a page would map it twice and leak
   the first frame. The current linker script page-aligns the segments, so
   no program in the tree hits it. Related files: kernel/elf.c.
-- TODO later: after killing `selftest` with Ctrl+C during the "file create"
+- TODO later (reproduced every run by `make test CASE=pmm_leak`, same
+  229344 -> 229300 B, PMM unchanged): after killing `selftest` with Ctrl+C during the "file create"
   test, the kernel heap (the "Heap" field of `fetch`) went from 229344 B to
   229300 B, 44 bytes less, and did not change after a full selftest. Not
   investigated, not blocking. Unconfirmed guesses: a kernel structure of a

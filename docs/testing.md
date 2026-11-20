@@ -364,10 +364,166 @@ of the file (what the linker produces) must load. Run it after changing
 `elf.c`, the linker script or the size of a user program. Linux only (it uses
 `MAP_32BIT`).
 
+## Headless QEMU harness (`make test`)
+
+`make test` (in `tools/`) boots BooleOS in QEMU with no window, types into the
+shell over QMP, reads the serial log, the VGA text memory and a pcap of the
+network card, and prints one line per test case. Nobody has to sit in front of
+the screen, so this is the check a change has to pass before it counts as done
+(see the Definition of Done in `CLAUDE.md`). What it cannot see (the crash
+screen after a reboot, `edit`'s full-screen UI, real hardware) still needs the
+manual tests above.
+
+### Running it
+
+```
+cd tools
+make test                         # every case, faithful mode
+make test CASE=selftest           # one case
+make test CASE=boot_flake RUNS=50 # a repeating case with another count
+make test-fast                    # -icount mode: fast, NOT faithful (below)
+```
+
+Output:
+
+```
+PASS  boot_ok          4.8s
+XFAIL selftest        65.4s  Timeout: serial: no match for 'Selftest: (\\d+)/(\\d+) passed' within 60s
+PASS  pmm_leak        68.0s
+PASS  net_arp          4.9s
+XFAIL boot_flake     109.8s  TestFailure: 1/30 boots without a disk (see .../build-test/test/boot_flake/fail_*)
+
+Summary: 3 passed, 0 failed, 2 xfail, 0 xpass (5 cases, 252.8s total)
+```
+
+The exit code is non-zero if any case is FAIL or XPASS.
+
+**It never touches `build/`.** `make test` deletes and rebuilds its own tree,
+`build-test/`, through a recursive `make BUILD=<abs path>/build-test all`
+(`tools/Makefile` passes the same `BUILD` down to `user/`). It never runs
+`make clean` in `build/`, never writes there, and never boots the developer's
+`build/disk.img`. Each VM gets a copy of a pristine disk made by
+`tools/make_disk.sh` at the start of the run. That rebuild from scratch is
+also the "make clean && make" the verification rules ask for, so the binary
+under test is never stale.
+
+Requirements: `qemu-system-i386`, Python 3 (stdlib only) and the normal build
+dependencies (`docs/setup.md`). Environment knobs:
+
+| Variable | Effect |
+|---|---|
+| `QEMU` | QEMU binary (default `qemu-system-i386`) |
+| `QEMU_EXTRA` | extra QEMU arguments, e.g. `-accel kvm` |
+| `TEST_DISK` | use this image as the disk template (copied, never written) |
+| `KEEP_ARTIFACTS=1` | keep each case's disk copy even when it passes |
+
+### Faithful mode and `make test-fast`
+
+`make test` runs the same machine as `make run` (plain TCG, `-display none`
+instead of SDL). `make test-fast` adds `-icount shift=auto,sleep=off`: guest
+time then advances by instruction count and jumps straight to the next timer
+deadline whenever the CPU halts. The selftest takes about 2 s that way
+instead of about 143 s, but this mode is **not faithful**. It hides any bug
+where the guest misses an event and only gets going again on a timer. The
+ATA lost wakeup in `docs/TODO.md` is one of those, and in fast mode it does
+not show at all. Use `test-fast` while iterating, never as the "done"
+check. The cases whose known failure the fast mode hides set
+`XFAIL_FAST = False`, so they report a plain PASS/FAIL there instead of XPASS.
+
+### Known failures (XFAIL / XPASS)
+
+A case with `XFAIL = "<reason, docs/TODO.md item>"` is a known failure. When
+it fails it reports XFAIL and does not fail the run. When it passes it
+reports **XPASS and fails the run**, so somebody removes the mark once the
+bug is fixed. Today:
+
+- `selftest`: the ATA lost wakeup makes it take ~143 s (and sometimes never
+  finish); the case allows 60 s.
+- `boot_flake`: the intermittent "no disk" of the ATA probe.
+
+### The cases
+
+| Case | What it checks |
+|---|---|
+| `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` and `[NET] ARP: 10.0.2.2 is at` lines. A boot without the disk is only reported here (that is `boot_flake`'s job). |
+| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. |
+| `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then, informative only: kills `selftest` with Ctrl+C after `[PASS] file create` and reports how `Heap` and `Mem PMM` moved. It reproduces the 44-byte heap item of `docs/TODO.md` every time (229344 to 229300 B, PMM unchanged). |
+| `net_arp` | parses `net.pcap` (plain pcap, read by hand): exactly one who-has 10.0.2.2 from 10.0.2.15, the gateway's reply, and exactly one reply from 10.0.2.15 to 02:00:00:00:00:99 (the responder answering the boot self-test's synthetic request). It waits for the `ARP responder: reply sent` line, never for a fixed time. |
+| `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATADBG]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case (XFAIL today); with an explicit `RUNS=` it is informative only. |
+
+A boot hit by the known "no disk" is retried (up to 3 boots, each retry
+printed) by `selftest` and `pmm_leak`, so the probe bug does not hide what
+those cases test. `boot_flake` is the case that measures it.
+
+### Artifacts
+
+Everything lives in `build-test/test/<case>/`: `serial.log`, `net.pcap`,
+`cmdline.txt` (the exact QEMU command line) and `qemu.stderr`, plus, when the
+case fails, `screen.txt` (the last decoded 80x25 screen) and `failure.txt`
+(the Python traceback). A passing case drops its disk copy. The next
+`make test` deletes the whole directory.
+
+### Writing a case
+
+A case is `tools/test/cases/<name>.py` with a `run(ctx)` function. It fails
+by raising (`TestFailure`, `AssertionError`, anything). Module attributes:
+`ORDER` (run order), `XFAIL`, `XFAIL_FAST`. `ctx.runs` is the `RUNS=` value
+(0 when not given), `ctx.note(text)` prints an informative line.
+
+```python
+from qemu_driver import booted_vm, TestFailure
+
+ORDER = 5
+
+
+def run(ctx):
+    with booted_vm(ctx) as vm:          # boots to the prompt, disk mounted
+        out = vm.command("ls")          # type, wait for the next prompt
+        if "readme.txt" not in out:
+            raise TestFailure("ls did not list readme.txt: %r" % out)
+```
+
+The driver (`tools/test/qemu_driver.py`, class `Vm`):
+
+- `wait_serial(regex, timeout)`: waits for `regex` in the serial log after
+  a cursor that each match moves forward, so "A, then B" never matches an
+  old line. `wait_prompt()` waits for the next `> `.
+- `screen_text()` / `wait_screen(regex, timeout)`: QMP `pmemsave` of 4000
+  bytes at 0xB8000, character bytes only. `red_cells()` counts cells with a
+  red background.
+- `type_line(text)`: one QMP `send-key` per character (US layout, shift for
+  capitals and symbols), waits for the shell to echo the text back, then
+  Enter. `command(text)` also waits for the next prompt and returns the
+  output in between. `press("ctrl", "c")` sends a chord.
+- `quit()`: QMP `quit`, and a kill if QEMU is still there after 3 s.
+
+Every wait has a hard deadline and re-checks its condition every 50 ms; none
+of them sleeps a fixed time to "let something happen". Use `Vm(ctx.name)`
+directly for a case that does not need the shell (see `net_arp`), and
+`Vm(ctx.name, subdir=...)` for one that boots several VMs (see `boot_flake`).
+
+### Limits
+
+- QEMU's TCG is not real hardware. Timing, the IDE model, the e1000 model
+  (it holds received frames for ~1 s after an RCTL write) and the PIT all
+  behave in their own way, and a pass here says nothing about a real PC.
+- Repetition does not prove a race is gone. 30 clean boots make a 20%
+  failure rate unlikely, not impossible, and a rate of 1 in 1000 will not
+  show up at all.
+- `-icount` changes the timing completely (see above).
+- The harness reads the screen only as text; colors are checked only for
+  the crash banner's red background.
+- Not covered yet: `edit`, pipes and redirection typed in the shell, Safe
+  Mode, the crash handler and the reboot after it, the "previous release"
+  GRUB entry, and `reboot`/`shutdown`.
+
 ## Relevant files
 
 ```
 user/selftest.c    the test suite itself (see docs/shell.md for the file list)
 tools/test_elf_load.c  host-side test of kernel/elf.c (make test-elf)
 user/cat.c          minimal pipe sink, used for the manual pipeline test above
+tools/test/qemu_driver.py  headless QEMU driver of make test (QMP, serial, VGA, pcap)
+tools/test/run.py          make test's runner (PASS/FAIL/XFAIL/XPASS)
+tools/test/cases/*.py      the make test cases
 ```

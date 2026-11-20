@@ -108,7 +108,7 @@ QEMU_FLAGS = -boot d \
 # `run-reboot-test` to test a real reboot.
 QEMU_FLAGS_RUN = $(QEMU_FLAGS) -no-reboot
 
-.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf
+.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test test-fast
 
 all: dirs user $(KERNEL_ISO) $(DISK_IMG)
 	@echo ""
@@ -126,7 +126,7 @@ dirs:
 
 user:
 	@echo "  USER user/init.c"
-	$(MAKE) -C $(ROOT)/user
+	$(MAKE) -C $(ROOT)/user BUILD=$(abspath $(BUILD))/user
 
 $(BUILD)/%.o: $(ROOT)/%.asm
 	@echo "  ASM  $<"
@@ -207,6 +207,34 @@ test-elf: user
 	gcc -std=gnu99 -O1 -Wall -Wextra -Wno-int-to-pointer-cast -I$(ROOT)/kernel \
 	    -o $(BUILD)/test_elf_load $(ROOT)/tools/test_elf_load.c $(ROOT)/kernel/elf.c
 	$(BUILD)/test_elf_load $(wildcard $(BUILD)/user/*.elf)
+
+# make test [CASE=name] [RUNS=n]
+# Headless QEMU test harness (docs/testing.md): runs every
+# tools/test/cases/*.py (or only CASE) in its own VM, one PASS/FAIL/XFAIL/
+# XPASS line per case, non-zero exit on FAIL or XPASS. RUNS sets the repetition
+# count of the cases that repeat (boot_flake boots, pmm_leak exec cycles).
+#
+# It NEVER touches the developer's build/ (no `make clean` there, no writes):
+# it wipes and rebuilds its own tree, $(TEST_BUILD), with a recursive
+# `make BUILD=...`, and keeps its artifacts in $(TEST_BUILD)/test/<case>/.
+# Faithful by default (plain TCG, the `make run` machine with -display none).
+#
+# make test-fast: same, with -icount shift=auto,sleep=off. Fast but NOT
+# faithful: guest time jumps over every idle wait, which hides timing bugs
+# (it hides the ATA lost-wakeup stall of docs/TODO.md completely). For quick
+# iteration only, never as the "done" check.
+TEST_BUILD = $(abspath $(ROOT)/build-test)
+
+test:
+	rm -rf $(TEST_BUILD)
+	$(MAKE) BUILD=$(TEST_BUILD) all
+	BOOLEOS_TEST_BUILD=$(TEST_BUILD) python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
+
+test-fast:
+	rm -rf $(TEST_BUILD)
+	$(MAKE) BUILD=$(TEST_BUILD) all
+	BOOLEOS_TEST_BUILD=$(TEST_BUILD) BOOLEOS_TEST_FAST=1 QEMU_EXTRA="-icount shift=auto,sleep=off $(QEMU_EXTRA)" \
+	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
 
 # make snapshot
 # Records the CURRENT build as the "previous release" for the GRUB menu:

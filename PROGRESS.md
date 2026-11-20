@@ -18,6 +18,15 @@ Current version: **0.23.0** (`kernel/version.h`). Last closed phase:
 directory and page tables), released as `0.23.0`, tagged `v0.23.0`.
 Working on `0.24.0-nightly` (`BOOLEOS_PHASE` stays `23` until Phase 24 closes).
 
+### Test harness (2026-11-20)
+
+`cd tools && make test` validates headless (docs/testing.md); it builds into
+`build-test/` and never touches `build/`. Its first runs found two ATA bugs,
+both in docs/TODO.md ("Measured by the headless harness"): the selftest takes
+~143 s headless and sometimes hangs (lost-wakeup suspect in `ata.c`, being
+worked on before 24-C), and the probe "no disk" now reproduces (~3-20% of
+boots). 24-B's ARP is validated in QEMU by the `net_arp` case (one who-has).
+
 ### In progress: 0.24.0 / 24-B (ARP)
 
 24-A (raw e1000 driver) is validated in QEMU (init, MAC, link up, TX and RX,

@@ -1,22 +1,36 @@
 ## Regras de verificação
 
-- NUNCA rodar QEMU automaticamente para verificar boot ou capturar
-  screenshot
-- NUNCA usar sleeps longos (>2s) em comandos de verificação
-- Quando precisar confirmar que o kernel bootou corretamente, ou
-  testar qualquer comportamento do shell/editor/syscalls, apenas
-  diga o comando exato (ex: "cd tools && make run", depois os
-  comandos de shell a digitar) e aguarde o usuário rodar e reportar
-  o output. O usuário vai colar o resultado manualmente.
+- **Harness automático (`make test`, ver docs/testing.md).** O que ele cobre
+  (boot, rede no boot, selftest, vazamento de PMM, flake do probe do ATA) é
+  validado rodando `cd tools && make test`, sem pedir ao usuário. Rodar `make
+  test` faz parte do critério de pronto de toda feature (Definition of Done,
+  A). Um caso novo vira obrigação sempre que a feature tiver comportamento
+  observável por serial/tela/pcap. `make test-fast` (-icount) serve só pra
+  iteração rápida: não é fiel e esconde bug de timing, nunca vale como "pronto".
+- **`make test` NUNCA roda `make clean` nem escreve no `build/` do dev.** Ele
+  builda do zero no próprio diretório (`build-test/`, via `make BUILD=...`) e
+  copia um disco limpo por caso. Isso já custou o `build/disk.img` do dono uma
+  vez (um `make clean` rodado na árvore dele por engano). Qualquer comando de
+  verificação automática segue a mesma regra: diretório próprio ou worktree
+  descartável, nunca o `build/` do dev.
+- Fora do que o harness cobre (UI do `edit`, Safe Mode, tela de crash e
+  reboot, entrada "previous release" do GRUB, hardware real, qualquer coisa
+  sem caso em `tools/test/cases/`), continua valendo a regra antiga: NUNCA
+  rodar QEMU automaticamente pra verificar boot ou capturar screenshot; diga
+  o comando exato (ex: "cd tools && make run", depois os comandos de shell a
+  digitar) e aguarde o usuário rodar e colar o output.
+- NUNCA usar sleeps longos (>2s) em comandos de verificação; o harness espera
+  por condição com timeout, nunca por tempo fixo.
 - Depois de qualquer mudança de código, SEMPRE rode "make clean &&
-  make" (não só "make") antes de pedir pro usuário testar, e
+  make" (não só "make") antes de pedir pro usuário testar (o `make test`
+  já faz o equivalente no `build-test/` dele), e
   confirme no output que os arquivos relevantes foram realmente
   recompilados (procure a linha "CC ../kernel/arquivo.c" no log de
   build). Um "make" sem "clean" pode silenciosamente não recompilar
   se a dependência não estiver corretamente declarada no Makefile,
   fazendo o usuário testar um binário antigo sem saber.
 - Nunca assuma que um teste "passou" ou "falhou" sem ver o output
-  real colado pelo usuário — não infira do fato de ter compilado sem
+  real (do `make test` ou colado pelo usuário) — não infira do fato de ter compilado sem
   erro que o comportamento em runtime está correto.
 
 ## Definition of Done (checklist obrigatório — leia antes de commitar e antes de fechar fase)
@@ -44,6 +58,9 @@ fase" abaixo detalham COMO; esta seção diz O QUE precisa estar feito e QUANDO.
 - [ ] Deixar uma entrada em `CHANGELOG.md`, seção `[Unreleased]` (Added / Changed
   / Fixed), descrevendo a subtarefa. Vale para toda tarefa que edita qualquer
   arquivo do repositório, inclusive doc pura. Não deixar "pro polish".
+- [ ] Se a subtarefa mexeu em código (`kernel/`, `user/`, `boot/`, Makefile),
+  `cd tools && make test` rodado e sem FAIL nem XPASS (XFAIL é falha conhecida,
+  com item no `docs/TODO.md`). Reportar a tabela PASS/FAIL com as durações.
 
 ### B) No commit de polish final de qualquer fase (o que fecha a fase, antes do merge `nightly` -> `main`)
 
@@ -65,7 +82,9 @@ Todos os itens abaixo, nenhum pulado silenciosamente:
 - [ ] PROGRESS.md atualizado (fase atual, dívidas técnicas, próxima fase).
 - [ ] `docs/syscalls.md` conferido contra `kernel/syscall.h` (ver seção de
   números de syscall).
-- [ ] Selftest 100% passando (o usuário roda no QEMU e cola a saída).
+- [ ] `make test` (modo fiel, não `test-fast`) sem FAIL nem XPASS, e
+  selftest 100% passando nele. Se o caso `selftest` ainda estiver XFAIL, o
+  usuário roda o selftest no QEMU e cola a saída.
 - [ ] Depois do merge `nightly` -> `main`: tag anotada `vX.Y.Z` criada e enviada
   ao `origin` (ver "Tag de release" em Convenções de fim de fase).
 - [ ] `make snapshot` rodado NA ÁRVORE DA TAG e o `tools/prev/` resultante

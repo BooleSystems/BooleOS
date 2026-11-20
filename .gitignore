@@ -1,4 +1,5 @@
 build/
+build-test/
 
 # Editor / IDE
 .vscode/
@@ -12,3 +13,6 @@ Thumbs.db
 
 # Serial logs captured by hand while testing (make run ... | tee boot_serial.log)
 *.log
+
+# Python bytecode of the host-side test harness (tools/test/)
+__pycache__/
