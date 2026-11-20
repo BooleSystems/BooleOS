@@ -45,6 +45,16 @@ Measured by the headless harness (`make test`, docs/testing.md), 2026-11-20:
   `outb(CMD)`, so an IRQ that arrives in between is erased and
   `ata_wait_irq()` blocks with no timeout. That explains the hangs, not yet the
   ~2.7 s steps. The `selftest` harness case is XFAIL until this is fixed.
+  Measured with `TEMP-DEBUG(ata-wait)` (7 selftest runs, ~14 000 waits each,
+  119-125 s): no IRQ was lost (0 waits with an IRQ between `outb(CMD)` and the
+  wait while `g_irq_fired` was 0; every wait returned). Per run: 654 reads,
+  6639 writes, 6639 flushes. Every flush and ~65% of reads/writes block, the
+  IRQ arrives in the same tick as the wait starts, and the process runs again
+  1 tick later (~90%) or 2 (~10%): ~11 000 x 10 ms = the ~120 s. So the time
+  goes between the IRQ marking the process READY and the scheduler running
+  it. Lead: the idle loop in kmain (`scheduler_run_once(); sti; hlt`) halts
+  even when a process became READY while the CPU was switching back to it,
+  so the process waits for the next PIT tick. Not yet confirmed.
   Related files: kernel/drivers/ata.c, kernel/scheduler.c, kernel/main.c (idle loop).
 - TODO: `probe()` "no disk" now reproduces headless: 10 of 100 boots in
   total. 2/10, 2/10 and 2/10 on fresh disks from make_disk.sh and 2/10 on a
