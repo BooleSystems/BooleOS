@@ -6,12 +6,9 @@ from qemu_driver import booted_vm, TestFailure
 
 ORDER = 2
 EXPECTED_TOTAL = 34   # docs/testing.md; bump when a selftest is added
-# Wall-clock limit for the whole run. Under TCG it takes a few seconds when
-# nothing is lost; ~143 s means the ATA lost-wakeup stall is back.
+# Wall-clock limit for the whole run. Under plain TCG it takes ~6 s; the
+# idle-loop lost wakeup (fixed, docs/scheduler.md "Idle loop") made it ~120 s.
 LIMIT_S = 60
-XFAIL = ("docs/TODO.md: ATA lost wakeup, selftest takes ~143 s headless "
-         "(steps of ~2.7 s) and sometimes never finishes")
-XFAIL_FAST = False   # -icount hides the stall (make test-fast)
 
 
 def run(ctx):
