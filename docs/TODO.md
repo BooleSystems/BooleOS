@@ -55,6 +55,8 @@ Measured by the headless harness (`make test`, docs/testing.md), 2026-11-20:
   it. Lead: the idle loop in kmain (`scheduler_run_once(); sti; hlt`) halts
   even when a process became READY while the CPU was switching back to it,
   so the process waits for the next PIT tick. Not yet confirmed.
+  Clearing `g_irq_fired` before `outb(CMD)` (commit after the trace) is
+  right but changed nothing: 120.5 / 119.7 / 127.1 s, same distribution.
   Related files: kernel/drivers/ata.c, kernel/scheduler.c, kernel/main.c (idle loop).
 - TODO: `probe()` "no disk" now reproduces headless: 10 of 100 boots in
   total. 2/10, 2/10 and 2/10 on fresh disks from make_disk.sh and 2/10 on a

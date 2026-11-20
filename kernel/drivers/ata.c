@@ -11,6 +11,7 @@
 #include "../idt.h"
 #include "../serial.h"
 #include "../pic.h"
+#include "../irq.h"
 #include <stdint.h>
 
 /* ── register offsets relative to the channel base ───────── */
@@ -92,10 +93,17 @@ static uint8_t  g_lba_sel   = 0;    /* 0xE0=master LBA, 0xF0=slave LBA */
    waiting for its OWN command's real completion — intermittently,
    depending on whether the drive happens to already be ready by the
    time it checks DRQ. ata_read_sector()/ata_write_sector() close this
-   by resetting g_irq_fired to 0 right after issuing EACH new command
-   (not just when a wait finishes), so no leftover value from a prior
-   command — polled or IRQ-driven — can be mistaken for the one just
-   issued. */
+   by resetting g_irq_fired to 0 for EACH new command (not just when a
+   wait finishes), so no leftover value from a prior command, polled or
+   IRQ-driven, can be mistaken for the one just issued.
+
+   The reset goes right BEFORE outb(REG_CMD), never after it: the drive
+   can raise the new command's IRQ as soon as the command is written, and
+   a reset placed after the outb would erase that IRQ, leaving
+   ata_wait_irq() blocked with nothing left to wake it. Before the outb,
+   the only IRQ that can still land is a late one from the previous
+   command, and that one is delivered as soon as interrupts are on (every
+   caller runs with IF=1), i.e. before the reset. */
 static volatile int  g_irq_fired  = 0;
 static process_t    *g_irq_waiter = 0;
 
@@ -153,7 +161,8 @@ static void ata_irq_init(int channel) {
    process_current() checks in ata_read_sector/ata_write_sector).
 
    Race-free by construction: the "did it already fire?" check and
-   the "go to sleep" transition happen in the same cli/sti section,
+   the "go to sleep" transition happen in the same irq_save/irq_restore
+   section,
    so an IRQ that arrives early (before we decided to block) is never
    missed — we just see the flag already set and skip blocking. */
 static void ata_wait_irq(void) {
@@ -170,10 +179,10 @@ static void ata_wait_irq(void) {
     wdbg_s(" irqs_since_cmd="); wdbg_u(wd_c0 - g_wdbg_at_cmd);
     wdbg_s(" pre="); wdbg_u((uint32_t)wd_pre); wdbg_s("\n");
 
-    __asm__ volatile ("cli");
+    uint32_t flags = irq_save();
     if (g_irq_fired) {
         g_irq_fired = 0;
-        __asm__ volatile ("sti");
+        irq_restore(flags);
         /* TEMP-DEBUG(ata-wait) */
         wdbg_s("[ATAW] < "); serial_putchar(wd_op); wdbg_s(" t1="); wdbg_u(timer_get_ticks());
         wdbg_s(" dt="); wdbg_u(timer_get_ticks() - wd_t0); wdbg_s(" irqs_during=");
@@ -182,7 +191,7 @@ static void ata_wait_irq(void) {
     }
     g_irq_waiter = self;
     self->state  = PROCESS_BLOCKED;
-    __asm__ volatile ("sti");
+    irq_restore(flags);
 
     scheduler_block_current();   /* resumes once ata_irq_handler wakes us */
     g_irq_fired = 0;             /* consume it for the next operation */
@@ -394,13 +403,11 @@ int ata_read_sector(uint32_t lba, void *buf) {
     outb(g_base + REG_LBA_LO,     (uint8_t)(lba));
     outb(g_base + REG_LBA_MID,    (uint8_t)(lba >> 8));
     outb(g_base + REG_LBA_HI,     (uint8_t)(lba >> 16));
+    /* Discard whatever g_irq_fired held from a PREVIOUS command, before
+       issuing this one (see the comment on g_irq_fired for why before). */
+    g_irq_fired = 0;
     WDBG_CMD('R');   /* TEMP-DEBUG(ata-wait) */
     outb(g_base + REG_CMD,        CMD_READ);
-    /* Discard whatever g_irq_fired held from a PREVIOUS command before
-       waiting on THIS one's completion — see the comment on
-       g_irq_fired below for why this specific point, not just the end
-       of ata_wait_irq(), is what actually closes the race. */
-    g_irq_fired = 0;
 
     /* READ SECTORS asserts an IRQ once the sector is ready (BSY=0,
        DRQ=1 on success). If we're running inside a scheduled process,
@@ -435,9 +442,9 @@ int ata_write_sector(uint32_t lba, const void *buf) {
     outb(g_base + REG_LBA_LO,     (uint8_t)(lba));
     outb(g_base + REG_LBA_MID,    (uint8_t)(lba >> 8));
     outb(g_base + REG_LBA_HI,     (uint8_t)(lba >> 16));
+    g_irq_fired = 0;   /* before the outb: see the comment on g_irq_fired */
     WDBG_CMD('W');   /* TEMP-DEBUG(ata-wait) */
     outb(g_base + REG_CMD,        CMD_WRITE);
-    g_irq_fired = 0;   /* see the matching comment in ata_read_sector */
     ata_delay();
 
     /* WRITE SECTORS' initial "ready for data" transition (BSY->0,
@@ -467,9 +474,9 @@ int ata_write_sector(uint32_t lba, const void *buf) {
        was committed to media within the deadline — it does NOT
        mean the data is gone, so this is NOT propagated as a write
        failure. */
+    g_irq_fired = 0;   /* before the outb: see the comment on g_irq_fired */
     WDBG_CMD('F');   /* TEMP-DEBUG(ata-wait) */
     outb(g_base + REG_CMD, CMD_FLUSH);
-    g_irq_fired = 0;   /* see the matching comment in ata_read_sector */
     if (process_current()) {
         ata_wait_irq();
     } else {
