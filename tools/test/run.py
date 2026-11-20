@@ -13,6 +13,8 @@ XPASS and DOES fail the run, so the mark gets removed once the bug is fixed.
 A case can drop the mark at run time with `ctx.xfail = None`.
 `XFAIL_FAST = False` drops it under `make test-fast` (BOOLEOS_TEST_FAST=1),
 for a known failure that the -icount mode hides by construction.
+`XFAIL_STRICT = False` is for an INTERMITTENT known failure: a clean run is
+not evidence of a fix, so it reports PASS (with a note) instead of XPASS.
 """
 
 import argparse
@@ -91,7 +93,10 @@ def main():
             with open(os.path.join(d, "failure.txt"), "w") as fh:
                 fh.write(tb)
         dt = time.monotonic() - t0
-        if ctx.xfail:
+        if ctx.xfail and ok and not getattr(mod, "XFAIL_STRICT", True):
+            status = "PASS"
+            ctx.note("intermittent known failure did not show this run; not a fix (%s)" % ctx.xfail)
+        elif ctx.xfail:
             status = "XPASS" if ok else "XFAIL"
             if ok:
                 why = "known failure passed, remove XFAIL (%s)" % ctx.xfail

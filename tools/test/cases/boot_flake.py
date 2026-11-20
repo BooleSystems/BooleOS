@@ -15,6 +15,9 @@ ORDER = 9
 DEFAULT_RUNS = 30
 XFAIL = ("docs/TODO.md: ATA probe() reports no disk in ~3-20% of headless "
          "boots (altstatus 0x00 before the soft reset)")
+# Intermittent: 0 failures in 30 boots happens by chance at a ~3% rate, so a
+# clean run reports PASS with a note, never XPASS (see run.py).
+XFAIL_STRICT = False
 
 
 def run(ctx):
