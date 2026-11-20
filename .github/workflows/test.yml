@@ -1,0 +1,24 @@
+# Headless QEMU test harness (docs/testing.md) on every push to nightly.
+# Informative: not a required check, it blocks nothing.
+name: test
+
+on:
+  push:
+    branches: [nightly]
+
+jobs:
+  make-test:
+    runs-on: ubuntu-latest
+    container: randomdude/gcc-cross-i686-elf
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: make test
+        run: bash tools/ci_test.sh
+      - name: keep the artifacts of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: make-test-artifacts
+          path: build-test/test/
+          retention-days: 7

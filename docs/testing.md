@@ -507,6 +507,25 @@ of them sleeps a fixed time to "let something happen". Use `Vm(ctx.name)`
 directly for a case that does not need the shell (see `net_arp`), and
 `Vm(ctx.name, subdir=...)` for one that boots several VMs (see `boot_flake`).
 
+### CI
+
+`.github/workflows/test.yml` runs `make test` on every push to `nightly`,
+inside the cross-compiler image of `docs/setup.md`
+(`randomdude/gcc-cross-i686-elf`, Debian 12). The steps live in
+`tools/ci_test.sh` (apt install of nasm, GRUB, xorriso, mtools, dosfstools,
+QEMU and Python, a `grub2-mkrescue` link to Debian's `grub-mkrescue`, then
+`make test`), so the same run works by hand:
+
+```
+docker run --rm -v "$PWD":/booleos:z -w /booleos \
+    randomdude/gcc-cross-i686-elf bash tools/ci_test.sh
+```
+
+That command was run locally (QEMU 7.2 from Debian, plain TCG): the same
+results as on the host, about 8 minutes with the apt install and the build.
+The workflow itself has not run on GitHub yet. It is informative, not a
+required check; a failed run uploads `build-test/test/` as an artifact.
+
 ### Limits
 
 - QEMU's TCG is not real hardware. Timing, the IDE model, the e1000 model
