@@ -54,8 +54,8 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **23-B** | Free the page directory (CR3) and page tables | ✅ Done | CHANGELOG `[0.23.0]`, `docs/memory.md` |
 | **23-C** | Page sharing via fork/COW (needs PMM refcount) | ✅ Done | CHANGELOG `[0.21.0]` (done inside Phase 21), `docs/memory.md` |
 | **24** | `e1000` driver + minimal TCP/IP (ping) | 🔜 Planned | below |
-| **24-A** | Raw driver: BAR mapping, RX/TX rings, one Ethernet frame | 🔜 Planned | below |
-| **24-B** | ARP | 🔜 Planned | below |
+| **24-A** | Raw driver: BAR mapping, RX/TX rings, one Ethernet frame | ✅ Done | CHANGELOG `[Unreleased]`, `docs/network.md` |
+| **24-B** | ARP | ✅ Done | CHANGELOG `[Unreleased]`, `docs/network.md` |
 | **24-C** | IP + ICMP (answer ping) | 🔜 Planned | below |
 | **25** | AHCI driver | 🔜 Planned | below |
 | **26** | USB HID via xHCI | 🔜 Planned | below |

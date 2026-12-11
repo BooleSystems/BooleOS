@@ -1,6 +1,6 @@
 # Networking (Phase 24, in progress)
 
-Status: 24-A (raw e1000 driver) is done and validated in QEMU. 24-B (ARP) is implemented on `nightly` and waits for QEMU validation. IP/ICMP (24-C) is not started. Nothing is reachable from userland yet: no syscall, no shell command.
+Status: 24-A (raw e1000 driver) is done and validated in QEMU. 24-B (ARP) is done and validated in QEMU by the `net_arp` harness case (`docs/testing.md`). IP/ICMP (24-C) is not started. Nothing is reachable from userland yet: no syscall, no shell command.
 
 ## Layers
 

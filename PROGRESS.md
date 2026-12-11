@@ -28,13 +28,13 @@ Still open in docs/TODO.md: the probe "no disk" (~3% of boots) and the
 selftest hangs seen only before the idle-loop fix. 24-B's ARP is validated
 in QEMU by the `net_arp` case (one who-has).
 
-### In progress: 0.24.0 / 24-B (ARP)
+### In progress: 0.24.0 / 24-C (IP + ICMP); 24-A and 24-B done
 
 24-A (raw e1000 driver) is validated in QEMU (init, MAC, link up, TX and RX,
 selftest 34/34, PMM 3760 KB). 24-B adds `kernel/net/` (net.c: config,
 big-endian helpers, `net_poll()`/`net_input()`, boot self-test; arp.c: cache,
 `arp_resolve()`, `arp_input()`) and fixes the TX-buffer reuse after a send
-timeout. **Not yet validated in QEMU.** Non-obvious: the boot self-test waits
+timeout. Validated in QEMU by the `net_arp` harness case. Non-obvious: the boot self-test waits
 120 ticks after `RCTL.EN` before resolving, because QEMU's e1000 holds RX
 frames ~1 s after an RCTL write and `arp_resolve()`'s 500 ms retry would
 otherwise put a second who-has on the wire (`docs/network.md`).
