@@ -16,3 +16,8 @@ Thumbs.db
 
 # Python bytecode of the host-side test harness (tools/test/)
 __pycache__/
+
+# Disk and ISO images are build output
+*.img
+*.iso
+!tools/prev/ramfs.img
