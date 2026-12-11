@@ -90,21 +90,24 @@ Phase 24-A (raw e1000 driver), left for later:
 - WIP: `docs/network.md` is a work in progress until Phase 24 closes; link it
   from the README documentation list at that point (the README is only touched
   when a phase closes). Related files: docs/network.md, README.md.
-- TODO later: `e1000_send()`, `e1000_poll_rx()` and `net_poll()` (with the
-  ARP cache and the static frame buffers behind it) have no lock. Today only
-  kmain calls them, at boot. 24-C decides what runs in IRQ context and what a
-  process can reach, and has to add `irq_save()`/`irq_restore()` or a lock
-  then. Related files: kernel/drivers/e1000.c, kernel/net/net.c,
-  kernel/net/arp.c.
-- TODO later: the network boot self-test (`net_boot_selftest()`) costs about
-  1 s of boot time, because QEMU's e1000 holds received frames for ~1 s after
-  RCTL is written. Remove it once `ping` (24-C) can exercise the same path on
-  demand. Related files: kernel/net/net.c, kernel/main.c.
-- TODO later: on an init failure after the PCI command register was changed,
-  Memory Space and Bus Master stay on (RX/TX are disabled). Related files:
-  kernel/drivers/e1000.c.
 - TODO later: kernel mappings above 8 MB only reach process directories
   created after them (`vmm_create_directory()` copies the kernel PDEs present
   at that moment). Fine for drivers mapped at boot; a mapping made later
   needs the PDE pushed into every live directory. Related files:
   kernel/memory/vmm.c.
+
+Phase 24-C (IP, ICMP, `ping`), left for later:
+
+- TODO later: one ping at a time. A second caller gets -4 (busy) until the
+  first finishes or its deadline passes. Enough for the shell; a second
+  network user (UDP, 25+) needs a request queue. Related files:
+  kernel/net/icmp.c.
+- TODO later: the RTT has the PIT's 10 ms resolution, and the idle loop reads
+  a received frame up to one tick late (up to one 100 ms time slice while a
+  process keeps the CPU busy). `ping` prints `<10 ms` for a reply
+  inside the same tick. The e1000 IRQ stays masked; turning it on would cut
+  the latency but needs the IRQ-to-network-context hand-off in
+  docs/network.md. Related files: kernel/net/icmp.c, kernel/main.c.
+- TODO later: no ICMP errors are sent (no "destination unreachable" for an
+  unknown protocol), fragments are dropped rather than reassembled, and IPv4
+  options are skipped, never read. Related files: kernel/net/ip.c.

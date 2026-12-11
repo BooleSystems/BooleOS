@@ -56,7 +56,7 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **24** | `e1000` driver + minimal TCP/IP (ping) | 🔜 Planned | below |
 | **24-A** | Raw driver: BAR mapping, RX/TX rings, one Ethernet frame | ✅ Done | CHANGELOG `[Unreleased]`, `docs/network.md` |
 | **24-B** | ARP | ✅ Done | CHANGELOG `[Unreleased]`, `docs/network.md` |
-| **24-C** | IP + ICMP (answer ping) | 🔜 Planned | below |
+| **24-C** | IP + ICMP (answer ping) | ✅ Done | CHANGELOG `[Unreleased]`, `docs/network.md` |
 | **25** | AHCI driver | 🔜 Planned | below |
 | **26** | USB HID via xHCI | 🔜 Planned | below |
 | **26-A** | Enumerate the xHCI controller | 🔜 Planned | below |

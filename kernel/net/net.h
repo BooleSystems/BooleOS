@@ -1,10 +1,14 @@
 // booleos/kernel/net/net.h — network layer above the e1000 driver (Phase 24).
 //
-// Context: every function here runs from kernel code that is NOT an IRQ
-// handler, and in 24-B only from kmain at boot, one caller at a time. The
-// receive path is polled (net_poll()), nothing is locked, and the driver
-// underneath is not reentrant. Whatever makes this reachable from a process
-// or an IRQ (Phase 24-C) has to add the locking first. See docs/network.md.
+// Context (24-C, docs/network.md "Concurrency"): the whole stack, driver
+// included, runs in ONE context, the "network context": kmain before the
+// scheduler starts, then the idle loop through net_service(). The idle loop
+// is never preempted into a process (the timer only preempts a running
+// process), so that context is never interleaved with itself and nothing
+// below is locked. A process never calls into the stack: the only way in
+// from a syscall is icmp_ping(), which hands its request over through a
+// small state block guarded by irq_save()/irq_restore(). No IRQ handler
+// touches the network (the e1000 interrupt stays masked).
 //
 // Headers are read and written byte by byte with the big-endian helpers
 // below; no struct is laid over a frame.
@@ -40,27 +44,36 @@ uint32_t net_get_be32(const uint8_t *p);
 void     net_put_be16(uint8_t *p, uint16_t v);
 void     net_put_be32(uint8_t *p, uint32_t v);
 
+/* Internet checksum (RFC 1071) over len bytes: the one's complement of the
+   one's complement sum of the 16-bit big-endian words, an odd last byte
+   padded with zero. Over data that already holds a correct checksum field
+   it returns 0. */
+uint16_t net_checksum(const uint8_t *p, uint32_t len);
+
+/* 1 if ip is on our subnet (10.0.2.0/24). */
+int net_is_local(uint32_t ip);
+
 /* Copies the MAC from the driver into net_config. Call once, after
    e1000_init() succeeded. */
 void net_init(void);
+
+/* The idle loop's network step: receives what is waiting (net_poll()) and
+   moves the pending ping along (icmp_service()). Returns at once if there
+   is no card. Called from kmain's idle loop on every iteration, with
+   interrupts on and no current process. */
+void net_service(void);
 
 /* Drains up to 16 received frames from the driver and hands each to
    net_input(). Returns how many frames it took (dropped ones included). */
 int net_poll(void);
 
 /* Dispatches one received Ethernet frame by ethertype: ARP goes to
-   arp_input(), everything else is ignored for now (24-C adds IPv4). Frames
+   arp_input(), IPv4 to ip_input(), everything else is dropped. Frames
    shorter than an Ethernet header are ignored. */
 void net_input(const uint8_t *frame, uint16_t len);
 
 /* Prints "a.b.c.d" / "xx:xx:xx:xx:xx:xx" on the console. */
 void net_print_ip(uint32_t ip);
 void net_print_mac(const uint8_t mac[6]);
-
-/* Boot-time check of the ARP layer (24-B): resolves the gateway, resolves
-   it again from the cache, and feeds a synthetic ARP request to the
-   responder. Prints one line per step; every wait has a timeout and nothing
-   here can stop the boot. Does nothing if the card is not ready. */
-void net_boot_selftest(void);
 
 #endif

@@ -390,7 +390,9 @@ Output:
 PASS  boot_ok          4.9s
 PASS  selftest        11.4s
 PASS  pmm_leak        67.8s
-PASS  net_arp          4.9s
+PASS  net_ping_out     5.2s
+PASS  net_ping_in      5.1s
+PASS  net_malformed    5.3s
 PASS  ata_timeout     11.0s
 XFAIL boot_flake     109.1s  TestFailure: 2/30 boots without a disk (see .../build-test/test/boot_flake/fail_*)
 
@@ -449,10 +451,12 @@ about 4 times in 10.
 
 | Case | What it checks |
 |---|---|
-| `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` and `[NET] ARP: 10.0.2.2 is at` lines. A boot without the disk is only reported here (that is `boot_flake`'s job). |
+| `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` line. A boot without the disk is only reported here (that is `boot_flake`'s job). |
 | `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. It takes ~6 s; the 60 s limit catches a return of the ~120 s idle-loop bug. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
 | `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then, informative only: kills `selftest` with Ctrl+C after `[PASS] file create` and reports how `Heap` and `Mem PMM` moved. It reproduces the 44-byte heap item of `docs/TODO.md` every time (229344 to 229300 B, PMM unchanged). |
-| `net_arp` | parses `net.pcap` (plain pcap, read by hand): exactly one who-has 10.0.2.2 from 10.0.2.15, the gateway's reply, and exactly one reply from 10.0.2.15 to 02:00:00:00:00:99 (the responder answering the boot self-test's synthetic request). It waits for the `ARP responder: reply sent` line, never for a fixed time. |
+| `net_ping_out` | `ping 10.0.2.2` over slirp (it answers ICMP echo for its gateway address itself). On the screen: four `Reply from` lines and `Packets: 4 sent, 4 received`. In `net.pcap` (plain pcap, read by hand): 1 to 3 who-has 10.0.2.2 from 10.0.2.15, broadcast, and the gateway's reply; four echo requests with seq 1 to 4, valid IPv4 and ICMP checksums, TTL 64, no options, no fragment bits, id `0x424F`, 32 data bytes, distinct IP identifications; exactly one matching reply per request, same data. |
+| `net_ping_in` | the guest's NIC on a `dgram` socket backend, the test being the other end of the wire (slirp never delivers ICMP from outside, and tap needs root). The test injects an ARP who-has for 10.0.2.15 and checks the reply field by field, then three echo requests (seq 1 to 3, 0, 56 and 1472 data bytes) and checks each reply: MACs, IPs, both checksums, id, seq, TTL 64, total length, data. No other frame may come back, no red cell on screen. |
+| `net_malformed` | same `dgram` setup. One valid echo request first (proves the path works), then 17 bad frames: bad IPv4 checksum, bad ICMP checksum, frame cut short, total length larger than the frame, MF set, non-zero offset, foreign destination, broadcast destination, IHL 4, version 6, total length below the header, ICMP shorter than 8 bytes, echo request with code 1, ICMP type 13, IP protocol 253, ethertype 0x88b5, an unsolicited echo reply. Then a valid request (seq 100). The only frame after the valid first one must be the reply to seq 100, and `uname` must still answer. Every wait is on the frame or the prompt, never on time. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
 | `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATADBG]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case (XFAIL today); with an explicit `RUNS=` it is informative only. |
 
@@ -534,8 +538,13 @@ The driver (`tools/test/qemu_driver.py`, class `Vm`):
 
 Every wait has a hard deadline and re-checks its condition every 50 ms; none
 of them sleeps a fixed time to "let something happen". Use `Vm(ctx.name)`
-directly for a case that does not need the shell (see `net_arp`), and
+directly for a case that does not need the shell (see `boot_ok`), and
 `Vm(ctx.name, subdir=...)` for one that boots several VMs (see `boot_flake`).
+`booted_vm(ctx, netdev=...)` replaces the default `user,id=n0` backend; the
+`net_ping_in` and `net_malformed` cases pass a `dgram` backend from
+`netpkt.Wire` (`tools/test/netpkt.py`), a UDP socket on 127.0.0.1 that
+carries one Ethernet frame per datagram both ways, plus the frame builders
+and parsers they share.
 
 ### CI
 

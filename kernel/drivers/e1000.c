@@ -133,6 +133,9 @@ static uint32_t g_rx_next = 0;            /* next RX descriptor to look at */
 static uint32_t g_tx_tail = 0;
 static uint32_t g_tx_count = 0;           /* frames handed to the card */
 static uint32_t g_rx_enable_tick = 0;     /* timer tick of the RCTL.EN write */
+static int      g_pci_cmd_set = 0;        /* init changed the PCI command register */
+static uint16_t g_pci_cmd_saved = 0;      /* its value before, for the unwind */
+static uint8_t  g_pci_bus, g_pci_dev, g_pci_fn;
 
 static uint32_t e1000_rd32(uint32_t reg) {
     return g_mmio[reg / 4];
@@ -194,6 +197,13 @@ static void e1000_release(void) {
         e1000_wr32(REG_RCTL, 0);
         e1000_wr32(REG_TCTL, 0);
         e1000_wr32(REG_IMC, 0xFFFFFFFFu);
+    }
+    /* Back to the command register as init found it: with Bus Master off
+       the card can no longer DMA into the pages freed below, and with
+       Memory Space off it stops decoding BAR0 (unmapped below). */
+    if (g_pci_cmd_set) {
+        pci_config_write16(g_pci_bus, g_pci_dev, g_pci_fn, 0x04, g_pci_cmd_saved);
+        g_pci_cmd_set = 0;
     }
     for (uint32_t i = 0; i < RX_PAGES; i++)
         if (g_rx_buf[i]) { pmm_free_page(g_rx_buf[i]); g_rx_buf[i] = 0; }
@@ -327,6 +337,11 @@ int e1000_init(void) {
        the rings and buffers by DMA; without it nothing ever moves). The
        other command bits are kept. */
     uint16_t cmd = pci_config_read16(bus, dev, fn, 0x04);
+    g_pci_bus = bus;
+    g_pci_dev = dev;
+    g_pci_fn = fn;
+    g_pci_cmd_saved = cmd;
+    g_pci_cmd_set = 1;
     pci_config_write16(bus, dev, fn, 0x04,
                        (uint16_t)(cmd | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
 

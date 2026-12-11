@@ -1,5 +1,6 @@
 """Boot to the shell prompt with no error, no panic, no crash screen, and
-the network boot self-test lines present. Whether the disk was found is
+the e1000 driver's boot line present (the ARP boot self-test is gone since
+24-C; ping is checked by the net_* cases). Whether the disk was found is
 boot_flake's job (known intermittent "no disk", docs/TODO.md); here it is
 only reported."""
 
@@ -22,6 +23,6 @@ def run(ctx):
             raise TestFailure("%d red-background cells on screen (crash handler?)" % red)
         if "ERROR" in vm.screen_text() or "PANIC" in vm.last_screen:
             raise TestFailure("error text on screen")
-        for want in ("[NET] e1000: MAC 52:54:00:12:34:56, link up", "[NET] ARP: 10.0.2.2 is at"):
+        for want in ("[NET] e1000: MAC 52:54:00:12:34:56, link up",):
             if want not in log:
                 raise TestFailure("missing boot line: %r" % want)

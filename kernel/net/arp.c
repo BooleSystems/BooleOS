@@ -1,12 +1,10 @@
-// booleos/kernel/net/arp.c — ARP over Ethernet/IPv4 (Phase 24-B).
+// booleos/kernel/net/arp.c — ARP over Ethernet/IPv4 (Phase 24-B, 24-C).
 //
 // Fixed cache of ARP_CACHE_SIZE entries, no allocation. A frame is built in
 // one static buffer and handed to e1000_send(), which copies it into the
-// card's TX buffer before returning, so the buffer can be reused right away
-// (arp_resolve() sends a request, then the replies arp_input() sends while
-// it waits reuse the same buffer).
+// card's TX buffer before returning, so the buffer can be reused right away.
 //
-// Context: kernel, not IRQ, one caller at a time (see net.h).
+// Context: the network context only, one caller at a time (see net.h).
 
 #include "arp.h"
 #include "net.h"
@@ -28,9 +26,6 @@
 
 #define ARP_OP_REQUEST 1
 #define ARP_OP_REPLY   2
-
-#define ARP_TRIES        3
-#define ARP_WAIT_TICKS   50    /* ~500 ms per request */
 
 typedef struct {
     uint32_t ip;
@@ -97,29 +92,17 @@ static int send_arp(uint16_t oper, const uint8_t *eth_dst,
     return e1000_send(g_frame, ARP_FRAME_LEN);
 }
 
-int arp_resolve(uint32_t ip, uint8_t mac_out[6]) {
+int arp_lookup(uint32_t ip, uint8_t mac_out[6]) {
+    const arp_entry_t *e = cache_lookup(ip);
+    if (!e) return -1;
+    copy_mac(mac_out, e->mac);
+    return 0;
+}
+
+int arp_request(uint32_t ip) {
     static const uint8_t broadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
     static const uint8_t zero[6]      = { 0, 0, 0, 0, 0, 0 };
-
-    const arp_entry_t *e = cache_lookup(ip);
-    if (e) { copy_mac(mac_out, e->mac); return 0; }
-    if (!e1000_ready()) return -1;
-
-    for (int t = 0; t < ARP_TRIES; t++) {
-        (void)send_arp(ARP_OP_REQUEST, broadcast, zero, ip);   /* a failed send just waits out its try */
-
-        /* timer_poll_delay_ms() counts on the PIT itself and rounds up to
-           one timer period (10 ms), so the iteration count also bounds the
-           wait if the tick counter stopped. */
-        uint32_t start = timer_get_ticks();
-        for (uint32_t it = 0; it < ARP_WAIT_TICKS && timer_get_ticks() - start < ARP_WAIT_TICKS; it++) {
-            net_poll();
-            e = cache_lookup(ip);
-            if (e) { copy_mac(mac_out, e->mac); return 0; }
-            timer_poll_delay_ms(1);
-        }
-    }
-    return -1;
+    return send_arp(ARP_OP_REQUEST, broadcast, zero, ip);
 }
 
 void arp_input(const uint8_t *frame, uint16_t len) {

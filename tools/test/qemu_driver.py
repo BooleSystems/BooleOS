@@ -104,11 +104,15 @@ def make_disk_template():
 
 
 class Vm:
-    def __init__(self, case, subdir=None, keep_dir=False):
+    def __init__(self, case, subdir=None, keep_dir=False, netdev=None):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
-        keep_dir: do not wipe the artifact dir first."""
+        keep_dir: do not wipe the artifact dir first.
+        netdev: the -netdev backend of the e1000 (its id must be n0); the
+        default is QEMU's user-mode network, "user,id=n0". The network cases
+        that inject frames pass a dgram backend (tools/test/netpkt.py)."""
         self.case = case
+        self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
             shutil.rmtree(self.dir)
@@ -164,7 +168,7 @@ class Vm:
                 "-display", "none",
                 "-qmp", "unix:%s,server,nowait" % self.qmp_path,
                 "-no-reboot",
-                "-netdev", "user,id=n0",
+                "-netdev", self.netdev,
                 "-device", "e1000,netdev=n0",
                 "-object", "filter-dump,id=f0,netdev=n0,file=%s" % self.pcap_path]
         args += shlex.split(os.environ.get("QEMU_EXTRA", ""))

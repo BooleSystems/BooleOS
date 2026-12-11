@@ -25,19 +25,36 @@ Working on `0.24.0-nightly` (`BOOLEOS_PHASE` stays `23` until Phase 24 closes).
 lost wakeup (fixed: docs/scheduler.md "Idle loop", selftest ~120 s -> ~6 s)
 and added a timeout + channel reset to `ata_wait_irq()` (docs/filesystem.md).
 Still open in docs/TODO.md: the probe "no disk" (~3% of boots) and the
-selftest hangs seen only before the idle-loop fix. 24-B's ARP is validated
-in QEMU by the `net_arp` case (one who-has).
+selftest hangs seen only before the idle-loop fix. 24-C's ping is validated
+in QEMU by the `net_ping_out`, `net_ping_in` and `net_malformed` cases.
 
-### In progress: 0.24.0 / 24-C (IP + ICMP); 24-A and 24-B done
+### In progress: 0.24.0, all three sub-phases done; next is closing Phase 24
+
+**Where it stopped (2026-12-11):** 24-C (IPv4, ICMP echo, `SYS_PING` 37,
+shell `ping`) is done and validated in QEMU: `make test` has the three new
+net cases and they pass. Next step: close Phase 24 as `v0.24.0` (handoff P4,
+the end-of-phase flow and Definition of Done B in CLAUDE.md). Still open
+and not blocking: the ATA probe "no disk" (~3% of boots, `boot_flake`), and
+the owner's manual Safe Mode test of the new `read_key` (only the owner can
+run it, with a window).
+
+24-C design, the non-obvious part (`docs/network.md`, "Concurrency (24-C)"):
+the whole stack runs in the kmain idle loop (`net_service()` after
+`scheduler_run_once()`), which the timer never preempts into a process, so
+nothing in `kernel/net/` or the e1000 send/receive path is locked. A process
+in `SYS_PING` only posts a request into one state block and reads the result,
+under `irq_save()`/`irq_restore()`, sleeping one tick between reads. The
+handoff recommended the e1000 RX IRQ instead (option B); polling was chosen
+because it needs no lock here and the IRQ would only cut latency from one
+tick to less. `arp_resolve()` (a spin) became `arp_lookup()` +
+`arp_request()`, the boot self-test and its ~1.2 s delay are gone, and an
+e1000 init failure now restores the PCI command register.
 
 24-A (raw e1000 driver) is validated in QEMU (init, MAC, link up, TX and RX,
-selftest 34/34, PMM 3760 KB). 24-B adds `kernel/net/` (net.c: config,
-big-endian helpers, `net_poll()`/`net_input()`, boot self-test; arp.c: cache,
-`arp_resolve()`, `arp_input()`) and fixes the TX-buffer reuse after a send
-timeout. Validated in QEMU by the `net_arp` harness case. Non-obvious: the boot self-test waits
-120 ticks after `RCTL.EN` before resolving, because QEMU's e1000 holds RX
-frames ~1 s after an RCTL write and `arp_resolve()`'s 500 ms retry would
-otherwise put a second who-has on the wire (`docs/network.md`).
+selftest 34/34). 24-B added `kernel/net/` (net.c, arp.c) and fixed the
+TX-buffer reuse after a send timeout. QEMU's e1000 holds RX frames ~1 s after
+an RCTL write (`docs/network.md`), so a ping typed right after boot can need
+a second who-has.
 
 24-A investigation, from the code:
 

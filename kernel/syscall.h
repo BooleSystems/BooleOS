@@ -47,6 +47,11 @@
 #define SYS_UNLINK        35  /* unlink(path) — deletes a FAT16 file → 0, or -1 (missing, a directory, open by any process) */
 #define SYS_RMDIR         36  /* rmdir(path) — deletes an empty FAT16 directory → 0, or -1 (missing, not empty, a file,
                                   root/"."/"..", or some process's cwd) */
+#define SYS_PING          37  /* ping(ip, seq, timeout_ticks) — one ICMP echo request to ip (host order,
+                                  10.0.2.2 = 0x0A000202), waits for its reply (timeout 0 = 100 ticks,
+                                  capped at 1000) → round trip in ticks (>= 0), or -1 no card,
+                                  -2 next hop did not answer ARP, -3 timeout, -4 another ping in
+                                  flight, -5 send failed (kernel/net/icmp.h) */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 

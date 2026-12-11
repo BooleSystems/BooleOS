@@ -321,10 +321,8 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     // table) and before the first exec(): its registers are mapped into the
     // kernel directory, and only PDEs present when a process directory is
     // created get copied into it. Never fails the boot.
-    if (e1000_init()) {
-        net_init();
-        net_boot_selftest();   /* ARP (24-B); ~1 s under QEMU, see docs/network.md */
-    }
+    if (e1000_init())
+        net_init();   /* the stack runs from the idle loop below (net_service()) */
     debug_step("network init done");
 
     print_separator();
@@ -366,6 +364,14 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
        check on is taken by the hlt itself and wakes it, never lost. */
     for (;;) {
         scheduler_run_once();
+        /* Network step (Phase 24-C): receive, answer, move the pending ping
+           along. Here, with no current process, it can never be preempted
+           into a process; that is what keeps the stack unlocked
+           (docs/network.md, "Concurrency"). It wakes no process itself: a
+           process in SYS_PING sleeps one tick at a time and reads the
+           result when the timer wakes it. With nothing READY the hlt below
+           lasts until the next IRQ, so a frame waits at most one tick. */
+        net_service();
         __asm__ volatile ("cli" ::: "memory");
         if (scheduler_has_ready())
             __asm__ volatile ("sti" ::: "memory");

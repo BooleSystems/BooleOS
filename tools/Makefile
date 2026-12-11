@@ -62,6 +62,8 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/drivers/pci.c \
             $(ROOT)/kernel/drivers/e1000.c \
             $(ROOT)/kernel/net/net.c \
+            $(ROOT)/kernel/net/ip.c \
+            $(ROOT)/kernel/net/icmp.c \
             $(ROOT)/kernel/net/arp.c \
             $(ROOT)/kernel/fs/fat16.c \
             $(ROOT)/kernel/fs/vfs.c

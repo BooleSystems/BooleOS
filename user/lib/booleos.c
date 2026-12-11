@@ -253,6 +253,13 @@ int nos_rmdir(const char *path) {
     return ret;
 }
 
+int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks) {
+    int ret;
+    __asm__ volatile ("int $0x80"
+        : "=a"(ret) : "0"(SYS_PING), "b"(ip), "c"(seq), "d"(timeout_ticks) : "memory");
+    return ret;
+}
+
 int nos_reboot(void) {
     int ret;
     __asm__ volatile ("int $0x80"
