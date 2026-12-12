@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.29.0"
+#define BOOLEOS_VERSION      "0.30.0-nightly"
 #define BOOLEOS_PHASE        "29"
 #define BOOLEOS_PHASE_DESC   "Syscall compatibility"
 

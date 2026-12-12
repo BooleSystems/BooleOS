@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.30.0-nightly`.
+- `tools/prev/` holds the v0.29.0 snapshot (kernel and ramfs built from the `v0.29.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.29.0.
+
 ## [0.29.0] - 2026-12-12 - Phase 29: Syscall compatibility
 
 Programs get named error codes, a clock that does not wrap, and calls that refuse what they do not know. Every release from now on stores a test program that later kernels must keep running unchanged, and an app can ship one build per architecture in a single directory.
