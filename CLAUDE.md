@@ -1,685 +1,634 @@
-## Regras de verificação
+## Verification rules
 
-- **Harness automático (`make test`, ver docs/testing.md).** O que ele cobre
-  (boot, rede no boot, selftest, vazamento de PMM, flake do probe do ATA) é
-  validado rodando `cd tools && make test`, sem pedir ao usuário. Rodar `make
-  test` faz parte do critério de pronto de toda feature (Definition of Done,
-  A). Um caso novo vira obrigação sempre que a feature tiver comportamento
-  observável por serial/tela/pcap. `make test-fast` (-icount) serve só pra
-  iteração rápida: não é fiel e esconde bug de timing, nunca vale como "pronto".
-- **`make test` NUNCA roda `make clean` nem escreve no `build/` do dev.** Ele
-  builda do zero no próprio diretório (`build-test/`, via `make BUILD=...`) e
-  copia um disco limpo por caso. Isso já custou o `build/disk.img` do dono uma
-  vez (um `make clean` rodado na árvore dele por engano). Qualquer comando de
-  verificação automática segue a mesma regra: diretório próprio ou worktree
-  descartável, nunca o `build/` do dev.
-- O menu e o shell restrito do Safe Mode (caso `safemode`) e a entrada
-  "previous release" do GRUB (caso `prev_release`) têm caso no harness desde
-  0.24.0. Fora do que o harness cobre (UI do `edit`, tela de crash e reboot,
-  hardware real, qualquer coisa sem caso em `tools/test/cases/`), continua valendo a regra antiga: NUNCA
-  rodar QEMU automaticamente pra verificar boot ou capturar screenshot; diga
-  o comando exato (ex: "cd tools && make run", depois os comandos de shell a
-  digitar) e aguarde o usuário rodar e colar o output.
-- NUNCA usar sleeps longos (>2s) em comandos de verificação; o harness espera
-  por condição com timeout, nunca por tempo fixo.
-- Depois de qualquer mudança de código, SEMPRE rode "make clean &&
-  make" (não só "make") antes de pedir pro usuário testar (o `make test`
-  já faz o equivalente no `build-test/` dele), e
-  confirme no output que os arquivos relevantes foram realmente
-  recompilados (procure a linha "CC ../kernel/arquivo.c" no log de
-  build). Um "make" sem "clean" pode silenciosamente não recompilar
-  se a dependência não estiver corretamente declarada no Makefile,
-  fazendo o usuário testar um binário antigo sem saber.
-- Nunca assuma que um teste "passou" ou "falhou" sem ver o output
-  real (do `make test` ou colado pelo usuário) — não infira do fato de ter compilado sem
-  erro que o comportamento em runtime está correto.
+- **Automatic harness (`make test`, see docs/testing.md).** What it covers
+  (boot, network at boot, selftest, PMM leak, ATA probe flake) is validated by
+  running `cd tools && make test`, without asking the user. Running `make
+  test` is part of the done criterion of every feature (Definition of Done,
+  A). A new case becomes mandatory whenever the feature has behavior that is
+  observable over serial, screen or pcap. `make test-fast` (-icount) is only
+  for quick iteration: it is not faithful and hides timing bugs, and never
+  counts as "done".
+- **`make test` NEVER runs `make clean` and never writes to the dev's
+  `build/`.** It builds from scratch in its own directory (`build-test/`, via
+  `make BUILD=...`) and copies a clean disk per case. This already cost the
+  owner's `build/disk.img` once (a `make clean` run in their tree by mistake).
+  Any automatic verification command follows the same rule: its own directory
+  or a disposable worktree, never the dev's `build/`.
+- The Safe Mode menu and restricted shell (case `safemode`) and the GRUB
+  "previous release" entry (case `prev_release`) have had a harness case since
+  0.24.0. Outside what the harness covers (the `edit` UI, the crash screen
+  and reboot, real hardware, anything without a case in
+  `tools/test/cases/`), the old rule still applies: NEVER run QEMU
+  automatically to verify boot or capture a screenshot; give the exact
+  command (e.g. "cd tools && make run", then the shell commands to type) and
+  wait for the user to run it and paste the output.
+- NEVER use long sleeps (>2s) in verification commands; the harness waits on a
+  condition with a timeout, never for a fixed time.
+- After any code change, ALWAYS run "make clean && make" (not just "make")
+  before asking the user to test (`make test` already does the equivalent in
+  its own `build-test/`), and confirm in the output that the relevant files
+  were actually recompiled (look for the line "CC ../kernel/file.c" in the
+  build log). A "make" without "clean" can silently skip recompiling if the
+  dependency is not correctly declared in the Makefile, making the user test
+  an old binary without knowing it.
+- Never assume a test "passed" or "failed" without seeing the real output
+  (from `make test` or pasted by the user). Do not infer from the fact that it
+  compiled without errors that the runtime behavior is correct.
 
-## Definition of Done (checklist obrigatório — leia antes de commitar e antes de fechar fase)
+## Definition of Done (mandatory checklist — read before committing and before closing a phase)
 
-Duas coisas foram esquecidas sistematicamente em fases anteriores, e de novo na
-Fase 19: a entrada de `CHANGELOG.md` em `[Unreleased]` e o rastro de pendência
-em `docs/TODO.md`. A fase era implementada e testada direitinho, e o
-encerramento (changelog e doc) era pulado sem ninguém perceber. Por isso esta
-seção é um checklist literal, não prosa: cada item precisa estar de fato
-cumprido, nenhum é opcional, e nenhum pode ser pulado em silêncio. As seções
-"Documentação", "Registro obrigatório no CHANGELOG" e "Convenções de fim de
-fase" abaixo detalham COMO; esta seção diz O QUE precisa estar feito e QUANDO.
+Two things were systematically forgotten in earlier phases, and again in
+Phase 19: the `CHANGELOG.md` entry under `[Unreleased]` and the pending-work
+trail in `docs/TODO.md`. The phase was implemented and tested properly, and
+the closing work (changelog and docs) was skipped without anyone noticing.
+That is why this section is a literal checklist, not prose: every item must
+actually be done, none is optional, and none may be skipped silently. The
+sections "Documentation", "Mandatory CHANGELOG entry" and "End-of-phase
+conventions" below detail HOW; this section says WHAT must be done and WHEN.
 
-### A) Durante o desenvolvimento — em cada commit que fecha uma subtarefa real
-(não em cada linha alterada)
+### A) During development — in every commit that closes a real subtask
+(not in every changed line)
 
-- [ ] Se a documentação técnica formal daquilo ainda não existe, deixar rastro
-  mínimo em `docs/TODO.md`, num destes dois formatos:
+- [ ] If the formal technical documentation for it does not exist yet, leave
+  a minimal trail in `docs/TODO.md`, in one of these two formats:
   ```
-  WIP: documentar <feature> (arquivos: caminho/a.c, caminho/b.h)
-  TODO later doc. Related files: caminho/a.c, caminho/b.h
+  WIP: document <feature> (files: path/a.c, path/b.h)
+  TODO later doc. Related files: path/a.c, path/b.h
   ```
-  Obrigatório MESMO quando parece óbvio o que foi feito — quem escreve o código
-  tem o contexto mais fresco, e recuperá-lo depois é caro.
-- [ ] Deixar uma entrada em `CHANGELOG.md`, seção `[Unreleased]` (Added / Changed
-  / Fixed), descrevendo a subtarefa. Vale para toda tarefa que edita qualquer
-  arquivo do repositório, inclusive doc pura. Não deixar "pro polish".
-- [ ] Se a subtarefa mexeu em código (`kernel/`, `user/`, `boot/`, Makefile),
-  `cd tools && make test` rodado e sem FAIL nem XPASS (XFAIL é falha conhecida,
-  com item no `docs/TODO.md`). Reportar a tabela PASS/FAIL com as durações.
+  Mandatory EVEN when what was done seems obvious — whoever writes the code
+  has the freshest context, and recovering it later is expensive.
+- [ ] Leave an entry in `CHANGELOG.md`, section `[Unreleased]` (Added /
+  Changed / Fixed), describing the subtask. It applies to every task that
+  edits any file in the repository, pure docs included. Do not leave it "for
+  the polish".
+- [ ] If the subtask touched code (`kernel/`, `user/`, `boot/`, Makefile),
+  `cd tools && make test` was run with no FAIL and no XPASS (XFAIL is a known
+  failure, with an item in `docs/TODO.md`). Report the PASS/FAIL table with
+  the durations.
 
-### B) No commit de polish final de qualquer fase (o que fecha a fase, antes do merge `nightly` -> `main`)
+### B) In the final polish commit of any phase (the one that closes the phase, before the `nightly` -> `main` merge)
 
-Todos os itens abaixo, nenhum pulado silenciosamente:
+All the items below, none skipped silently:
 
-- [ ] **CHANGELOG.md — item BLOQUEANTE, o mais esquecido até agora.** A seção
-  `[Unreleased]` contém, de verdade no arquivo, UMA entrada consolidada
-  (Added/Changed/Fixed) cobrindo a fase inteira — não uma entrada por subfase, e
-  sem narrar bug que nasceu e morreu dentro da própria fase — e ela é renomeada
-  para `## [X.Y.Z]` no fechamento. **A fase NÃO está fechada sem essa entrada
-  existir no arquivo.** Confirmar abrindo o arquivo, não por lembrança.
-- [ ] README.md atualizado (só fase inteira fechada aparece; banner ASCII do topo
-  editado à mão; lista de arquivos e de docs em dia).
-- [ ] ROADMAP.md sincronizado (tabela granular, seção da fase, dependências).
-- [ ] `kernel/version.h` atualizado (sufixo `-nightly` removido, fase e descrição).
-- [ ] Toda pendência de `docs/TODO.md` referente à fase virou documentação de
-  verdade nos `docs/*.md` corretos e SAIU do `TODO.md` (o arquivo fica só com os
-  cabeçalhos quando a versão fecha).
-- [ ] PROGRESS.md atualizado (fase atual, dívidas técnicas, próxima fase).
-- [ ] `docs/syscalls.md` conferido contra `kernel/syscall.h` (ver seção de
-  números de syscall).
-- [ ] `make test` (modo fiel, não `test-fast`) sem FAIL nem XPASS, e
-  selftest 100% passando nele. Se o caso `selftest` ainda estiver XFAIL, o
-  usuário roda o selftest no QEMU e cola a saída.
-- [ ] Depois do merge `nightly` -> `main`: tag anotada `vX.Y.Z` criada e enviada
-  ao `origin` (ver "Tag de release" em Convenções de fim de fase).
-- [ ] `make snapshot` rodado NA ÁRVORE DA TAG e o `tools/prev/` resultante
-  commitado em `nightly` (ver "Snapshot da release anterior").
-- [ ] **Release do GitHub publicado (`gh release create`) — bloqueante como os
-  outros: a versão NÃO está lançada só com a tag; o Release precisa existir no
-  GitHub.** Com:
-  - `booleos-X.Y.Z.zip` contendo: o ISO bootável (buildado da árvore da TAG, num
-    worktree limpo), uma imagem de disco **LIMPA em branco** (32 MB FAT16
-    regenerada do zero via `tools/make_disk.sh`, só com o `readme.txt`
-    padrão — NUNCA a `build/disk.img` que sobrou de rodar selftest, `make inject`
-    ou o SDK) e um `README.txt` dentro do zip com o comando exato de QEMU para
-    rodar sem compilar nada (sem `-display` e sem `-no-reboot`; nenhum texto
-    específico de um sistema operacional — o público é "quem não quer compilar").
-    Conferir com `mdir` que o disco do zip só tem o `readme.txt`.
-  - Título do Release: `BooleOS X.Y.Z - <nome da fase>`. Descrição, nesta ordem: a
-    primeira linha em negrito `BooleOS X.Y.Z - Phase N: <nome da fase>`, o parágrafo
-    "Don't want to compile?" com o nome do zip e o link do QEMU, a seção "Changes"
-    (cabeçalho `## Changes`, subseções `####`) puxada direto
-    da entrada `[X.Y.Z]` do CHANGELOG (Added/Changed/Fixed) e o link do CHANGELOG
-    completo. Seguir o formato do Release da versão anterior (`gh release view
-    vA.B.C`).
-  - Conferir depois com `gh release view vX.Y.Z` (asset presente, não é draft).
+- [ ] **CHANGELOG.md — BLOCKING item, the most forgotten so far.** The
+  `[Unreleased]` section really contains, in the file, ONE consolidated entry
+  (Added/Changed/Fixed) covering the whole phase — not one entry per
+  sub-phase, and without narrating a bug that was born and died inside the
+  phase itself — and it is renamed to `## [X.Y.Z]` at closing. **The phase is
+  NOT closed without that entry existing in the file.** Confirm by opening the
+  file, not from memory.
+- [ ] README.md updated (only a fully closed phase appears; the ASCII banner at
+  the top edited by hand; file list and docs list up to date).
+- [ ] ROADMAP.md in sync (granular table, the phase's section, dependencies).
+- [ ] `kernel/version.h` updated (`-nightly` suffix removed, phase and
+  description).
+- [ ] Every `docs/TODO.md` item belonging to the phase became real
+  documentation in the right `docs/*.md` and LEFT `TODO.md` (the file keeps
+  only the headers when the version closes).
+- [ ] PROGRESS.md updated (current phase, technical debt, next phase).
+- [ ] `docs/syscalls.md` checked against `kernel/syscall.h` (see the syscall
+  numbers section).
+- [ ] `make test` (faithful mode, not `test-fast`) with no FAIL and no XPASS,
+  and selftest 100% passing in it. If the `selftest` case is still XFAIL, the
+  user runs the selftest in QEMU and pastes the output.
+- [ ] After the `nightly` -> `main` merge: annotated tag `vX.Y.Z` created and
+  pushed to `origin` (see "Release tag" in End-of-phase conventions).
+- [ ] `make snapshot` run IN THE TAG'S TREE and the resulting `tools/prev/`
+  committed to `nightly` (see "Previous release snapshot").
+- [ ] **GitHub Release published (`gh release create`) — blocking like the
+  others: the version is NOT released with the tag alone; the Release must
+  exist on GitHub.** With:
+  - `booleos-X.Y.Z.zip` containing: the bootable ISO (built from the TAG's
+    tree, in a clean worktree), a **CLEAN blank** disk image (32 MB FAT16
+    regenerated from scratch via `tools/make_disk.sh`, with only the default
+    `readme.txt` — NEVER the `build/disk.img` left over from running selftest,
+    `make inject` or the SDK) and a `README.txt` inside the zip with the exact
+    QEMU command to run without compiling anything (no `-display` and no
+    `-no-reboot`; no text specific to one operating system — the audience is
+    "people who don't want to compile"). Check with `mdir` that the zip's disk
+    only has `readme.txt`.
+  - Release title: `BooleOS X.Y.Z - <phase name>`. Description, in this order:
+    the first line in bold `BooleOS X.Y.Z - Phase N: <phase name>`, the "Don't
+    want to compile?" paragraph with the zip name and the QEMU link, the
+    "Changes" section (header `## Changes`, subsections `####`) taken straight
+    from the CHANGELOG `[X.Y.Z]` entry (Added/Changed/Fixed) and the link to
+    the full CHANGELOG. Follow the format of the previous version's Release
+    (`gh release view vA.B.C`).
+  - Then check with `gh release view vX.Y.Z` (asset present, not a draft).
 
-**Antes de declarar qualquer fase fechada, releia esse checklist item por item
-contra o estado real dos arquivos, não contra a lembrança do que foi feito.**
+**Before declaring any phase closed, reread this checklist item by item
+against the real state of the files, not against your memory of what was
+done.**
 
-## Debug e instrumentação temporária
+## Debug and temporary instrumentation
 
-- Prints de debug adicionados durante investigação DEVEM escrever
-  SÓ na serial (serial_putchar/serial_puts/serial_u32/etc), NUNCA em
-  VGA (vga_putchar/vga_puts), a menos que explicitamente pedido o
-  contrário. O comando "edit" do shell desenha sua própria UI direto
-  na tela VGA (barra de status, cursor, texto), e qualquer print de
-  debug em VGA se mistura visualmente com a interface e quebra o
-  teste. Isso já aconteceu múltiplas vezes nesse projeto.
-- Atenção: vga_putchar() já espelha automaticamente cada caractere
-  pra serial. NUNCA escreva manualmente em serial DEPOIS de chamar
-  uma função que já usa vga_puts()/vga_putchar() internamente — isso
-  duplica a saída na serial (já causou bug de "print duplicado" que
-  pareceu, por engano, sintoma de syscall rodando duas vezes). Essa
-  mesma regra vale, no futuro, para console_putc() e para msg() (ver
-  seções de camadas de abstração e idioma/saída de texto abaixo): o
-  espelhamento pra serial deve viver dentro da função abstrata,
-  nunca duplicado manualmente por cima dela.
-- Sempre que investigar um bug, prefira contadores/instrumentação
-  cirúrgica (ex: contador global de chamadas, print do valor exato
-  numa função específica) em vez de reescrever lógica "no escuro".
-  Reportar os valores encontrados ANTES de aplicar qualquer fix.
-- Ao final de uma investigação, remova TODOS os prints de debug
-  temporários adicionados durante ela, mas preserve 100% da lógica
-  de correção. Rode "make clean && make" pra confirmar que a remoção
-  não quebrou o build, e liste explicitamente quais arquivos tiveram
-  debug removido.
-- Nunca conclua "não há bug" sem antes reproduzir o cenário exato
-  reportado (inclusive em disco/estado limpo, se relevante — ex:
-  "rm -f build/disk.img && make disk" antes de testar bugs de FAT16).
+- Debug prints added during an investigation MUST write ONLY to serial
+  (serial_putchar/serial_puts/serial_u32/etc), NEVER to VGA
+  (vga_putchar/vga_puts), unless explicitly asked otherwise. The shell's
+  "edit" command draws its own UI directly on the VGA screen (status bar,
+  cursor, text), and any debug print to VGA mixes visually with the interface
+  and breaks the test. This has happened multiple times in this project.
+- Note: vga_putchar() already mirrors every character to serial
+  automatically. NEVER write to serial manually AFTER calling a function that
+  already uses vga_puts()/vga_putchar() internally — that duplicates the
+  output on serial (it already caused a "duplicated print" bug that wrongly
+  looked like a symptom of a syscall running twice). The same rule applies, in
+  the future, to console_putc() and to msg() (see the sections on abstraction
+  layers and on language/text output below): the mirroring to serial must
+  live inside the abstract function, never duplicated by hand on top of it.
+- Whenever you investigate a bug, prefer surgical counters/instrumentation
+  (e.g. a global call counter, printing the exact value in one specific
+  function) over rewriting logic "in the dark". Report the values found
+  BEFORE applying any fix.
+- At the end of an investigation, remove ALL the temporary debug prints added
+  during it, but keep 100% of the fix logic. Run "make clean && make" to
+  confirm the removal did not break the build, and list explicitly which
+  files had debug removed.
+- Never conclude "there is no bug" without first reproducing the exact
+  reported scenario (including on a clean disk/state, if relevant — e.g.
+  "rm -f build/disk.img && make disk" before testing FAT16 bugs).
 
-## Convenções técnicas
+## Technical conventions
 
-- C99 estrito, sem libc (bare metal)
-- NASM para assembly
-- Sem alocação dinâmica sem passar pelo heap manager já existente
+- Strict C99, no libc (bare metal)
+- NASM for assembly
+- No dynamic allocation that does not go through the existing heap manager
   (kmalloc/kfree)
-- Preservar compatibilidade com FAT16/VFS já implementado
-- Qualquer mudança em scheduler, interrupts, ou timing de hardware
-  (ex: probing de dispositivos ATA) merece atenção redobrada com
-  race conditions — nunca assumir que um delay fixo é suficiente
-  onde um polling real de status é o correto (ex: bug histórico do
-  probe ATA usando delay fixo de 400ns em vez de polling do bit BSY)
-- Cuidado com arrays de tamanho fixo em structs de disco (ex:
-  name[8]/ext[3] separados em dirents FAT16): nunca indexar além do
-  tamanho declarado do array mesmo que o layout de memória pareça
-  contíguo — isso é undefined behavior em C e já causou bugs onde o
-  print de debug mostrava valores corretos mas a comparação lógica
-  falhava (o compilador pode gerar código diferente para leitura
-  fora dos limites declarados). Sempre construir um buffer explícito
-  do tamanho certo antes de comparar/combinar campos assim.
-- Cuidado com lógica duplicada: se uma função de busca/comparação
-  (ex: fat16_find/dir_lookup) tem uma cópia inline equivalente em
-  outro lugar do código, um bug corrigido numa cópia não é
-  automaticamente corrigido na outra. Ao corrigir um bug desse tipo,
-  procure por padrões idênticos em outros arquivos antes de
-  considerar o problema resolvido.
-- Funções que fazem I/O de baixo nível (ex: ata_write_sector) devem
-  distinguir claramente "operação principal falhou" de "confirmação/
-  flush subsequente falhou" — não retornar erro genérico que faça o
-  chamador de mais alto nível (fat16_create, etc) pensar que nada foi
-  escrito quando na verdade foi.
-- Ao adicionar um parâmetro que muda o comportamento de uma cadeia de
-  chamadas inteira (ex: cwd_cluster na Fase 15, stdin_redirect/
-  stdout_redirect na Fase 16), threade-o explicitamente por toda a
-  cadeia (syscall → exec()/fork() → scheduler_spawn_* →
-  process_spawn_*) em vez de assumir herança implícita. exec() em
-  BooleOS NÃO substitui a imagem do processo chamador como o exec()
-  POSIX — ele cria um process_t inteiramente novo e independente via
-  process_spawn_user(), então nenhum campo do processo chamador
-  chega automaticamente lá; só fork() copia campos diretamente
-  pai→filho, e mesmo assim cada campo precisa ser copiado
-  explicitamente em process_fork(), nunca por "efeito colateral". Ao
-  planejar qualquer feature nova que dependa de estado do processo
-  (cwd, redirecionamento, variável de ambiente futura, etc.),
-  verifique explicitamente se ela precisa passar tanto pelo caminho
-  de fork() quanto pelo de exec() antes de implementar — isso já
-  gerou um bug real (Fase 15: cwd_cluster só tinha sido pensado para
-  fork(), exec() sempre resetava pra root) e quase gerou outro
-  (Fase 16: o plano original de pipes assumia fork()+exec() ao estilo
-  POSIX pro shell lançar comandos de pipeline, o que teria criado
-  processos a mais e nunca propagado os redirecionamentos, porque
-  exec() aqui não substitui processo nenhum).
-- Qualquer código que rode como parte do Safe Mode (ver seção
-  dedicada abaixo) NUNCA pode depender de process_spawn_user/fork/exec ou
-  de qualquer coisa que passe pelo scheduler — o propósito do Safe
-  Mode é sobreviver a bug justamente nesses subsistemas.
+- Preserve compatibility with the FAT16/VFS already implemented
+- Any change to the scheduler, interrupts, or hardware timing (e.g. probing
+  ATA devices) deserves extra care with race conditions — never assume a
+  fixed delay is enough where real status polling is the correct approach
+  (e.g. the historical ATA probe bug that used a fixed 400ns delay instead of
+  polling the BSY bit)
+- Be careful with fixed-size arrays in disk structs (e.g. name[8]/ext[3]
+  separate in FAT16 dirents): never index past the declared array size even if
+  the memory layout looks contiguous — that is undefined behavior in C and
+  already caused bugs where the debug print showed correct values but the
+  logical comparison failed (the compiler may generate different code for a
+  read outside the declared bounds). Always build an explicit buffer of the
+  right size before comparing/combining fields like this.
+- Be careful with duplicated logic: if a search/comparison function (e.g.
+  fat16_find/dir_lookup) has an equivalent inline copy somewhere else in the
+  code, a bug fixed in one copy is not automatically fixed in the other. When
+  fixing a bug of this kind, look for identical patterns in other files before
+  considering the problem solved.
+- Functions that do low-level I/O (e.g. ata_write_sector) must clearly
+  distinguish "the main operation failed" from "the subsequent
+  confirmation/flush failed" — do not return a generic error that makes the
+  higher-level caller (fat16_create, etc.) think nothing was written when
+  something actually was.
+- When adding a parameter that changes the behavior of a whole call chain
+  (e.g. cwd_cluster in Phase 15, stdin_redirect/stdout_redirect in Phase 16),
+  thread it explicitly through the whole chain (syscall → exec()/fork() →
+  scheduler_spawn_* → process_spawn_*) instead of assuming implicit
+  inheritance. exec() in BooleOS does NOT replace the calling process's image
+  like POSIX exec() — it creates an entirely new, independent process_t via
+  process_spawn_user(), so no field of the calling process reaches it
+  automatically; only fork() copies fields directly parent→child, and even
+  then each field must be copied explicitly in process_fork(), never as a
+  "side effect". When planning any new feature that depends on process state
+  (cwd, redirection, a future environment variable, etc.), check explicitly
+  whether it has to go through both the fork() path and the exec() path before
+  implementing — this already produced a real bug (Phase 15: cwd_cluster had
+  only been thought out for fork(), exec() always reset to root) and almost
+  produced another (Phase 16: the original pipe plan assumed POSIX-style
+  fork()+exec() for the shell to launch pipeline commands, which would have
+  created extra processes and never propagated the redirections, because
+  exec() here does not replace any process).
+- Any code that runs as part of Safe Mode (see the dedicated section below)
+  must NEVER depend on process_spawn_user/fork/exec or on anything that goes
+  through the scheduler — the purpose of Safe Mode is to survive bugs in
+  exactly those subsystems.
 
-## Camadas de abstração de hardware (HAL)
+## Hardware abstraction layers (HAL)
 
-- Princípio geral: uma função de acesso a hardware vira candidata a
-  abstração (ex: `console_putc()`, `input_poll_key()`,
+- General principle: a hardware access function becomes a candidate for
+  abstraction (e.g. `console_putc()`, `input_poll_key()`,
   `block_read_sector()`/`block_write_sector()`, `power_reboot()`/
-  `power_shutdown()`, `boot_get_memory_map()`) quando pelo menos UMA
-  destas condições é verdadeira: (a) o código por trás dela já vai
-  ser reescrito de qualquer forma nesta mesma tarefa (custo de
-  embrulhar é ~zero), ou (b) já existe uma segunda implementação real
-  e concreta esperada em breve (não hipotética).
-- NÃO abstrair "no escuro": se só existe UMA implementação e nenhuma
-  segunda está prevista com data/fase concreta (ex: PIC→APIC sem SMP
-  no roadmap, PIT→RTC sem necessidade de hora real, porta serial sem
-  uso real além de espelho de debug, PCI legacy I/O vs MMCONFIG), NÃO
-  crie a interface abstrata ainda — o risco de errar o formato da
-  interface por adivinhação supera o benefício. Espere a segunda
-  implementação real aparecer.
-- Toda função HAL nova deve ser puramente C, arquitetura-neutra na
-  assinatura — a parte específica de arquitetura fica escondida
-  dentro da implementação, nunca vazando pro chamador. Isso importa
-  em especial pro dia de um porte pra outra arquitetura (ex: ARM não
-  tem Multiboot2/porta I/O/PIC — só a lógica C de alto nível
-  sobrevive nesse porte, não a implementação por trás da função HAL).
+  `power_shutdown()`, `boot_get_memory_map()`) when at least ONE of these
+  conditions holds: (a) the code behind it is going to be rewritten anyway in
+  this same task (the cost of wrapping it is ~zero), or (b) a second real,
+  concrete implementation is already expected soon (not hypothetical).
+- Do NOT abstract "in the dark": if there is only ONE implementation and no
+  second one is planned with a concrete date/phase (e.g. PIC→APIC without SMP
+  on the roadmap, PIT→RTC without a need for real time, a serial port with no
+  real use beyond the debug mirror, PCI legacy I/O vs MMCONFIG), do NOT create
+  the abstract interface yet — the risk of guessing the interface shape wrong
+  outweighs the benefit. Wait for the second real implementation to appear.
+- Every new HAL function must be pure C, architecture-neutral in its
+  signature — the architecture-specific part stays hidden inside the
+  implementation, never leaking to the caller. This matters especially for the
+  day of a port to another architecture (e.g. ARM has no Multiboot2/port
+  I/O/PIC — only the high-level C logic survives such a port, not the
+  implementation behind the HAL function).
 
-## Idioma do código e saída de texto
+## Code language and text output
 
-- A partir da v0.10.1, TODO código novo (comentários, mensagens de
-  boot, strings de erro, texto de ajuda, nomes de identificadores)
-  deve ser escrito em INGLÊS, sem exceção — não volte a introduzir
-  português em nenhum arquivo novo ou editado.
-- Isso vale mesmo que um arquivo existente ainda tenha trechos em
-  português que não foram tocados numa tarefa específica: ao editar
-  qualquer parte de um arquivo, aproveite pra traduzir comentários/
-  strings próximos que ainda estejam em português, se estiver dentro
-  do escopo razoável da tarefa.
-- Prompts do usuário no chat de planejamento continuam em português
-  (isso não muda), só o código/output do sistema em si é que deve
-  ser 100% inglês daqui pra frente.
-- **Saída de texto centralizada (a partir da fase que introduzir a
-  camada de abstração de hardware):** toda string que aparece pra
-  quem usa o sistema (mensagem de boot, erro de shell, texto de menu
-  do Safe Mode, etc.) deve passar por um ponto central (ex:
-  `msg(MSG_ID)`) em vez de string literal solta espalhada em
-  printf/vga_puts direto no meio do código. Isso NÃO é um sistema de
-  tradução — a tabela tem hoje uma coluna só, em inglês, que é o
-  idioma padrão e único do BooleOS por tempo indeterminado (o sistema
-  já é 100% inglês, isso é só mover o texto que já existe pra dentro
-  de uma tabela central, não traduzir nada). O único objetivo agora é
-  ter um ponto único de saída, barato de fazer cedo (é puro
-  reposicionamento do que já existe) e caro de fazer tarde (string
-  nova se espalha a cada fase). Não construa suporte a segundo
-  idioma, seletor de idioma, nem coluna extra na tabela até haver
-  pedido explícito disso — sem necessidade real confirmada, isso é
-  custo recorrente em toda fase futura sem benefício correspondente.
+- Since v0.10.1, ALL new code (comments, boot messages, error strings, help
+  text, identifier names) must be written in ENGLISH, without exception — do
+  not reintroduce Portuguese in any new or edited file.
+- This holds even if an existing file still has untouched stretches in
+  Portuguese: when editing any part of a file, take the chance to translate
+  nearby comments/strings that are still in Portuguese, if it is within the
+  reasonable scope of the task.
+- User prompts in the planning chat may still be in Portuguese (that does not
+  change); only the code/output of the system itself must be 100% English from
+  now on. Everything committed to the repository (code, docs, this file) is
+  in English.
+- **Centralized text output (from the phase that introduces the hardware
+  abstraction layer):** every string that appears to the person using the
+  system (boot message, shell error, Safe Mode menu text, etc.) must go
+  through one central point (e.g. `msg(MSG_ID)`) instead of a loose string
+  literal scattered through printf/vga_puts directly in the middle of the
+  code. This is NOT a translation system — the table today has a single
+  column, in English, which is the default and only language of BooleOS for an
+  indefinite time (the system is already 100% English, this is just moving
+  the text that already exists into a central table, not translating
+  anything). The only goal now is to have a single output point, cheap to do
+  early (it is pure repositioning of what already exists) and expensive to do
+  late (new strings spread every phase). Do not build support for a second
+  language, a language selector, or an extra table column until there is an
+  explicit request for it — without a confirmed real need, it is a recurring
+  cost in every future phase with no matching benefit.
 
-## Documentação
+## Documentation
 
-- Estrutura de documentação (a partir da reorganização pós-Fase 14):
-  README.md é um ÍNDICE ENXUTO (overview curto, banner de versão,
-  tabela de fases JÁ CONCLUÍDAS, links pra ROADMAP.md e pra cada
-  docs/<assunto>.md, instruções de build, license) — não repete
-  conteúdo técnico detalhado. ROADMAP.md guarda o planejamento de
-  fases FUTURAS (ainda não concluídas), com goal/approach/risco/
-  dependências de cada uma. docs/<assunto>.md (um arquivo por sistema
-  técnico, ex: docs/memory.md, docs/scheduler.md, docs/syscalls.md,
+- Documentation structure (since the reorganization after Phase 14):
+  README.md is a LEAN INDEX (short overview, version banner, table of ALREADY
+  COMPLETED phases, links to ROADMAP.md and to each docs/<subject>.md, build
+  instructions, license) — it does not repeat detailed technical content.
+  ROADMAP.md holds the planning of FUTURE phases (not yet completed), with
+  goal/approach/risk/dependencies for each. docs/<subject>.md (one file per
+  technical system, e.g. docs/memory.md, docs/scheduler.md, docs/syscalls.md,
   docs/filesystem.md, docs/security.md, docs/pci.md, docs/shell.md,
-  docs/kernel.md, docs/pipes.md, docs/testing.md, docs/setup.md)
-  guarda a descrição detalhada de cada sistema — é aqui que vai o "o
-  que foi implementado" de uma feature nova, não no README.
-- **ROADMAP.md ganha uma tabela granular** (a partir da introdução da
-  branch `nightly`, ver seção dedicada abaixo): uma linha por fase E
-  por subfase já concluída (incluindo retroativamente fases
-  históricas com letra, ex: Fase 2/2b, 3a/3b), apontando pra
-  docs/*.md e CHANGELOG.md como fonte de detalhe — sem duplicar
-  parágrafo técnico nessa tabela, só nome + link.
-- **(Item obrigatório da "Definition of Done", A — não é opcional.)
-  Documentação escrita DURANTE o desenvolvimento em `nightly`, não
-  só no polish final:** toda mudança de código relevante deixa, no
-  mínimo, um ponteiro/stub em docs/TODO.md (ou seção equivalente
-  centralizada) tipo "WIP: documentar <feature> (arquivos: X, Y, Z)"
-  — não precisa estar 100% completo a cada commit, mas não pode
-  ficar sem nenhum rastro até o polish final. Motivo: quem escreveu o
-  código tem o contexto mais fresco; recuperar esse contexto depois
-  é caro.
-- SEMPRE que uma fase/feature nova for concluída e eu confirmar que
-  o teste passou, atualize a documentação como parte da MESMA tarefa
-  (não espere um pedido separado): banner de versão e tabela de fases
-  concluídas no README.md; o docs/<assunto>.md relevante (crie um
-  novo arquivo se a feature não se encaixa em nenhum existente, e
-  linke-o a partir do README) com a descrição detalhada da feature;
-  docs/syscalls.md se adicionou syscall nova; lista de
-  arquivos/estrutura no README se adicionou arquivo novo; e mova a
-  entrada correspondente de ROADMAP.md pra tabela de concluídas do
-  README se a fase estava lá planejada.
-- Isso vale mesmo que o pedido original não mencione o README ou
-  docs/ explicitamente — a atualização da documentação é parte
-  implícita de "fase concluída", não uma tarefa separada que precisa
-  ser pedida.
-- Nunca invente um novo arquivo docs/ ou uma reorganização de
-  documentação por conta própria fora desse fluxo de fim-de-fase —
-  se não estiver claro em qual docs/<assunto>.md uma informação nova
-  deveria entrar, pergunte antes de decidir.
-- Antes de escrever/atualizar qualquer trecho de documentação técnica
-  (comandos de build, setup, arquitetura, toolchain), verifique
-  contra o código/scripts reais em vez de assumir que o texto antigo
-  ainda está certo — esse projeto já teve múltiplas rodadas de docs
-  desatualizadas (arquitetura de cross-compiler errada em setup.md,
-  ferramenta de ramfs referenciada como "a implementar" muito depois
-  de já existir, tamanho de PMM divergente da constante real, comando
-  make inexistente documentado como se existisse, script que não
-  anexa disco sendo confundido com o que anexa). Ao fazer uma
-  auditoria de documentação, confira cada afirmação técnica contra o
-  arquivo fonte relevante (Makefile, script, header) antes de
-  declarar a doc correta.
+  docs/kernel.md, docs/pipes.md, docs/testing.md, docs/setup.md) holds the
+  detailed description of each system — this is where the "what was
+  implemented" of a new feature goes, not in the README.
+- **ROADMAP.md gets a granular table** (since the introduction of the
+  `nightly` branch, see the dedicated section below): one row per phase AND
+  per already-completed sub-phase (including historical lettered phases
+  retroactively, e.g. Phase 2/2b, 3a/3b), pointing to docs/*.md and
+  CHANGELOG.md as the source of detail — without duplicating a technical
+  paragraph in that table, only name + link.
+- **(Mandatory item of the "Definition of Done", A — not optional.)
+  Documentation written DURING development on `nightly`, not only in the final
+  polish:** every relevant code change leaves, at the very least, a
+  pointer/stub in docs/TODO.md (or an equivalent centralized section) like
+  "WIP: document <feature> (files: X, Y, Z)" — it does not need to be 100%
+  complete at every commit, but it cannot be left without any trace until the
+  final polish. Reason: whoever wrote the code has the freshest context;
+  recovering that context later is expensive.
+- WHENEVER a new phase/feature is completed and I confirm the test passed,
+  update the documentation as part of the SAME task (do not wait for a
+  separate request): version banner and completed phases table in README.md;
+  the relevant docs/<subject>.md (create a new file if the feature does not
+  fit any existing one, and link it from the README) with the detailed
+  description of the feature; docs/syscalls.md if a new syscall was added; the
+  file list/structure in the README if a new file was added; and move the
+  corresponding ROADMAP.md entry to the README's completed table if the phase
+  was planned there.
+- This holds even if the original request does not mention the README or
+  docs/ explicitly — updating the documentation is an implicit part of "phase
+  completed", not a separate task that has to be requested.
+- Never invent a new docs/ file or a documentation reorganization on your own
+  outside this end-of-phase flow — if it is not clear which docs/<subject>.md
+  a new piece of information should go in, ask before deciding.
+- Before writing/updating any piece of technical documentation (build
+  commands, setup, architecture, toolchain), verify it against the real
+  code/scripts instead of assuming the old text is still right — this project
+  has already had multiple rounds of outdated docs (wrong cross-compiler
+  architecture in setup.md, a ramfs tool referenced as "to be implemented"
+  long after it existed, a PMM size diverging from the real constant, a
+  nonexistent make command documented as if it existed, a script that does not
+  attach a disk being confused with the one that does). When auditing
+  documentation, check every technical claim against the relevant source file
+  (Makefile, script, header) before declaring the doc correct.
 
-## Memória de trabalho (PROGRESS.md)
+## Working memory (PROGRESS.md)
 
-- TODA sessão nova deve ler PROGRESS.md ANTES de começar qualquer
-  tarefa. Ele existe porque a sessão não tem memória do que foi
-  decidido ou descoberto em sessões anteriores além do que está no
-  código e no git log — PROGRESS.md preenche essa lacuna com
-  decisões de arquitetura não-óbvias e dívidas técnicas conhecidas.
-- PROGRESS.md deve ser atualizado como parte da MESMA tarefa sempre
-  que uma decisão de arquitetura nova for tomada, ou uma dívida
-  técnica nova for identificada ou resolvida — mesma convenção já
-  aplicada ao README.md pra fases concluídas (não é uma tarefa
-  separada que precisa ser pedida).
-- PROGRESS.md também deve refletir, a qualquer momento, qual subfase
-  (letra) da fase atual está em andamento — já que uma fase agora
-  pode levar vários pushes de `nightly` antes de fechar (ver seção de
-  branch abaixo).
-- PROGRESS.md não deve duplicar conteúdo do README.md/ROADMAP.md/
-  docs/ (descrições de fase, tabelas de syscall, etc.) — só
-  referenciar o arquivo/seção relevante. README/ROADMAP/docs
-  continuam sendo a documentação pública do projeto; PROGRESS.md é
-  memória de trabalho interna pra sessões futuras.
-- Se PROGRESS.md passar de ~200-300 linhas, a próxima sessão que
-  notar isso deve consolidar antes de adicionar mais conteúdo:
-  dívidas técnicas já resolvidas devem ser removidas (não empilhadas
-  como histórico — isso é o que o git log já serve pra registrar), e
-  decisões de arquitetura antigas mas ainda relevantes devem ficar
-  mais concisas em vez de acumular indefinidamente.
+- EVERY new session must read PROGRESS.md BEFORE starting any task. It exists
+  because the session has no memory of what was decided or discovered in
+  earlier sessions beyond what is in the code and the git log — PROGRESS.md
+  fills that gap with non-obvious architecture decisions and known technical
+  debt.
+- PROGRESS.md must be updated as part of the SAME task whenever a new
+  architecture decision is made, or a new technical debt is identified or
+  resolved — the same convention already applied to README.md for completed
+  phases (it is not a separate task that has to be requested).
+- PROGRESS.md must also reflect, at any moment, which sub-phase (letter) of
+  the current phase is in progress — since a phase can now take several
+  `nightly` pushes before closing (see the branch section below).
+- PROGRESS.md must not duplicate README.md/ROADMAP.md/docs/ content (phase
+  descriptions, syscall tables, etc.) — only reference the relevant
+  file/section. README/ROADMAP/docs remain the project's public
+  documentation; PROGRESS.md is internal working memory for future sessions.
+- If PROGRESS.md grows past ~200-300 lines, the next session that notices
+  must consolidate it before adding more content: technical debt that is
+  already resolved must be removed (not stacked up as history — that is what
+  the git log is for), and old but still relevant architecture decisions must
+  be made more concise instead of accumulating indefinitely.
 
-## Estratégia de branch
+## Branch strategy
 
-- `main` = sempre só a última versão lançada/tagueada. Só recebe
-  commit quando uma versão fecha de verdade (release, ou patch
-  urgente — ver abaixo).
-- `nightly` = todo trabalho do dia a dia. Push livre, build/selftest
-  podem ficar quebrados temporariamente entre pushes — mas isso é
-  último recurso, não desculpa padrão: bug encontrado durante o
-  trabalho deve ser corrigido na hora como comportamento default;
-  deixar quebrado só quando o tempo realmente acabou.
-- Cadência de push pra `nightly`: ao fim de todo item concluído, E ao
-  fim de toda sessão de trabalho independente de ter terminado o
-  item ou não — nunca encerrar uma sessão sem push pra `nightly`.
-- Bug crítico encontrado no meio de trabalho grande: corrigir direto
-  em `main` (não em `nightly`), tagueado como patch (ex: v1.0.1),
-  depois merge dessa correção de volta pra `nightly` antes de
-  continuar o trabalho.
-- Quando o trabalho em `nightly` estiver feature-complete pra fechar
-  uma versão: polish final (README, CHANGELOG, version.h, ROADMAP em
-  dia) → `selftest` de verdade passando → push pra `nightly` → merge
-  `nightly` → `main`.
-- Cada release de `main` também vira uma entrada extra e permanente
-  no menu de boot do GRUB, como kernel "anterior" — ver seção de Safe
-  Mode abaixo pra motivo.
+- `main` = always only the last released/tagged version. It only receives a
+  commit when a version really closes (release, or an urgent patch — see
+  below).
+- `nightly` = all day-to-day work. Free to push, build/selftest may be
+  temporarily broken between pushes — but that is a last resort, not a
+  default excuse: a bug found during the work must be fixed on the spot as the
+  default behavior; leave it broken only when time has really run out.
+- Push cadence to `nightly`: at the end of every completed item, AND at the
+  end of every work session whether or not the item is finished — never end a
+  session without a push to `nightly`.
+- Critical bug found in the middle of large work: fix it directly on `main`
+  (not on `nightly`), tagged as a patch (e.g. v1.0.1), then merge that fix
+  back into `nightly` before continuing the work.
+- When the work on `nightly` is feature-complete to close a version: final
+  polish (README, CHANGELOG, version.h, ROADMAP up to date) → a real
+  `selftest` passing → push to `nightly` → merge `nightly` → `main`.
+- Every `main` release also becomes an extra, permanent entry in the GRUB boot
+  menu, as the "previous" kernel — see the Safe Mode section below for why.
 
-## Convenções de fim de fase (versionamento)
+## End-of-phase conventions (versioning)
 
-- kernel/version.h é a ÚNICA fonte de verdade pro número de versão
-  do projeto (`BOOLEOS_VERSION`, `BOOLEOS_PHASE`, `BOOLEOS_PHASE_DESC`,
-  e as strings compostas `BOOLEOS_BANNER`/`BOOLEOS_SHORT_BANNER`).
-- Esquema `MAJOR.MINOR.PATCH` (a partir da v0.14.1): MINOR é
-  reservado EXCLUSIVAMENTE pro número de fase concluída — nunca pule,
-  nunca invente um MINOR que não corresponda a uma fase real
-  concluída e documentada na tabela de fases concluídas do README
-  (`BOOLEOS_PHASE` segue o mesmo número). PATCH é pra trabalho
-  intermediário que NÃO constitui uma fase nova — reorganização de
-  documentação, ferramentas de teste, pequenas funções aditivas que
-  não mudam comportamento visível do usuário, correções de
-  documentação — e NÃO toca em MINOR/`BOOLEOS_PHASE`/
-  `BOOLEOS_PHASE_DESC`.
-- **Sufixo `-nightly` (substitui a ideia antiga, já descartada, de
-  sufixo de letra `-a`/`-b`/`-c` por subfase):** enquanto uma versão
-  está sendo trabalhada em `nightly`, o número em version.h é
-  `X.Y.Z-nightly`, onde `X.Y.Z` é a PRÓXIMA versão sendo construída
-  (ex: depois de lançar v0.16.0, o trabalho em andamento é
-  `0.17.0-nightly`). Ao fechar e mergear pra `main`, o sufixo cai e
-  vira `X.Y.Z` limpo. NUNCA use letra de subfase no número de versão
-  — divisão em subfase (18-A, 18-B, etc.) é rastreada só por texto de
-  commit/CHANGELOG e pela tabela granular do ROADMAP.md (ver seção de
-  Documentação acima), nunca no version.h.
-- **Fluxo "Unreleased" dentro do CHANGELOG:** trabalho intermediário
-  pequeno entra em CHANGELOG.md sob uma seção `## [Unreleased]` no
-  topo do arquivo (seguindo as subsecções padrão do Keep a Changelog:
-  Added/Changed/Fixed/Security etc.), SEM tocar em kernel/version.h.
-  Isso pode se acumular ao longo de várias tarefas e vários pushes de
-  `nightly` — não é preciso "fechar" a cada uma. `kernel/version.h`
-  só é atualizado quando o usuário pedir explicitamente pra "fechar"
-  essa versão. Fechar uma versão significa: renomear a seção
-  `## [Unreleased]` do CHANGELOG pra `## [MAJOR.MINOR.PATCH] -
-  <resumo>` (uma entrada por versão fechada, cobrindo TODAS as
-  subfases que entraram nela — não uma entrada por subfase), remover
-  o sufixo `-nightly` de version.h, e só então mergear `nightly` →
-  `main`. Daqui pra frente, NUNCA faça bump de `kernel/version.h`
-  automaticamente ao fim de uma tarefa pequena — espere o pedido
-  explícito de "fechar" a versão. Isso não muda a regra de fase: uma
-  fase concluída (bump de MINOR) ainda dispara o checklist completo
-  de fim de fase abaixo, incluindo o bump de version.h no mesmo
-  commit.
-- NENHUM outro arquivo deve ter string de versão hardcoded a partir
-  de agora — nem kernel/main.c (usa `BOOLEOS_BANNER` de version.h),
-  nem user/shell.c (usa `BOOLEOS_SHORT_BANNER`, incluído via `-I` no
-  Makefile de user/, já que version.h só tem macros de texto, sem
-  tipo/função de kernel — seguro de incluir em código de userland),
-  nem tools/grub.cfg (gerado em build-time a partir de
-  tools/grub.cfg.in + kernel/version.h pela regra "GEN grub.cfg" no
-  Makefile — nunca edite build/grub.cfg diretamente, é sobrescrito a
-  cada build; o script de geração também decide, nesse mesmo passo,
-  se a entrada de menu "GUI debug" entra ou não — ver seção de Safe
-  Mode abaixo). Se descobrir uma string de versão hardcoded em
-  qualquer lugar novo, ela é um bug de duplicação e deve ser
-  substituída por uma referência a version.h (ou, se for um arquivo
-  que não é C, gerada em build-time a partir dele), não corrigida
-  manualmente toda vez que a versão mudar.
-- Antes de finalizar qualquer fase, cumpra a "Definition of Done" (B) do início
-  deste arquivo E faça este checklist explícito:
-  kernel/version.h atualizado (sufixo `-nightly` removido)? README
-  (tabela de fases concluídas) atualizado? docs/<assunto>.md
-  relevante atualizado com o detalhe da feature? ROADMAP.md com a
-  fase removida/movida se estava planejada lá, e a tabela granular
-  atualizada com as subfases dessa versão? CHANGELOG atualizado (uma
-  entrada só, cobrindo todas as subfases)? PROGRESS.md atualizado (se
-  aplicável)? syscall.h conferido contra a tabela de syscalls de
-  docs/syscalls.md (ver regra abaixo)? PROGRESS.md conferido como
-  fonte primária do número de fase (ver regra abaixo)? bloco de
-  banner ASCII hardcoded no README.md (o bloco de código logo no
-  topo, com "BooleOS vX.Y.Z - Phase N: ...") conferido e atualizado
-  pra versão nova — ele NÃO é gerado automaticamente a partir de
-  version.h como o banner de boot real ou o grub.cfg, precisa ser
-  editado manualmente toda vez (isso já causou o mesmo problema mais
-  de uma vez)? merge de `nightly` pra `main` feito? Só considere a
-  fase "concluída" quando todos esses pontos estiverem sincronizados
-  no mesmo commit.
-- **Tag de release (convenção formal, sem precisar perguntar caso a
-  caso):** toda versão fechada e mergeada em `main` recebe uma tag
-  anotada `vX.Y.Z` (`git tag -a`, mensagem curta com versão e nome da
-  fase) no mesmo momento do merge, apontando pro commit de fechamento em
-  `main`, e a tag é enviada pro `origin`.
-- **Snapshot da release anterior (`tools/prev/`):** logo depois de criar
-  a tag, e ANTES de começar a próxima fase, rodar `make snapshot` NA
-  ÁRVORE DA TAG (um worktree ou checkout limpo da tag, com `make clean &&
-  make` antes — nunca na árvore de trabalho de `nightly`) e commitar o
-  `tools/prev/` resultante de volta em `nightly`. Assim a entrada
-  "previous release" do GRUB da versão seguinte é de fato a release
-  anterior e não um build da própria versão em andamento (isso já
-  aconteceu no fechamento da 0.18.0: `tools/prev/` tinha um nightly de
-  si mesmo e teve que ser refeito a partir da tag v0.17.1). Se o alvo
-  `snapshot` ainda não existir na tag (releases anteriores à 0.18.0),
-  copiar `build/booleos.elf` e `build/ramfs.img` pro mesmo layout à mão.
-- NUNCA invente um número de versão pra uma fase que não existe ou
-  não foi pedida — se não tiver certeza do número de fase correto,
-  pergunte antes de decidir, não assuma.
-- **Filosofia de MAJOR (a partir do dia em que a v1.0.0 existir):**
-  MAJOR (ex: 2.0) é reservado EXCLUSIVAMENTE pra quebra de
-  compatibilidade real da interface pública (syscall removida ou com
-  comportamento incompatível, formato de disco incompatível) — nunca
-  por "marco grande" (suporte a nova arquitetura, GUI, rede, package
-  manager — tudo isso é aditivo, então é MINOR, por maior que seja o
-  esforço de implementação).
+- kernel/version.h is the ONLY source of truth for the project's version
+  number (`BOOLEOS_VERSION`, `BOOLEOS_PHASE`, `BOOLEOS_PHASE_DESC`, and the
+  composed strings `BOOLEOS_BANNER`/`BOOLEOS_SHORT_BANNER`).
+- `MAJOR.MINOR.PATCH` scheme (since v0.14.1): MINOR is reserved EXCLUSIVELY
+  for the number of a completed phase — never skip, never invent a MINOR that
+  does not match a real completed phase documented in the README's completed
+  phases table (`BOOLEOS_PHASE` follows the same number). PATCH is for
+  intermediate work that is NOT a new phase — documentation reorganization,
+  test tooling, small additive functions that do not change user-visible
+  behavior, documentation fixes — and does NOT touch
+  MINOR/`BOOLEOS_PHASE`/`BOOLEOS_PHASE_DESC`.
+- **`-nightly` suffix (replaces the old, already discarded idea of a letter
+  suffix `-a`/`-b`/`-c` per sub-phase):** while a version is being worked on in
+  `nightly`, the number in version.h is `X.Y.Z-nightly`, where `X.Y.Z` is the
+  NEXT version being built (e.g. after releasing v0.16.0, the work in progress
+  is `0.17.0-nightly`). When it closes and merges into `main`, the suffix
+  drops and it becomes a clean `X.Y.Z`. NEVER use a sub-phase letter in the
+  version number — the split into sub-phases (18-A, 18-B, etc.) is tracked
+  only by commit/CHANGELOG text and by the granular table in ROADMAP.md (see
+  the Documentation section above), never in version.h.
+- **"Unreleased" flow inside the CHANGELOG:** small intermediate work goes
+  into CHANGELOG.md under a `## [Unreleased]` section at the top of the file
+  (following the standard Keep a Changelog subsections: Added/Changed/Fixed/
+  Security etc.), WITHOUT touching kernel/version.h. This can accumulate over
+  several tasks and several `nightly` pushes — there is no need to "close" it
+  each time. `kernel/version.h` is only updated when the user explicitly asks
+  to "close" that version. Closing a version means: rename the CHANGELOG
+  `## [Unreleased]` section to `## [MAJOR.MINOR.PATCH] - <summary>` (one entry
+  per closed version, covering ALL the sub-phases that went into it — not one
+  entry per sub-phase), remove the `-nightly` suffix from version.h, and only
+  then merge `nightly` → `main`. From now on, NEVER bump `kernel/version.h`
+  automatically at the end of a small task — wait for the explicit request to
+  "close" the version. This does not change the phase rule: a completed phase
+  (MINOR bump) still triggers the full end-of-phase checklist below, including
+  the version.h bump in the same commit.
+- NO other file should have a hardcoded version string from now on — not
+  kernel/main.c (uses `BOOLEOS_BANNER` from version.h), not user/shell.c (uses
+  `BOOLEOS_SHORT_BANNER`, included via `-I` in user/'s Makefile, since
+  version.h only has text macros, no kernel types/functions — safe to include
+  in userland code), not tools/grub.cfg (generated at build time from
+  tools/grub.cfg.in + kernel/version.h by the "GEN grub.cfg" rule in the
+  Makefile — never edit build/grub.cfg directly, it is overwritten on every
+  build; the generation script also decides, in that same step, whether the
+  "GUI debug" menu entry goes in or not — see the Safe Mode section below). If
+  you find a hardcoded version string anywhere new, it is a duplication bug
+  and must be replaced with a reference to version.h (or, if it is a non-C
+  file, generated at build time from it), not fixed by hand every time the
+  version changes.
+- Before finalizing any phase, fulfill the "Definition of Done" (B) at the
+  start of this file AND go through this explicit checklist: kernel/version.h
+  updated (`-nightly` suffix removed)? README (completed phases table)
+  updated? the relevant docs/<subject>.md updated with the feature's detail?
+  ROADMAP.md with the phase removed/moved if it was planned there, and the
+  granular table updated with this version's sub-phases? CHANGELOG updated
+  (a single entry, covering all the sub-phases)? PROGRESS.md updated (if
+  applicable)? syscall.h checked against docs/syscalls.md's syscall table (see
+  the rule below)? PROGRESS.md checked as the primary source of the phase
+  number (see the rule below)? the hardcoded ASCII banner block in README.md
+  (the code block right at the top, with "BooleOS vX.Y.Z - Phase N: ...")
+  checked and updated to the new version — it is NOT generated automatically
+  from version.h like the real boot banner or the grub.cfg, it has to be
+  edited by hand every time (this has caused the same problem more than once)?
+  `nightly` merged into `main`? Only consider the phase "completed" when all
+  these points are in sync in the same commit.
+- **Release tag (formal convention, no need to ask case by case):** every
+  version closed and merged into `main` gets an annotated tag `vX.Y.Z` (`git
+  tag -a`, short message with the version and phase name) at the same moment
+  as the merge, pointing at the closing commit on `main`, and the tag is
+  pushed to `origin`.
+- **Previous release snapshot (`tools/prev/`):** right after creating the
+  tag, and BEFORE starting the next phase, run `make snapshot` IN THE TAG'S
+  TREE (a clean worktree or checkout of the tag, with `make clean && make`
+  beforehand — never in the `nightly` working tree) and commit the resulting
+  `tools/prev/` back to `nightly`. That way the GRUB "previous release" entry
+  of the next version really is the previous release and not a build of the
+  version in progress itself (this already happened when closing 0.18.0:
+  `tools/prev/` held a nightly of itself and had to be redone from the v0.17.1
+  tag). If the `snapshot` target does not exist yet in the tag (releases
+  before 0.18.0), copy `build/booleos.elf` and `build/ramfs.img` to the same
+  layout by hand.
+- NEVER invent a version number for a phase that does not exist or was not
+  requested — if you are not sure of the correct phase number, ask before
+  deciding, do not assume.
+- **MAJOR philosophy (from the day v1.0.0 exists):** MAJOR (e.g. 2.0) is
+  reserved EXCLUSIVELY for a real compatibility break of the public interface
+  (a removed syscall or one with incompatible behavior, an incompatible disk
+  format) — never for a "big milestone" (support for a new architecture, GUI,
+  networking, package manager — all of that is additive, so it is MINOR, no
+  matter how large the implementation effort).
 
-## Subfases dentro de uma fase
+## Sub-phases inside a phase
 
-- Uma fase vira candidata a subdivisão em letra (18-A, 18-B, ...)
-  quando acumula itens heterogêneos demais pra fechar de uma vez só
-  em `nightly` sem virar um push gigantesco e arriscado.
-- Ao dividir, cada subfase deve ser da MESMA espécie de trabalho que
-  as outras dentro da mesma fase (ex: "consertar coisa que já existe
-  e está errada" é uma espécie; "construir capacidade nova que ainda
-  não existia" é outra). Se duas subfases têm critério de "pronto"
-  fundamentalmente diferente (uma só roda `selftest`, outra exige
-  teste manual de UI, por exemplo) ou uma depende estruturalmente da
-  outra pra fazer sentido, considere separar em FASES diferentes em
-  vez de subfases da mesma fase — subfase é pra variação de escopo
-  dentro da mesma espécie de trabalho, não pra empilhar categorias
-  diferentes só porque surgiram juntas na conversa.
-- Cada subfase pode virar um ou mais pushes de `nightly` (build/teste
-  podem ficar quebrados entre pushes dela). Só quando TODAS as
-  subfases da fase estiverem prontas E testadas juntas é que a fase
-  fecha como uma versão única (ver seção de versionamento acima).
+- A phase becomes a candidate for splitting into letters (18-A, 18-B, ...)
+  when it accumulates items too heterogeneous to close all at once in
+  `nightly` without turning into a giant, risky push.
+- When splitting, each sub-phase must be the SAME kind of work as the others
+  inside the same phase (e.g. "fix something that exists and is wrong" is one
+  kind; "build a new capability that did not exist" is another). If two
+  sub-phases have fundamentally different "done" criteria (one only runs
+  `selftest`, the other requires manual UI testing, for example) or one
+  structurally depends on the other to make sense, consider separating them
+  into different PHASES instead of sub-phases of the same phase — a sub-phase
+  is for scope variation inside the same kind of work, not for stacking
+  different categories just because they came up together in the conversation.
+- Each sub-phase can become one or more `nightly` pushes (build/test may be
+  broken between its pushes). Only when ALL the phase's sub-phases are ready
+  AND tested together does the phase close as a single version (see the
+  versioning section above).
 
-## Regra de push
+## Push rule
 
-- ESCOPO: as regras desta seção (inclusive a exceção de documentação
-  pura abaixo) só decidem o que justifica push em `main`, e nunca se
-  aplicam a `nightly`. `nightly` sempre aceita push no fim de cada
-  unidade de trabalho concluída ou no fim da sessão, com qualquer
-  conteúdo, documentação pura inclusa.
-- REGRA DE PUSH: só recomendar/fazer `git push` (pra `main`, ver
-  seção de branch acima) quando pelo menos um arquivo de código
-  (`.c`, `.h`, `.asm`) tiver sido modificado nesta tarefa — mesmo que
-  a mudança seja não-funcional (só comentário, só formatação,
-  refactor sem mudança de comportamento). Mudança de código sempre
-  libera push. Além disso, nunca encerrar uma sessão de trabalho sem
-  fazer esse push, independente do item ter fechado ou não (regra de
-  cadência da seção de branch).
-- EXCEÇÃO: documentação pura (`README.md`, `ROADMAP.md`,
-  `CHANGELOG.md`, `docs/*.md`, `PROGRESS.md`) sozinha NÃO libera push
-  — o trabalho fica commitado localmente mas não é empurrado pro
-  remoto — A MENOS QUE a mudança de documentação seja para corrigir
-  um esquecimento de uma versão de código JÁ PUSHADA anteriormente
-  (por exemplo: descobrir que o README nunca documentou uma syscall
-  que já existe no código desde uma versão anterior, e corrigir isso
-  agora). Nesse caso específico, a correção de documentação "atualiza
-  retroativamente" uma versão já lançada e portanto libera push mesmo
-  sem mudança de código nesta tarefa.
-- Quando incerto se uma mudança de documentação se qualifica para a
-  exceção, pergunte ao usuário antes de sugerir push, em vez de
-  assumir.
-- Push pra `main` só acontece no momento de fechar/mergear uma
-  versão, ou pra um patch crítico urgente (ver seção de branch) —
-  nunca como parte do fluxo comum de tarefa pequena.
+- SCOPE: the rules in this section (including the pure-documentation
+  exception below) only decide what justifies a push to `main`, and never
+  apply to `nightly`. `nightly` always accepts a push at the end of each
+  completed unit of work or at the end of the session, with any content, pure
+  documentation included.
+- PUSH RULE: only recommend/do `git push` (to `main`, see the branch section
+  above) when at least one code file (`.c`, `.h`, `.asm`) was modified in this
+  task — even if the change is non-functional (comment only, formatting only,
+  a refactor with no behavior change). A code change always allows a push.
+  Also, never end a work session without making that push, regardless of
+  whether the item closed (cadence rule of the branch section).
+- EXCEPTION: pure documentation (`README.md`, `ROADMAP.md`, `CHANGELOG.md`,
+  `docs/*.md`, `PROGRESS.md`) alone does NOT allow a push — the work stays
+  committed locally but is not pushed to the remote — UNLESS the documentation
+  change fixes an omission from a code version ALREADY pushed earlier (for
+  example: discovering that the README never documented a syscall that has
+  existed in the code since an earlier version, and fixing that now). In that
+  specific case, the documentation fix "retroactively updates" an already
+  released version and therefore allows a push even without a code change in
+  this task.
+- When unsure whether a documentation change qualifies for the exception, ask
+  the user before suggesting a push, instead of assuming.
+- A push to `main` only happens when closing/merging a version, or for an
+  urgent critical patch (see the branch section) — never as part of the
+  ordinary flow of a small task.
 
-## Convenções de fim de fase (números de syscall)
+## End-of-phase conventions (syscall numbers)
 
-- kernel/syscall.h é a ÚNICA fonte de verdade pros números de
-  syscall (os `#define SYS_*`). Sempre que a tabela de syscalls de
-  docs/syscalls.md for escrita ou atualizada, rode um `grep` em
-  syscall.h e confira CADA número da tabela contra o valor real do
-  `#define` correspondente antes de escrever — nunca reafirme um
-  número "de memória" (do que foi discutido na conversa) nem copie
-  de uma versão anterior do arquivo sem checar, mesmo que pareça
-  óbvio que não mudou.
-- Ao concluir qualquer fase que adicione, remova, ou renumere uma
-  syscall, o checklist de fim de fase (ver seção de versionamento
-  acima) DEVE incluir explicitamente: "grep no syscall.h pra
-  confirmar que os números atuais batem com o que docs/syscalls.md
-  documenta" — isso é tão obrigatório quanto atualizar o banner de
-  versão, não uma checagem opcional.
-- Se o grep encontrar qualquer divergência (número que mudou, syscall
-  nova sem entrada na tabela, ou entrada na tabela sem `#define`
-  correspondente), corrija docs/syscalls.md imediatamente como parte
-  da mesma tarefa — não deixe a divergência documentada "pra depois".
+- kernel/syscall.h is the ONLY source of truth for syscall numbers (the
+  `#define SYS_*`). Whenever docs/syscalls.md's syscall table is written or
+  updated, run a `grep` on syscall.h and check EVERY number in the table
+  against the real value of the corresponding `#define` before writing —
+  never restate a number "from memory" (from what was discussed in the
+  conversation) nor copy it from an earlier version of the file without
+  checking, even if it seems obvious that it did not change.
+- When completing any phase that adds, removes, or renumbers a syscall, the
+  end-of-phase checklist (see the versioning section above) MUST explicitly
+  include: "grep syscall.h to confirm the current numbers match what
+  docs/syscalls.md documents" — this is as mandatory as updating the version
+  banner, not an optional check.
+- If the grep finds any divergence (a number that changed, a new syscall with
+  no table entry, or a table entry with no matching `#define`), fix
+  docs/syscalls.md immediately as part of the same task — do not leave the
+  divergence documented "for later".
 
-## Convenções de fim de fase (número de fase / roadmap)
+## End-of-phase conventions (phase number / roadmap)
 
-- PROGRESS.md é a fonte PRIMÁRIA de qual foi a última fase (e
-  subfase) concluída — não README.md, não CHANGELOG.md. Isso é
-  deliberado: PROGRESS.md é o arquivo de contexto lido no início de
-  toda sessão nova (ver seção "Memória de trabalho" acima), então se
-  ele estiver certo, uma sessão futura já começa com a informação
-  correta mesmo que não tenha lido README/CHANGELOG ainda.
-- Sempre que precisar confirmar ou atualizar "qual é a fase atual" —
-  seja pra decidir o próximo número de fase, seja pra revisar se o
-  banner/roadmap/changelog estão em dia — confira PRIMEIRO o que
-  PROGRESS.md → "Current status" diz, e trate README.md/CHANGELOG.md
-  como precisando ser conferidos CONTRA esse valor, nunca o
-  contrário. Se os três divergirem, PROGRESS.md é o desempate
-  (e a divergência em si já é um bug de sincronização a ser
-  corrigido nos outros dois).
-- Isso existe porque já aconteceu nesta sessão: o banner de versão
-  ficou 4 fases atrasado (preso em "Fase 10" com as Fases 11-13 já
-  concluídas) sem que ninguém percebesse até uma auditoria explícita
-  pedir a conferência. Uma sessão que confia cegamente no README/
-  CHANGELOG sem checar contra PROGRESS.md pode repetir esse mesmo
-  erro silenciosamente.
+- PROGRESS.md is the PRIMARY source of which phase (and sub-phase) was the last
+  one completed — not README.md, not CHANGELOG.md. This is deliberate:
+  PROGRESS.md is the context file read at the start of every new session (see
+  the "Working memory" section above), so if it is right, a future session
+  already starts with the correct information even if it has not read the
+  README/CHANGELOG yet.
+- Whenever you need to confirm or update "what is the current phase" — whether
+  to decide the next phase number or to review whether the banner/roadmap/
+  changelog are up to date — check FIRST what PROGRESS.md → "Current status"
+  says, and treat README.md/CHANGELOG.md as needing to be checked AGAINST that
+  value, never the other way around. If the three diverge, PROGRESS.md is the
+  tie-breaker (and the divergence itself is already a sync bug to be fixed in
+  the other two).
+- This exists because it already happened in this project: the version banner
+  stayed 4 phases behind (stuck on "Phase 10" with Phases 11-13 already
+  completed) without anyone noticing until an explicit audit asked for the
+  check. A session that blindly trusts the README/CHANGELOG without checking
+  against PROGRESS.md can silently repeat that same mistake.
 
-## Registro obrigatório no CHANGELOG
+## Mandatory CHANGELOG entry
 
-(Esta seção detalha o item de CHANGELOG da "Definition of Done", A e B, no
-início deste arquivo: a entrada não pode ser adiada para o polish, e a fase não
-fecha sem a entrada consolidada existir no arquivo.)
+(This section details the CHANGELOG item of the "Definition of Done", A and B,
+at the start of this file: the entry cannot be postponed to the polish, and
+the phase does not close without the consolidated entry existing in the
+file.)
 
-- TODA tarefa concluída nesta sessão — mesmo que seja só documentação
-  pura, mesmo que não libere `git push` pela regra de push já
-  estabelecida — deve ganhar uma entrada em `CHANGELOG.md` sob
-  `[Unreleased]`, na subseção apropriada (Added/Changed/Fixed/etc).
-- Isso vale inclusive para tarefas pequenas de reorganização,
-  correção de texto, ou ajuste de arquivo `.md` que não mudam
-  comportamento nenhum do sistema — o objetivo não é rastrear
-  "mudança de comportamento", é rastrear "o que foi feito nesta
-  sessão", pra sessões futuras (e o próprio usuário) terem histórico
-  completo do que já foi tocado, sem precisar vasculhar o histórico
-  de conversa pra descobrir.
-- Só é aceitável pular a entrada de CHANGELOG quando a tarefa for
-  puramente exploratória/de leitura (ex: "leia esse arquivo e me diga
-  o que acha", sem nenhuma edição de arquivo real) — qualquer tarefa
-  que resulte em edição de algum arquivo do repositório precisa de
-  entrada correspondente no CHANGELOG.
-- Ao fechar uma versão, `[Unreleased]` vira UMA ÚNICA entrada
-  `## [X.Y.Z]` — não crie uma entrada por subfase (18-A, 18-B, ...)
-  dentro do CHANGELOG; a granularidade de subfase mora na tabela do
-  ROADMAP.md, não aqui.
+- EVERY task completed in this session — even if it is pure documentation,
+  even if it does not allow a `git push` under the push rule already
+  established — must get an entry in `CHANGELOG.md` under `[Unreleased]`, in
+  the appropriate subsection (Added/Changed/Fixed/etc).
+- This holds even for small tasks of reorganization, text correction, or
+  adjustment of a `.md` file that change no system behavior — the goal is not
+  to track "behavior change", it is to track "what was done in this session",
+  so that future sessions (and the user themself) have a complete history of
+  what has already been touched, without having to dig through the
+  conversation history to find out.
+- Skipping the CHANGELOG entry is only acceptable when the task is purely
+  exploratory/read-only (e.g. "read this file and tell me what you think",
+  with no real file edit) — any task that results in editing any repository
+  file needs a matching CHANGELOG entry.
+- When closing a version, `[Unreleased]` becomes ONE SINGLE `## [X.Y.Z]` entry
+  — do not create one entry per sub-phase (18-A, 18-B, ...) inside the
+  CHANGELOG; the sub-phase granularity lives in the ROADMAP.md table, not
+  here.
 
-## Configuração do sistema (arquivo chave=valor)
+## System configuration (key=value file)
 
-- Formato: texto simples, uma linha por entrada, `chave=valor` (ex:
-  `boot_fail_count=0`). Sem parser sofisticado, sem formato
-  estruturado (JSON/XML) — separar por `=` é suficiente.
-- Um arquivo só, reaproveitado por tudo que precisar persistir estado
-  simples entre boots (contador de falha de boot, layout de teclado,
-  cor de fundo da GUI quando existir, modo de texto padrão, etc.) —
-  não criar um arquivo de config por feature.
-- MANTER PEQUENO DE PROPÓSITO: o arquivo deve caber inteiro num único
-  setor de disco. Isso não é só economia — é a garantia de
-  atomicidade de escrita (um setor escreve inteiro ou não escreve
-  nada, sem estado "meio corrompido" por queda de energia no meio do
-  caminho). Se um dia esse arquivo crescer a ponto de precisar de
-  mais de um setor, ISSO é o sinal de que chegou a hora de resolver
-  escrita atômica de verdade (arquivo temporário + rename) — não
-  adicione essa complexidade antes disso ser um problema real.
-- Lido bem cedo no `kernel_main()`, direto via chamada de função de
-  FAT16 — nunca via `exec`/processo (mesma restrição do Safe Mode).
+- Format: plain text, one line per entry, `key=value` (e.g.
+  `boot_fail_count=0`). No sophisticated parser, no structured format
+  (JSON/XML) — splitting on `=` is enough.
+- A single file, reused by everything that needs to persist simple state
+  between boots (boot failure counter, keyboard layout, GUI background color
+  when it exists, default text mode, etc.) — do not create one config file per
+  feature.
+- KEEP IT SMALL ON PURPOSE: the file must fit entirely in a single disk
+  sector. This is not just economy — it is the write-atomicity guarantee (a
+  sector is written whole or not at all, with no "half corrupted" state from a
+  power loss midway). If this file ever grows to need more than one sector,
+  THAT is the sign that the time has come to solve atomic writes for real
+  (temporary file + rename) — do not add that complexity before it is a real
+  problem.
+- Read very early in `kernel_main()`, directly through a FAT16 function call —
+  never via `exec`/a process (same restriction as Safe Mode).
 
 ## Safe Mode
 
-- **Onde vive:** dentro do MESMO binário de kernel, não um kernel
-  separado nem um processo de usuário. Bem cedo em `kernel_main()`
-  — depois só do mínimo indispensável (PS/2, VGA texto, ATA PIO) —
-  uma checagem de flag de boot (vinda do parâmetro de linha de
-  comando do Multiboot, no x86; a função que lê essa flag é o único
-  ponto que precisa reimplementação por arquitetura no futuro, ex:
-  argumento `bootargs` de Device Tree no ARM) decide se desvia pro
-  loop de monitor do Safe Mode. Safe Mode roda inteiro em ring 0,
-  ANTES de scheduler, `process_spawn_user`, troca pra modo usuário, ou
-  `syscall.c`/`int 0x80` serem inicializados — nunca depois. Isso é
-  deliberado: o propósito do Safe Mode é sobreviver a bug justamente
-  nesses subsistemas, então ele não pode depender deles. Essa
-  arquitetura (branch cedo dentro do mesmo binário, em vez de um
-  segundo binário carregado via módulo Multiboot separado) também é
-  a mais portável pra um porte futuro de arquitetura, já que não fica
-  amarrada ao protocolo de boot específico do x86/GRUB.
-- **Gatilho automático:** contador `boot_fail_count` no arquivo de
-  config (ver seção acima), incrementado no início do boot e zerado
-  só quando o sistema confirma ter chegado num estado considerado "deu
-  certo" (shell ou GUI carregou sem travar). Depois de N falhas
-  seguidas (valor a definir na implementação), entra em Safe Mode
-  sozinho.
-- **TUI:** menu numerado com submenus pra ação que precisa de mais de
-  uma etapa — ação destrutiva (apagar arquivo) SEMPRE passa por
-  confirmação explícita numa tela própria, nunca direto no menu
-  principal; operação com modo "só verificar" vs "verificar e
-  reparar" (fsck) também vira submenu, nunca decisão implícita.
-- **Shell restrito:** comandos EMBUTIDOS apenas — cada um chama
-  direto a função de baixo nível (FAT16, VGA, PS/2) como chamada de
-  função C comum, NUNCA via `process_spawn_user`/`exec`. Isso vale mesmo
-  pra comando com nome igual a um programa userland existente (ex:
-  `cat`) — se `cat` normal é um binário separado lançado via `exec`,
-  o `cat` do Safe Mode é uma reimplementação mínima própria, não uma
-  chamada pro `cat.elf` de sempre. Sem comando `run` (ou qualquer
-  forma de lançar processo externo). `help` é uma string ESTÁTICA
-  (não gerada dinamicamente a partir de tabela de dispatch) — o
-  conjunto de comando do Safe Mode é pequeno e deliberadamente
-  congelado, então o custo de manter a string em sincronia é baixo;
-  ao adicionar/remover um comando do Safe Mode, atualizar a string de
-  `help` manualmente é parte obrigatória da mesma tarefa.
-- **Menu do GRUB:** 4 entradas — Padrão (GUI), GUI debug (GUI com um
-  terminal universal já aberto, que é o "console do sistema" e
-  espelha pra serial — só existe em build `nightly`, decidido em
-  build-time pelo mesmo script que já gera `tools/grub.cfg`, nunca
-  detectado em runtime), Text mode (o modo texto VGA atual), e Safe
-  Mode. Reiniciar em GUI debug também é uma opção dentro do submenu
-  de "Reiniciar" do Safe Mode, sempre disponível ali independente da
-  entrada principal do GRUB estar ou não visível.
-- **Fallback além do Safe Mode:** toda vez que `nightly` for
-  mergeado em `main` (fechamento de versão), o binário de kernel
-  anterior de `main` deve ser preservado e virar uma entrada extra e
-  permanente no GRUB ("BooleOS vX.Y.Z (anterior)") — isso cobre o
-  cenário que o Safe Mode sozinho não cobre (bug no próprio código de
-  boot/paginação/GDT/IDT, que roda antes de qualquer flag de Safe
-  Mode ser lida).
-## Disciplina de escrita: sem cara de texto gerado por IA
+- **Where it lives:** inside the SAME kernel binary, not a separate kernel nor
+  a user process. Very early in `kernel_main()` — after only the indispensable
+  minimum (PS/2, VGA text, ATA PIO) — a check of a boot flag (coming from the
+  Multiboot command-line parameter, on x86; the function that reads that flag
+  is the only point that needs reimplementation per architecture in the future,
+  e.g. the `bootargs` Device Tree argument on ARM) decides whether to divert
+  into the Safe Mode monitor loop. Safe Mode runs entirely in ring 0, BEFORE
+  the scheduler, `process_spawn_user`, the switch to user mode, or
+  `syscall.c`/`int 0x80` are initialized — never after. This is deliberate:
+  the purpose of Safe Mode is to survive bugs in exactly those subsystems, so
+  it cannot depend on them. This architecture (an early branch inside the same
+  binary, instead of a second binary loaded via a separate Multiboot module)
+  is also the most portable for a future architecture port, since it is not
+  tied to the specific x86/GRUB boot protocol.
+- **Automatic trigger:** a `boot_fail_count` counter in the config file (see
+  the section above), incremented at the start of boot and reset only when the
+  system confirms it reached a state considered "it worked" (shell or GUI
+  loaded without hanging). After N consecutive failures (value to be defined
+  in the implementation), it enters Safe Mode on its own.
+- **TUI:** numbered menu with submenus for any action that needs more than one
+  step — a destructive action (deleting a file) ALWAYS goes through explicit
+  confirmation on its own screen, never straight from the main menu; an
+  operation with a "check only" vs "check and repair" mode (fsck) also becomes
+  a submenu, never an implicit decision.
+- **Restricted shell:** BUILT-IN commands only — each one calls the low-level
+  function (FAT16, VGA, PS/2) directly as an ordinary C function call, NEVER
+  via `process_spawn_user`/`exec`. This holds even for a command with the same
+  name as an existing userland program (e.g. `cat`) — if the normal `cat` is a
+  separate binary launched via `exec`, Safe Mode's `cat` is its own minimal
+  reimplementation, not a call to the usual `cat.elf`. No `run` command (or
+  any way of launching an external process). `help` is a STATIC string (not
+  generated dynamically from a dispatch table) — the Safe Mode command set is
+  small and deliberately frozen, so the cost of keeping the string in sync is
+  low; when adding/removing a Safe Mode command, updating the `help` string by
+  hand is a mandatory part of the same task.
+- **GRUB menu:** 4 entries — Default (GUI), GUI debug (the GUI with a
+  universal terminal already open, which is the "system console" and mirrors
+  to serial — only exists in a `nightly` build, decided at build time by the
+  same script that already generates `tools/grub.cfg`, never detected at
+  runtime), Text mode (the current VGA text mode), and Safe Mode. Restarting
+  into GUI debug is also an option inside Safe Mode's "Reboot" submenu, always
+  available there regardless of whether the main GRUB entry is visible.
+- **Fallback beyond Safe Mode:** every time `nightly` is merged into `main`
+  (closing a version), the previous `main` kernel binary must be preserved and
+  become an extra, permanent GRUB entry ("BooleOS vX.Y.Z (previous)") — this
+  covers the scenario Safe Mode alone does not cover (a bug in the boot/
+  paging/GDT/IDT code itself, which runs before any Safe Mode flag is read).
 
-Todo texto público do projeto (README, CHANGELOG, CONTRIBUTING,
-comentário de código, post em rede social, issue template) passa
-pela skill `.claude/skills/de-ai-writing/` antes de ser considerado
-finalizado. Isso não é sobre esconder que o projeto é feito por IA
-(o projeto é literalmente 100% IA e isso é público), é sobre o texto
-em si não regredir pra frase genérica e inflada que qualquer
-detector de "AI slop" pega de longe. Fatos, números e claims nunca
-mudam, só a forma como são ditos.
+## Writing discipline: no AI-generated look
+
+All public project text (README, CHANGELOG, CONTRIBUTING, code comments,
+social media posts, issue templates) goes through the skill
+`.claude/skills/de-ai-writing/` before it is considered final. This is not
+about hiding that the project is made by AI (the project is literally 100% AI
+and that is public), it is about the text itself not regressing into the
+generic, inflated phrasing that any "AI slop" detector spots from afar. Facts,
+numbers and claims never change, only how they are said.

@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.24.0 - Phase 24: e1000 network driver and ping
+ BooleOS v0.24.1 - Phase 24: e1000 network driver and ping
 ```
 
 ## Overview
@@ -77,6 +77,7 @@ memory: non-obvious architecture decisions and known technical debt.
 ## Structure
 
 ```
+.github/workflows/test.yml   CI: `make test` on every push to `nightly`
 boot/
   boot.asm            Multiboot2 header + _start
   linker.ld           Memory layout (kernel @ 0x100000)
@@ -138,6 +139,8 @@ user/
   link.ld             user linker script (entry @ 0x01000000)
   Makefile            builds lib/booleos.o and links init.elf, spintest.elf, shell.elf, edit.elf, forktest.elf, selftest.elf, and cat.elf against it
 tools/
+  ci_test.sh          the CI steps (apt packages, then `make test`), also runnable by hand in the cross-compiler image — see docs/testing.md
+  prev/               snapshot of the previous release (kernel + ramfs) for the GRUB "previous release" entry, refreshed by `make snapshot`
   Makefile            Build system (i686-elf-gcc + NASM + grub2-mkrescue), `disk`, `run`, `run-net`, `run-reboot-test`, `inject`, `test` targets
   test/               headless QEMU test harness (`make test`): qemu_driver.py, netpkt.py, run.py, cases/ — see docs/testing.md
   grub.cfg.in         GRUB configuration template (version substituted at build time from kernel/version.h → build/grub.cfg)
@@ -156,9 +159,12 @@ make          # generates build/booleos.iso and build/disk.img (only creates the
 make disk     # forces creation of build/disk.img on its own
 make run      # launches in QEMU with the disk attached (-drive ...,if=ide); keeps -no-reboot (post-mortem state on a triple fault)
 make run-reboot-test   # same, but without -no-reboot, so the shell's `reboot` really restarts the guest
+make run-net    # `make run` plus an explicit e1000 on a user-mode backend and a packet dump in build/net.pcap
+make test       # headless QEMU test harness (10 cases), builds into build-test/ and never touches build/ (docs/testing.md)
+make test-fast  # same with -icount: quick iteration only, not faithful, never a "done"
 make test-elf   # host-side test of the kernel's ELF loader on every built user program
 make snapshot   # records the current build in tools/prev/ as the "previous release" GRUB entry (run by hand after tagging a release)
-make inject FILE=path/to/file [NAME=name.ext]   # copies a file (e.g. a .elf) into build/disk.img with mcopy, no ISO rebuild (host-side only; the kernel can't exec() from FAT16 until Phase 19)
+make inject FILE=path/to/file [NAME=name.ext]   # copies a file (e.g. a .elf) into build/disk.img with mcopy, no ISO rebuild (host-side only; no ISO rebuild needed since `exec()` from FAT16 works, Phase 19)
 make clean    # cleans build/ (⚠ also deletes disk.img — persisted data is lost)
 ```
 

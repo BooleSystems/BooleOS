@@ -566,7 +566,7 @@ docker run --rm -v "$PWD":/booleos:z -w /booleos \
 
 That command was run locally (QEMU 7.2 from Debian, plain TCG): the same
 results as on the host, about 8 minutes with the apt install and the build.
-The workflow itself has not run on GitHub yet. It is informative, not a
+The workflow has run on GitHub since 0.24.0 (about 4.5 minutes a run). It is informative, not a
 required check; a failed run uploads `build-test/test/` as an artifact.
 
 ### Limits

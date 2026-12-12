@@ -61,4 +61,4 @@ kernel/
   syscall.c/h         Syscall dispatcher
 ```
 
-> Whenever this table is updated, `kernel/syscall.h` (the `#define SYS_*` values) is the single source of truth — confirm every number here against it (see CLAUDE.md, "Convenções de fim de fase (números de syscall)").
+> Whenever this table is updated, `kernel/syscall.h` (the `#define SYS_*` values) is the single source of truth — confirm every number here against it (see CLAUDE.md, "End-of-phase conventions (syscall numbers)").

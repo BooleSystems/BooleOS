@@ -24,6 +24,24 @@ at the time.
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-12 - Patch: audit of 0.24.0, CLAUDE.md in English
+
+No kernel or userland behavior changed. This patch fixes documentation that 0.24.0 (and in two cases older releases) left out of date, and refreshes the previous-release snapshot.
+
+### Changed
+- Development moved from Claude Code to Claude Duet, and the project is in transition to it. `PROGRESS.md` says so for the next session.
+- `tools/prev/` holds the v0.24.0 snapshot (kernel + ramfs built from the `v0.24.0` tag in a clean worktree), so the "previous release" GRUB entry of this version is v0.24.0. The 0.24.0 package had v0.23.0 there.
+- `CLAUDE.md` is now in English, as the project rule since v0.10.1 says everything committed must be. It was the only large file still in Portuguese. Same sections and rules, only the language changed; the section names that other files quote changed with it (`docs/syscalls.md` now points at "End-of-phase conventions (syscall numbers)"). The rule itself now says that docs and this file are English too.
+- Audit of the rest of the repository for Portuguese: `boot/linker.ld` (two comments) and `tools/readme.txt`, the `readme.txt` every blank disk starts with (it also listed only the commands of Phase 7, and now lists the current ones), are translated. Nothing else is left: the accented text that remains in `CHANGELOG.md` quotes the old Portuguese section names of `CLAUDE.md` in past entries, and `.claude/skills/de-ai-writing/` only uses accents in its examples.
+- `kernel/version.h` is `0.24.1`; the phase stays 24. The README banner follows.
+
+### Fixed
+- `SECURITY.md` named `v0.21.0` as the supported version; it had not been updated since 0.21.0. It now says `v0.24.1`.
+- `README.md`: the build section did not list `make test`, `make test-fast` or `make run-net`, and the structure listing had no `.github/workflows/test.yml`, `tools/ci_test.sh` or `tools/prev/`. All added.
+- `README.md` and `docs/setup.md` said the kernel cannot `exec()` from FAT16 until Phase 19. Phase 19 is closed; the text now says what works.
+- `docs/setup.md` had no section on `make test`, `make test-fast` or `make run-net`.
+- `docs/testing.md` said the CI workflow had not run on GitHub yet. It has run on every push to `nightly` since 0.24.0.
+
 ## [0.24.0] - 2026-12-12 - Phase 24: e1000 network driver and ping
 
 ### Added
