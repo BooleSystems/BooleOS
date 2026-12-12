@@ -73,4 +73,7 @@
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 
+/* The argument the next exec() from the kernel itself gets (SYS_GETARG). */
+void syscall_set_boot_arg(const char *s);
+
 #endif

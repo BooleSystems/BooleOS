@@ -93,6 +93,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].state = PROCESS_BLOCKED;
             process_table[i].pid = alloc_pid();
             process_table[i].waiting_for_pid = 0;
+            process_table[i].focus_group = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
             break;
         }
@@ -194,6 +195,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
     child->stdout_redirect = parent->stdout_redirect;
     child->kbuf[0] = 0;
     child->kbuf[1] = 0;
+    child->focus_group = parent->focus_group;
     child->reserved_by = 0;   /* a fork() child is made READY right here, never reserved */
     /* per-syscall-in-progress state, not identity — never inherited */
     child->waiting_for_pid = 0;

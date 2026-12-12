@@ -79,6 +79,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/drivers/xhci.c \
             $(ROOT)/kernel/drivers/usb_hid.c \
             $(ROOT)/kernel/input.c \
+            $(ROOT)/kernel/launcher.c \
             $(ROOT)/kernel/net/net.c \
             $(ROOT)/kernel/net/ip.c \
             $(ROOT)/kernel/net/icmp.c \

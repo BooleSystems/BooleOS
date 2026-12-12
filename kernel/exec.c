@@ -37,6 +37,10 @@ static const elf_abi_policy_t exec_abi_policy = {
 
 static void serial_puts_e(const char *t) { while (*t) serial_putchar(*t++); }
 
+static int g_exec_quiet;   /* exec_quiet_next(): the next spawn line on serial only */
+
+void exec_quiet_next(void) { g_exec_quiet = 1; }
+
 static void serial_put_dec_e(uint32_t v) {
     char b[11];
     int n = 0;
@@ -96,6 +100,8 @@ static void exec_fail(msg_id_t id, const char *name) {
 }
 
 process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
+    int quiet = g_exec_quiet;   /* taken now, so a failed exec() does not leave it set */
+    g_exec_quiet = 0;
     /* The program is found by the SAME lookup every file open uses,
        vfs_open(): the ramfs first (flat, read-only, system programs — a disk
        file can never shadow one), then FAT16 resolved against the caller's
@@ -210,6 +216,15 @@ process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
         return 0;
     }
 
+    if (quiet) {
+        /* Started by the Super key over whatever is on the console: the
+           line goes to the serial log only, not into the middle of a
+           program's screen (kernel/launcher.c). */
+        serial_puts_e(msg(MSG_EXEC_SPAWNED));
+        serial_puts_e(name);
+        serial_puts_e("\n");
+        return p;
+    }
     console_set_color(CONSOLE_LIGHT_GREEN, CONSOLE_BLACK);
     console_puts(msg(MSG_EXEC_SPAWNED));
     console_puts(name);

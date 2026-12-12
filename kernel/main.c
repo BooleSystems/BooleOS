@@ -2,6 +2,7 @@
 // booleos/kernel/main.c
 // kmain() - Phase 5: ramfs + ELF loader + exec()
 
+#include "launcher.h"
 #include <stdint.h>
 #include "version.h"
 #include "drivers/vga.h"
@@ -201,6 +202,7 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     print_tag(msg(MSG_TAG_KB));
     console_puts(msg(MSG_BOOT_KEYBOARD_INIT));
     keyboard_init();
+    launcher_init();   /* the Super key opens Raster (kernel/launcher.h) */
     print_ok();
 
     cpu_irq_enable();
@@ -406,6 +408,9 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
            result when the timer wakes it. With nothing READY the hlt below
            lasts until the next IRQ, so a frame waits at most one tick. */
         net_service();
+        /* A Super tap asked for Raster: started here, with no current
+           process, like the shell above (kernel/launcher.h). */
+        launcher_service();
         cpu_irq_disable();
         if (scheduler_has_ready())
             cpu_irq_enable();

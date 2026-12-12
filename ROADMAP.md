@@ -167,6 +167,8 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 
 - 28-A: **Cathode**, the graphics API / framebuffer driver (the linear framebuffer from the Multiboot2 tag and the drawing primitives on top of it)
 - 28-B: **Raster**, the launcher/grid: the GUI this phase delivers, built on top of Cathode
+- 28-C: **the Super (Windows) key** opens Raster from anywhere, also with another program open (Raster on top, the program waits and keeps its place), and closes it from inside Raster (`kernel/launcher.c`, docs/input.md)
+- Windows are not part of this phase: several programs on screen at once and **Alt+Tab** to switch between them go to "After 1.0: windows" below. Raster runs one program at a time.
 
 ### Phase 29 — Syscall deprecation and compatibility strategy
 
@@ -249,6 +251,14 @@ Dependency notes:
 - Phase 34 depends on Phase 27 (heap), on Phase 28 (framebuffer) and on `lseek` from Phase 31.
 
 Rationale: first close accumulated debt and build the safety/portability foundation, then improve the app-development flow, then the process/filesystem/memory work, then the drivers (lowest environment-change risk first, the largest complexity jump — xHCI — last), then the GUI, and finally the second audit pass, polish and the DOOM port that closes pre-1.0.
+
+## After 1.0: windows
+
+Moved out of Phase 28, which delivers a full-screen launcher (Raster) and the Super key. A window system is new API on top of the frozen ABI, so it is MINOR work, not a new MAJOR.
+
+- Windows: several programs on screen at once, each drawing into its own rectangle; Cathode composes them.
+- **Alt+Tab** switches between the open programs (the keyboard goes to the one in front, the others wait, as the Super key's Raster already does with the program underneath).
+- The Super key keeps opening and closing Raster on top of the windows.
 
 ## After 1.0: other architectures
 

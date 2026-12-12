@@ -55,6 +55,9 @@ typedef struct process {
     uint32_t reserved_by;   /* pid of the process that spawned this one with start_blocked=1 and has not
                                called process_make_ready() yet; 0 otherwise. If that process dies first,
                                the syscall layer reaps this one (reap_reserved_children()). */
+    uint32_t focus_group;   /* 0, or the pid of the Raster the Super key opened that this process
+                               belongs to (it or a program started from it); see launcher.h.
+                               Inherited by exec() and fork() children. */
     uint32_t waiting_for_pid;  /* 0 = not waiting; set by sys_wait() right
                                before blocking, cleared by process_exit()
                                (or by the waiter itself right after waking)

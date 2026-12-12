@@ -23,6 +23,7 @@
 #include "net/icmp.h"
 #include "drivers/xhci.h"
 #include "input.h"
+#include "launcher.h"
 #include "serial.h"
 #include "arch/cpu.h"
 #include "arch/context.h"
@@ -246,6 +247,17 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
         return total;
     }
 
+    /* A program that owns the framebuffer draws with pixels: its text goes
+       to the serial log only, so it does not land in the console behind the
+       picture and show up when the console comes back (Phase 28). */
+    if (vga_fb_owner() == (int)cur->pid) {
+        for (uint32_t i = 0; i < len; i++) {
+            char *kp = user_kptr(cur, (uint32_t)buf + i);
+            serial_putchar(*kp);
+        }
+        return len;
+    }
+
     /* fd 0/1/2 with no active redirect: stdout/stderr go to VGA,
        exactly as before pipes existed. */
     for (uint32_t i = 0; i < len; i++) {
@@ -368,7 +380,9 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     uint32_t n = 0;
     while (n < len) {
         int c;
-        while ((c = input_poll_key()) == -1)
+        /* Waits, without taking a key, while a Raster opened with the
+           Super key is on top (kernel/launcher.h). */
+        while (!launcher_may_read(cur) || (c = input_poll_key()) == -1)
             scheduler_sleep_current(1);
 
         if (c == 0x03) {
@@ -441,6 +455,14 @@ static uint32_t sys_ps(void) {
 
 /* argument passed by the last SYS_EXEC (e.g. filename for the editor) */
 static char exec_arg[64];
+
+/* The argument the next exec() from the kernel itself gets (kmain's shell,
+   the Super key's Raster): SYS_GETARG returns it. */
+void syscall_set_boot_arg(const char *s) {
+    uint32_t n = 0;
+    while (s && s[n] && n < sizeof(exec_arg) - 1) { exec_arg[n] = s[n]; n++; }
+    exec_arg[n] = '\0';
+}
 
 #define USER_STR_MAX 64
 
@@ -581,6 +603,7 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
 
     process_t *p = exec(kname, cur->cwd_cluster, 0);
     if (!p) return (uint32_t)-1;
+    p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
     return p->pid;
 }
 
@@ -635,6 +658,7 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
 
     process_t *p = exec(kname, cur->cwd_cluster, 1 /* start_blocked */);
     if (!p) return (uint32_t)-1;
+    p->focus_group = cur->focus_group;
 
     int new_slot = slot_of(p);
     if (new_slot < 0) {
@@ -1004,7 +1028,9 @@ static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return (uint32_t)-1;
     if (flags & INPUT_EV_FLUSH) input_flush_events();
     input_event_t ev;
-    while (!input_read_event(&ev)) {
+    /* A Raster opened with the Super key and its programs have the input
+       while it is open: everyone else reads nothing (kernel/launcher.h). */
+    while (!launcher_may_read(cur) || !input_read_event(&ev)) {
         if (!(flags & INPUT_EV_BLOCK)) return 0;
         scheduler_sleep_current(1);
     }
@@ -1110,7 +1136,7 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_CLOSE:    return sys_close(arg1);
         case SYS_READ_RAW: {
             int r;
-            while ((r = input_poll_raw()) == -1)
+            while (!launcher_may_read(process_current()) || (r = input_poll_raw()) == -1)
                 scheduler_sleep_current(1);
             return (uint32_t)r;
         }

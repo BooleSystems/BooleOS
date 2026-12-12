@@ -30,4 +30,10 @@ void input_flush_text(void);             /* drops the character and legacy raw q
 void input_flush_events(void);           /* drops the event queue */
 uint32_t input_event_count(void);        /* events pushed since boot (diagnostics) */
 
+/* The Super key pressed and released alone, with no other key down in
+   between (Phase 28, docs/input.md "Super key"): input_key() calls the hook,
+   in IRQ context. 0 = no hook (the host test of this file sets none). The
+   key events themselves are queued as always. */
+void input_set_super_tap_hook(void (*hook)(void));
+
 #endif

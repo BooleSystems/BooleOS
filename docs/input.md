@@ -81,12 +81,42 @@ ev move dx=10 dy=5 dev=18 mods=0
   and the Safe Mode shell work with any keyboard Deflection has.
 - Safe Mode runs before USB is up, so in practice it reads the PS/2 keyboard.
 
+## Super key
+
+The Super (Windows) key pressed and released alone, with no other key down
+in between, is a tap (Phase 28). `input_key()` spots it and calls the hook
+`kernel/launcher.c` sets; the key events go to the queues as always.
+
+- When no program owns the framebuffer, the tap opens Raster on top of
+  whatever runs: the shell at its prompt, a program started from the shell,
+  or a program started from Raster. It is started from the kernel's idle
+  loop, and serial gets `launcher: Super key opened raster, pid N`. In text
+  mode there is no framebuffer and the tap does nothing.
+- That Raster and the programs started from it are a focus group: while it
+  is open, only they get keys and mouse events (`SYS_READ` on the keyboard,
+  `SYS_READ_RAW`, `SYS_INPUT_EVENT`). Every other program waits inside its
+  read without losing its place, so the shell keeps a half typed line.
+  When that Raster ends, the queues are emptied, so nothing typed into it
+  reaches the program underneath, and serial gets `launcher: raster closed,
+  input back to the program underneath`.
+- When a program owns the framebuffer, the tap is that program's: Raster
+  closes itself on it (`raster: closed with the Super key`). So the key
+  opens Raster and closes it again from anywhere.
+- At most 4 Rasters are open on top of each other; a tap past that prints a
+  line on serial and opens nothing.
+
+There are no windows: Raster covers the whole screen, the program
+underneath keeps running but does not draw on the screen until Raster
+closes. Alt+Tab between programs needs windows (ROADMAP, "After 1.0:
+windows").
+
 ## Relevant files
 
 ```
 kernel/input_event.h   input_event_t, key codes, event types, flags (shared with userland)
 kernel/input.c/h       the queues and their producers and consumers
 kernel/keyboard.c/h    PS/2 scan codes to key codes
+kernel/launcher.c/h    the Super key: opens Raster, the focus group
 user/inputmon.c        prints events
 ```
 
@@ -96,3 +126,4 @@ The `input_queue` test case builds this file on the host with
 `tools/test_input_queue.c` and checks event order, device ids, modifiers, the
 text a key gives, a full queue and wrap-around (`make test-input`, no QEMU).
 Nothing in user space can push an event, so the selftest cannot cover it.
+The `super_key` case covers the Super key in QEMU (docs/testing.md).

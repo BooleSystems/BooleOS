@@ -27,6 +27,21 @@ static uint32_t          g_ev_total;
 
 static uint8_t g_held[KEY_COUNT];   /* 1 while a key is down (any device) */
 
+/* Super tap: Super went down with nothing else held, and no other key went
+   down before it came up. */
+static uint8_t g_super_alone;
+static void  (*g_super_tap_hook)(void);
+
+void input_set_super_tap_hook(void (*hook)(void)) { g_super_tap_hook = hook; }
+
+static int is_super(uint16_t code) { return code == KEY_LEFTMETA || code == KEY_RIGHTMETA; }
+
+static int other_key_held(uint16_t except) {
+    for (uint32_t k = 1; k < KEY_COUNT; k++)
+        if (k != except && g_held[k]) return 1;
+    return 0;
+}
+
 /* US QWERTY, indexed by key code. 0 = no character. */
 static const char g_ascii[KEY_COUNT] = {
     [KEY_A] = 'a', [KEY_B] = 'b', [KEY_C] = 'c', [KEY_D] = 'd', [KEY_E] = 'e',
@@ -127,10 +142,20 @@ static void push_raw(uint16_t v) {
 void input_key(uint32_t device_id, uint16_t code, int down) {
     if (code == KEY_NONE || code >= KEY_COUNT) return;
     if (down) {
+        if (is_super(code)) {
+            if (!g_held[code]) g_super_alone = !other_key_held(code);
+        } else {
+            g_super_alone = 0;
+        }
         g_held[code] = 1;
     } else {
+        int was_held = g_held[code];
         g_held[code] = 0;
         push_event(INPUT_EV_KEY_UP, code, 0, 0, device_id);
+        if (is_super(code) && was_held && g_super_alone) {
+            g_super_alone = 0;
+            if (g_super_tap_hook) g_super_tap_hook();
+        }
         return;
     }
     push_event(INPUT_EV_KEY_DOWN, code, 0, 0, device_id);

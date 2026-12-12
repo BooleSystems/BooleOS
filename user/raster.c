@@ -407,20 +407,35 @@ void _start(void) {
 
     load_tiles();
     layout();
-    out(msg(UMSG_RA_LIST)); put_dec((unsigned)ntiles);
-    out(", "); put_dec((unsigned)cols); out("x"); put_dec((unsigned)rows);
-    out(" per page, pages "); put_dec((unsigned)npages); out("\n");
 
     int sel = 0;
     cur_x = scr_w / 2;
     cur_y = scr_h / 2;
     flush_input();   /* the Enter that started us */
     if (take_screen(sel) < 0) { out(msg(UMSG_RA_BUSY)); nos_exit(1); }
+    /* With the screen taken this goes to the serial log only, not to the
+       console behind the picture. */
+    out(msg(UMSG_RA_LIST)); put_dec((unsigned)ntiles);
+    out(", "); put_dec((unsigned)cols); out("x"); put_dec((unsigned)rows);
+    out(" per page, pages "); put_dec((unsigned)npages); out("\n");
 
     input_event_t ev;
+    int super_alone = 0;   /* Super is down and no other key went down since */
     for (;;) {
         if (nos_input_event(&ev, INPUT_EV_BLOCK) != 1) break;
         int next = sel, run = -1;
+        /* The Super key pressed and released alone closes Raster, like Esc
+           (it also opens it from anywhere: kernel/launcher.h). */
+        if (ev.type == INPUT_EV_KEY_DOWN)
+            super_alone = (ev.code == KEY_LEFTMETA || ev.code == KEY_RIGHTMETA) &&
+                          !(ev.modifiers & ~(uint32_t)INPUT_MOD_META);
+        else if (ev.type == INPUT_EV_BUTTON_DOWN)
+            super_alone = 0;
+        else if (ev.type == INPUT_EV_KEY_UP && super_alone &&
+                 (ev.code == KEY_LEFTMETA || ev.code == KEY_RIGHTMETA)) {
+            out(msg(UMSG_RA_SUPER));
+            run = -2;
+        }
         if (ev.type == INPUT_EV_KEY_DOWN) {
             switch (ev.code) {
             case KEY_ESC:   run = -2; break;
@@ -470,7 +485,7 @@ void _start(void) {
         if (run == -2 || (run >= 0 && !tiles[run].prog[0])) break;
         if (run >= 0 && run_tile(run, sel) < 0) { out(msg(UMSG_RA_BUSY)); nos_exit(1); }
     }
+    out(msg(UMSG_RA_BYE));   /* before giving the screen back: serial only */
     nos_fb_take(0);
-    out(msg(UMSG_RA_BYE));
     nos_exit(0);
 }

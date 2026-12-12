@@ -112,6 +112,7 @@ static const char *const g_umsgs[] = {
     [UMSG_RA_EXEC_FAILED] = "raster: cannot run ",
     [UMSG_RA_PRESS_KEY] = "raster: press a key to go back\n",
     [UMSG_RA_BYE] = "raster: done\n",
+    [UMSG_RA_SUPER] = "raster: closed with the Super key\n",
     [UMSG_RA_HINT_PAGES] = "Arrows, mouse or PgUp/PgDn to pick, Enter or click to run, Esc to leave",
     [UMSG_RA_EXIT_LABEL] = "exit",
     [UMSG_RA_EXIT_DESC] = "back to the shell",

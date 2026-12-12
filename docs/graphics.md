@@ -100,6 +100,10 @@ Three system calls (numbers 40 to 42, `docs/syscalls.md`, structures in
 There is no window system: one program has the whole screen, or the
 console does.
 
+What a program writes to the console (fd 1) while it has the screen goes to
+the serial log only: the console is behind the picture, and the text would
+otherwise show up in it when the console comes back (Phase 28).
+
 When the kernel takes a CPU exception, the crash handler takes the screen
 back before it prints (`console_reclaim_screen()`), so the crash text is
 seen even over a program's picture (test case `framebuffer`, `crash fb`).
@@ -132,7 +136,9 @@ static array of that size).
   to the first tile of the previous or next page, Home and End to the first
   and last tile. Enter runs the selected tile. The USB mouse moves a
   pointer; hovering a tile selects it, a left click runs it, and a click on
-  `<` or `>` turns the page. Esc, or the exit tile, leaves Raster.
+  `<` or `>` turns the page. Esc, the Super key, or the exit tile, leaves
+  Raster. The Super key also opens Raster from anywhere, see
+  [input.md](input.md), "Super key".
 - A tile whose program is not there prints `raster: cannot run <name>` and
   waits for a key, like any program that ends.
 - Running a tile gives the screen back to the console, runs the program
@@ -154,11 +160,16 @@ static array of that size).
   entries (27 tiles, three pages) and checks the paging with the keys and
   the `<` button, a tile from the file running its program and a missing
   program refused.
+- `super_key`: the Super key opens Raster over the shell prompt, over a
+  program started from the shell and over a program started from Raster,
+  closes it again, and the program underneath gets none of the keys meant
+  for Raster.
 - `source_rules`: `font_data.c` matches the font file.
 
 ## Not done
 
-- No window system, no second program on the screen at the same time.
+- No window system, no second program on the screen at the same time, no
+  Alt+Tab (ROADMAP, "After 1.0: windows").
 - Modes other than 24 and 32 bits per pixel are refused (text mode).
 - The framebuffer resolution is the one GRUB picks for 1024x768; there is
   no mode switch after boot.
