@@ -3,7 +3,16 @@
 the e1000 driver's boot line present (the ARP boot self-test is gone since
 24-C; ping is checked by the net_* cases). Whether the disk was found is
 boot_flake's job (known intermittent "no disk", docs/TODO.md); here it is
-only reported."""
+only reported.
+
+Phase 31: the kernel prints "[BOOT] Kernel ready in N ms" before the
+shell starts (ticks since the PIT started). This case checks the line is
+there and notes it next to the host's wall time from the VM start to the
+prompt. Both are information, never a pass or fail threshold: CI runs
+QEMU without KVM, where guest time and host time differ."""
+
+import re
+import time
 
 from qemu_driver import Vm, boot_to_shell, TestFailure
 
@@ -12,9 +21,16 @@ COST = 4   # seconds on CI, for run.py --shard
 
 
 def run(ctx):
+    t0 = time.monotonic()
     with Vm(ctx.name) as vm:
         boot_to_shell(vm, require_disk=False)
+        wall = time.monotonic() - t0
         log = vm.serial()
+        m = re.search(r"Kernel ready in (\d+) ms", log)
+        if not m:
+            raise TestFailure("missing boot line: 'Kernel ready in N ms'")
+        ctx.note("kernel ready in %s ms (guest timer); host wall time to the prompt %.1f s"
+                 % (m.group(1), wall))
         if "[FAT16] Initializing... OK" not in log:
             ctx.note("this boot found no disk (known intermittent, see boot_flake)")
         bad = [l for l in log.splitlines() if "ERROR" in l or "PANIC" in l]

@@ -346,6 +346,8 @@ static const char *const g_msgs[] = {
     [MSG_FB_MAP_FAILED] = "could not map the framebuffer; the screen stays as it is, output continues on serial\n",
     [MSG_FB_SCALE] = ", 80x25 console, font scale ",
     [MSG_KB_DROPPED] = " byte(s) left in the controller from before the kernel, dropped\n",
+    [MSG_BOOT_READY_IN] = "Kernel ready in ",
+    [MSG_BOOT_READY_MS] = " ms (from the timer start to the shell)\n",
 };
 
 // Compile-time check: the table must reach exactly MSG_COUNT entries (its

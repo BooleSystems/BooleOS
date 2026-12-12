@@ -415,6 +415,14 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     }
 
     scheduler_dump();
+
+    /* Boot time (Phase 31, docs/testing.md): ticks since timer_init, so it
+       leaves out GRUB and the few steps before the PIT runs. boot_ok reads
+       this line and reports it next to the host's own wall time. */
+    print_tag(msg(MSG_TAG_BOOT));
+    console_puts(msg(MSG_BOOT_READY_IN));
+    console_put_dec((uint32_t)timer_get_ticks64() * 1000u / timer_freq());  /* 32-bit math: no libgcc division in the kernel; fine for hours of uptime */
+    console_puts(msg(MSG_BOOT_READY_MS));
     print_separator();
 
     console_set_color(CONSOLE_YELLOW, CONSOLE_BLACK);
