@@ -30,7 +30,8 @@ int fat16_find(uint32_t dir_cluster, const char *path,
 int fat16_read_at(uint32_t first_cluster, uint32_t pos,
                   char *buf, uint32_t len, uint32_t file_size);
 
-/* Returns the next cluster in the chain (>= 0xFFF8 = end). */
+/* Returns the next cluster in the chain: an end-of-chain value (0xFFF7 and
+   up on FAT16, 0x0FFFFFF7 and up on FAT32) ends it. */
 uint32_t fat16_next_cluster(uint32_t cluster);
 
 /* Size of a cluster in bytes. */

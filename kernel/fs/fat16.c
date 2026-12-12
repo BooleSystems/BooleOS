@@ -1243,7 +1243,9 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
     /* offset within the current cluster */
     uint32_t cluster_off = pos % bpc;
 
-    while (read < len && !fat_is_end(cluster)) {
+    /* cluster < 2 (a size with no chain) or past the volume: stop, never
+       turn it into an LBA before the data region */
+    while (read < len && cluster >= 2 && cluster < g_total_clusters && !fat_is_end(cluster)) {
         uint32_t lba = fat16_cluster_to_lba(cluster);
 
         /* sector within the cluster that contains cluster_off */
