@@ -371,6 +371,9 @@ typedef enum {
     // Boot time (Phase 31)
     MSG_BOOT_READY_IN,
     MSG_BOOT_READY_MS,
+    MSG_TAG_MOUSE,
+    MSG_BOOT_MOUSE_INIT,
+    MSG_BOOT_MOUSE_NONE,
 
     MSG_COUNT
 } msg_id_t;

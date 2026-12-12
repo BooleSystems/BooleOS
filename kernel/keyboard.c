@@ -15,6 +15,7 @@
 
 #define KB_DATA_PORT   0x60
 #define KB_STATUS_PORT 0x64
+#define KB_STATUS_AUX      0x20   /* the waiting byte is from the mouse */
 #define KB_STATUS_OUT_FULL 0x01   /* a byte waits in the output buffer */
 /* Bytes read at most while flushing: the controller holds one byte and the
    keyboard a short queue behind it. A machine with no PS/2 controller reads
@@ -69,7 +70,12 @@ static void keyboard_callback(uint32_t int_no) {
     /* An IRQ1 with nothing to read: the flush in keyboard_init read the
        byte this edge was for. Port 0x60 then still holds the last byte, and
        reading it would replay that key. */
-    if (!(inb(KB_STATUS_PORT) & KB_STATUS_OUT_FULL))
+    uint8_t st = inb(KB_STATUS_PORT);
+    if (!(st & KB_STATUS_OUT_FULL))
+        return;
+    /* A byte from the PS/2 mouse (0.31): it belongs to IRQ 12
+       (kernel/drivers/ps2_mouse.c). Taking it here would cut a packet. */
+    if (st & KB_STATUS_AUX)
         return;
     uint8_t sc = inb(KB_DATA_PORT);
 

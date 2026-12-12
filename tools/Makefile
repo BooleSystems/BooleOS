@@ -79,6 +79,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/drivers/e1000.c \
             $(ROOT)/kernel/drivers/xhci.c \
             $(ROOT)/kernel/drivers/usb_hid.c \
+            $(ROOT)/kernel/drivers/ps2_mouse.c \
             $(ROOT)/kernel/input.c \
             $(ROOT)/kernel/launcher.c \
             $(ROOT)/kernel/net/net.c \

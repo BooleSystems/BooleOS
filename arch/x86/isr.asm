@@ -4,6 +4,7 @@ bits 32
 global idt_flush
 global irq0
 global irq1
+global irq12
 global irq14
 global irq15
 global isr128_resume
@@ -77,6 +78,19 @@ irq1:
     push dword 33
     pusha
     mov eax, 33
+    push eax
+    call irq_handler
+    add esp, 4
+    popa
+    add esp, 8
+    iret
+
+; IRQ12 (PS/2 mouse, 0.31; PIC-remapped to 44)
+irq12:
+    push dword 0
+    push dword 44
+    pusha
+    mov eax, 44
     push eax
     call irq_handler
     add esp, 4

@@ -18,6 +18,7 @@
 #include "arch/fpu.h"
 #include "timer.h"
 #include "keyboard.h"
+#include "drivers/ps2_mouse.h"
 #include "memory/pmm.h"
 #include "memory/vmm.h"
 #include "memory/heap.h"
@@ -215,6 +216,13 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         console_put_dec((uint32_t)keyboard_dropped_at_init());
         console_puts(msg(MSG_KB_DROPPED));
     }
+
+    // PS/2 mouse (0.31): the second port of the same controller, IRQ 12.
+    // No mouse is fine: USB mice still work, and the line says "none".
+    print_tag(msg(MSG_TAG_MOUSE));
+    console_puts(msg(MSG_BOOT_MOUSE_INIT));
+    if (ps2_mouse_init() == 0) print_ok();
+    else console_puts(msg(MSG_BOOT_MOUSE_NONE));
 
     cpu_irq_enable();
 

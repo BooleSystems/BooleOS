@@ -16,8 +16,25 @@ void input_button(uint32_t device_id, uint16_t button, int down);
 
 `code` is a BooleOS key code (`kernel/input_event.h`: `KEY_A` = 1 ... `KEY_Z`,
 `KEY_0` ... `KEY_9`, `KEY_ENTER`, `KEY_ESC`, the F keys, arrows, modifiers),
-the same for every keyboard. `device_id` is 1 for the PS/2 keyboard and 16
-plus the xHCI slot id for a USB device.
+the same for every keyboard. `device_id` is 1 for the PS/2 keyboard, 2 for
+the PS/2 mouse (0.31) and 16 plus the xHCI slot id for a USB device.
+
+### PS/2 mouse (0.31)
+
+`kernel/drivers/ps2_mouse.c` drives the mouse on the i8042's second
+(auxiliary) port, the same controller as the PS/2 keyboard. At boot, with
+interrupts still off, it enables the port (0xA8), sends the mouse Set
+Defaults (0xF6) and Enable (0xF4) and waits for each ACK by polling, then
+sets the aux IRQ bit in the controller's config byte and installs IRQ 12.
+No answer means no mouse: the boot line says `none` and nothing else
+changes. It uses the standard 3-byte packet only (no wheel). Bytes are
+collected per packet; a first byte without bit 3 set is dropped to get back
+in step; a packet with an overflow bit set gives its buttons but no move.
+PS/2 counts Y up, so the driver flips it: Deflection's dy is positive
+downwards, as for USB. Buttons are `BTN_LEFT`, `BTN_RIGHT` and `BTN_MIDDLE`
+from bits 0, 1 and 2. The keyboard's IRQ 1 handler leaves any byte whose
+status has the aux bit (0x20) to IRQ 12. This is the mouse v86 gives the
+site's Try It, which has no USB.
 
 - `kernel/keyboard.c` (IRQ1) translates PS/2 scan code set 1, with the `E0`
   prefixed keys, to key codes. The fake shifts some keyboards send around the
