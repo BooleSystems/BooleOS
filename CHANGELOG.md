@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.33.0-nightly`.
+- `tools/prev/` holds the v0.32.0 snapshot (kernel and ramfs built from the `v0.32.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.32.0.
+
 ## [0.32.0] - 2026-12-12 - Phase 32: FAT32 and an installer
 
 The FAT driver reads and writes FAT32 next to FAT16, finds its volume inside an MBR partition, and an installer puts BooleOS on a blank disk that then boots alone, with GRUB and no ISO.
