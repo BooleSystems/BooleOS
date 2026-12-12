@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/user/init.c — first user process */
 #include "lib/booleos.h"
 

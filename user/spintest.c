@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/user/spintest.c — tests preemption: never calls yield */
 #include "lib/booleos.h"
 

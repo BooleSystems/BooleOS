@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/version.h
 //
 // Single source of truth for the OS version. Every place that shows a
@@ -17,9 +18,9 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.24.2"
-#define BOOLEOS_PHASE        "24"
-#define BOOLEOS_PHASE_DESC   "e1000 network driver and ping"
+#define BOOLEOS_VERSION      "0.25.0"
+#define BOOLEOS_PHASE        "25"
+#define BOOLEOS_PHASE_DESC   "AHCI disk driver"
 
 // Composed strings so callers don't have to concatenate these by hand.
 #define BOOLEOS_BANNER       "BooleOS v" BOOLEOS_VERSION " - Phase " BOOLEOS_PHASE ": " BOOLEOS_PHASE_DESC

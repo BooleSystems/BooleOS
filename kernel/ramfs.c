@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 #include "ramfs.h"
 
 uint8_t               *ramfs_base    = 0;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/net/arp.c — ARP over Ethernet/IPv4 (Phase 24-B, 24-C).
 //
 // Fixed cache of ARP_CACHE_SIZE entries, no allocation. A frame is built in

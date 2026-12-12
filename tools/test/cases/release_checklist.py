@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
+"""Release gate (stable only): the mechanical part of the CLAUDE.md
+"Definition of Done" (B) checklist, checked against the files of the tree that
+is being released. It does not replace reading CLAUDE.md before closing a
+version; it catches the items that were forgotten in 0.24.0 (an `[Unreleased]`
+left in the CHANGELOG, a stale banner or SECURITY line, docs out of step with
+the code). Every problem is listed, not only the first."""
+
+import glob
+import os
+import re
+import subprocess
+
+from qemu_driver import ROOT, TestFailure
+
+ORDER = 53
+STAGE = "stable"
+
+
+def read(*p):
+    with open(os.path.join(ROOT, *p), encoding="utf-8") as f:
+        return f.read()
+
+
+def macro(text, name):
+    m = re.search(r'#define %s\s+"([^"]*)"' % name, text)
+    return m.group(1) if m else None
+
+
+def run(ctx):
+    bad = []
+    vh = read("kernel", "version.h")
+    ver, phase, desc = (macro(vh, n) for n in ("BOOLEOS_VERSION", "BOOLEOS_PHASE", "BOOLEOS_PHASE_DESC"))
+    if not ver or not re.fullmatch(r"\d+\.\d+\.\d+", ver):
+        bad.append("kernel/version.h: BOOLEOS_VERSION is %r, want a clean X.Y.Z (no -nightly)" % ver)
+        raise TestFailure("; ".join(bad))
+    major, minor, patch = ver.split(".")
+    if phase and patch == "0" and phase != minor:
+        bad.append("kernel/version.h: BOOLEOS_PHASE %s != MINOR %s" % (phase, minor))
+
+    # CHANGELOG: nothing left under [Unreleased], newest heading is this version
+    cl = read("CHANGELOG.md")
+    m = re.search(r"^## \[Unreleased\]\s*\n(.*?)(?=^## \[)", cl, re.S | re.M)
+    if m and m.group(1).strip():
+        bad.append("CHANGELOG.md: [Unreleased] still has entries (rename it to [%s])" % ver)
+    heads = re.findall(r"^## \[(\d+\.\d+\.\d+)\] - (\S+) - (.+)$", cl, re.M)
+    if not heads or heads[0][0] != ver:
+        bad.append("CHANGELOG.md: newest '## [X.Y.Z] - date - name' heading is %s, want %s"
+                   % (heads[0][0] if heads else "missing", ver))
+
+    # banner and version mentions
+    banner = "BooleOS v%s - Phase %s: %s" % (ver, phase, desc)
+    if patch == "0" and banner not in read("README.md"):
+        bad.append("README.md: banner block lacks %r" % banner)
+    if "`v%s`" % ver not in read("SECURITY.md"):
+        bad.append("SECURITY.md: 'Today that is `v%s`' not updated" % ver)
+    if "**%s**" % ver not in read("PROGRESS.md").split("## Current status", 1)[-1][:600]:
+        bad.append("PROGRESS.md: 'Current version: **%s**' not updated" % ver)
+
+    # syscall numbers: every #define SYS_x N has a table row with that number
+    sysh = read("kernel", "syscall.h")
+    sdoc = read("docs", "syscalls.md")
+    for name, num in re.findall(r"#define\s+(SYS_\w+)\s+(\d+)", sysh):
+        if not re.search(r"\|\s*%s\s*\|.*%s|%s.*\|\s*%s\s*\|" % (num, name, name, num), sdoc) \
+                and not re.search(r"\b%s\b" % name, sdoc):
+            bad.append("docs/syscalls.md: %s (%s) is not documented" % (name, num))
+
+    # TODO.md keeps no WIP stub of a closed version
+    todo = read("docs", "TODO.md")
+    for l in todo.splitlines():
+        if l.startswith("WIP: document") or l.startswith("TODO later doc"):
+            bad.append("docs/TODO.md: pending doc stub: %s" % l[:70])
+
+    # previous release snapshot is an earlier version
+    pv = read("tools", "prev", "VERSION").strip()
+    key = lambda v: tuple(int(x) for x in v.split("."))
+    if key(pv) >= key(ver):
+        bad.append("tools/prev/VERSION is %s, want a version older than %s" % (pv, ver))
+
+    # README links every docs/*.md
+    readme = read("README.md")
+    for f in sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))):
+        n = os.path.basename(f)
+        if n != "TODO.md" and "docs/" + n not in readme:
+            bad.append("README.md does not link docs/%s" % n)
+
+    # everything committed is English
+    acc = re.compile("[àáâãçéêíóôõúÀÁÂÃÇÉÊÍÓÔÕÚ]")
+    for pat in ("CLAUDE.md", "README.md", "ROADMAP.md", "PROGRESS.md", "SECURITY.md",
+                "boot/*", "kernel/**/*.[ch]", "user/*.[ch]", "tools/*.sh", "tools/*.py",
+                "tools/*.txt", "docs/*.md"):
+        for f in glob.glob(os.path.join(ROOT, pat), recursive=True):
+            if os.path.isfile(f):
+                try:
+                    t = open(f, encoding="utf-8").read()
+                except UnicodeDecodeError:
+                    continue
+                hit = [l for l in t.splitlines() if acc.search(l)]
+                if hit:
+                    bad.append("%s: accented text (Portuguese?): %s" % (os.path.relpath(f, ROOT), hit[0][:60]))
+
+    # every source file names its license
+    out = subprocess.run(["git", "-C", ROOT, "ls-files"], stdout=subprocess.PIPE, universal_newlines=True).stdout.split()
+    for f in out:
+        base = os.path.basename(f)
+        if f.startswith("tools/prev/") or f.startswith("LICENSES/"):
+            continue
+        if f.rsplit(".", 1)[-1] in ("c", "h", "asm", "py", "sh", "ld", "in", "yml") or base == "Makefile":
+            with open(os.path.join(ROOT, f), encoding="utf-8") as fh:
+                if "SPDX-License-Identifier:" not in fh.read(400):
+                    bad.append("%s: no SPDX-License-Identifier line" % f)
+    for f in ("LICENSE", "COPYING", "COPYING.LESSER"):
+        if not os.path.exists(os.path.join(ROOT, f)):
+            bad.append("%s is missing" % f)
+
+    # the tree is a clean checkout
+    out = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--untracked-files=no"],
+                         stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+    if out and not os.environ.get("BOOLEOS_TEST_DIRTY_OK"):
+        bad.append("working tree has uncommitted changes")
+
+    ctx.note("version %s, %d check group(s), %d problem(s)" % (ver, 9, len(bad)))
+    if bad:
+        raise TestFailure("release checklist: %d problem(s):\n  - %s" % (len(bad), "\n  - ".join(bad)))

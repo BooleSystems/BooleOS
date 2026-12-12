@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /* booleos/sdk/hello.c — the smallest useful BooleOS program: a template.
  *
  * Build it with `make` in this directory, put it on the disk with

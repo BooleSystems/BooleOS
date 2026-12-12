@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/kernel/fs/fat16.c — FAT16 read/write, subdirectories, over ATA PIO */
 #include "fat16.h"
 #include "../hal.h"
@@ -701,7 +702,7 @@ int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf,
        actual file payload instead. (dir_buf is a single global buffer
        shared by every FAT16 caller, so another process's FAT16 call
        during that loop's blocking disk writes could still clobber it —
-       known, tracked as Phase 29's whole-operation FAT16 lock.) */
+       known, tracked as Phase 30's whole-operation FAT16 lock.) */
     fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + index;
 
     /* free the old chain */

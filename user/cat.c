@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/user/cat.c — copies a file (or stdin) to stdout.
    With an argument ("cat notes.txt"): opens that file and prints it.
    Without one: reads all of stdin and writes it to stdout — which is what

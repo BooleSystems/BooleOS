@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/kernel/pipe.h — in-kernel pipe buffers for inter-process
    communication (Phase 16). See docs/pipes.md for the full design:
    the fixed static pool (no kmalloc, nothing to leak), the

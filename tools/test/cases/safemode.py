@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Safe Mode from the GRUB menu, driven key by key: the third GRUB entry
 boots with `safemode`, the menu says why it was entered, and every screen
 answers its keys: disk info (option 3), the sector hexdump (option 4, LBA 0
@@ -110,5 +111,10 @@ def _one_boot(vm):
 
 
 def run(ctx):
-    with Vm(ctx.name) as vm:
+    with Vm(ctx.name, subdir="ide") as vm:
+        _one_boot(vm)
+    # The same walk on a machine whose only disk is an AHCI one (Phase 25):
+    # Safe Mode runs before paging, so the driver has to work on the
+    # controller's physical address there.
+    with Vm(ctx.name, subdir="ahci", ahci=True) as vm:
         _one_boot(vm)

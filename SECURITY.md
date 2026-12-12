@@ -4,9 +4,9 @@ BooleOS is a hobby operating system, pre-1.0, written by one maintainer with AI 
 
 ## Supported versions
 
-Only the latest released tag gets security fixes. Today that is `v0.24.2`. This line is updated whenever a new version is released.
+Only the latest released tag gets security fixes. Today that is `v0.25.0`. This line is updated whenever a new version is released.
 
-`main` and `nightly` are development branches and come with no guarantee. There is no long-term-support table: an older release is not patched, upgrade to the latest tag.
+`current` and `nightly` are development branches and come with no guarantee. There is no long-term-support table: an older release is not patched, upgrade to the latest tag.
 
 ## Reporting a vulnerability
 
@@ -48,7 +48,7 @@ The kernel writes user memory through the physical address, not through the proc
 
 ### Known limits
 
-- A copy-on-write fault with no free frame for the copy is not turned into an error for that process: there is no per-process fault isolation yet, so it takes the fatal path, which saves a crash record and resets the machine. A process that exhausts memory can therefore reset the system. Per-process fault isolation is planned for Phase 29.
+- A copy-on-write fault with no free frame for the copy is not turned into an error for that process: there is no per-process fault isolation yet, so it takes the fatal path, which saves a crash record and resets the machine. A process that exhausts memory can therefore reset the system. Per-process fault isolation is planned for Phase 30.
 - The page directory and the page tables of an exited process are not freed yet (Phase 23-B). That leaks a few frames per process but does not share anything.
 - `SYS_PAGEREF` returns the reference count of a page in the caller's own address space, for tests. It returns no physical address, and only says whether the caller's own page is shared with another process.
 

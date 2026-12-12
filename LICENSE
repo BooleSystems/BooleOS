@@ -1,21 +1,33 @@
-MIT License
+BooleOS licensing
+=================
 
 Copyright (c) 2026 TheShannonDev
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+From the 0.25.0 development builds (the `0.25.0-nightly` versions) on:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+  * The kernel, the bootloader glue, the shell and the user programs in
+    user/, and the build and test tools: GNU General Public License,
+    version 3 or (at your option) any later version (GPL-3.0-or-later).
+    Full text: COPYING.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+  * System call exception: a program that uses the kernel only through the
+    system call interface is not covered by the GPL. Text:
+    LICENSES/LicenseRef-BooleOS-syscall-exception.txt. (Same idea as the
+    Linux-syscall-note of the Linux kernel.)
+
+  * The libraries that programs link against, user/lib/ (the system call
+    wrappers, the printf family, the message table): GNU Lesser General Public
+    License, version 3 or (at your option) any later version
+    (LGPL-3.0-or-later). Full text: COPYING.LESSER. A program that links
+    these libraries may have any license; changes to the libraries
+    themselves must be shared.
+
+  * sdk/ (the template for a new program): MIT, so a new program can start
+    from it with no strings attached. Text: LICENSES/MIT.txt.
+
+Every source file carries an SPDX-License-Identifier line that says which of
+these applies to it.
+
+Versions up to and including 0.24.2 (tags v0.1.0 to v0.24.2 and their release
+zips) were published under the MIT License (text in LICENSES/MIT.txt). Those
+releases stay MIT: the change applies only to the code from 0.25.0 on.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Boot to the shell prompt with no error, no panic, no crash screen, and
 the e1000 driver's boot line present (the ARP boot self-test is gone since
 24-C; ping is checked by the net_* cases). Whether the disk was found is

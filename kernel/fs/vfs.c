@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/kernel/fs/vfs.c — filesystem dispatcher */
 #include "vfs.h"
 #include "fat16.h"

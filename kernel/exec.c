@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 #include "exec.h"
 #include "ramfs.h"
 #include "elf.h"

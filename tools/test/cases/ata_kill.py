@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """A process killed with Ctrl+C in the middle of disk I/O must not leave the
 disk dead (docs/TODO.md, "stale ATA waiter"). `run selftest` is mostly disk
 work; it is killed after its 1st, 2nd, ... PASS line, so the kill lands in a

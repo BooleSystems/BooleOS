@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* booleos/user/lib/nosstdio.c — a minimal printf family for user programs.
  *
  * printf / vprintf / sprintf / snprintf / vsnprintf, with the standard libc

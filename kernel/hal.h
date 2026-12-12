@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/hal.h — hardware abstraction layer (Phase 18-A).
 //
 // Everything the rest of the kernel needs from "the machine" goes through
@@ -72,6 +73,15 @@ void input_flush(void);      // drops everything buffered
 // 512-byte sectors, LBA addressing. 0 on success, -1 on error. A write
 // that reached the media but whose final cache flush could not be
 // confirmed still returns 0 (see docs/filesystem.md).
+
+// Picks the disk: the legacy IDE disk if there is one, else an AHCI SATA disk.
+// Returns 1 if a disk was found. Call once, early (before the PMM/VMM exist).
+int block_init(void);
+// Call right after vmm_init(): an AHCI controller's registers need mapping.
+// 0 on success (or nothing to map), -1 if the mapping failed.
+int block_vmm_ready(void);
+// "ATA", "AHCI" or "none" (for logs and tests).
+const char *block_backend_name(void);
 
 int block_read_sector(uint32_t lba, void *buf);
 int block_write_sector(uint32_t lba, const void *buf);

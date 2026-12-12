@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // COM1 serial driver — mirrors kernel output for QEMU -serial stdio
 #include "serial.h"
 #include <stdint.h>

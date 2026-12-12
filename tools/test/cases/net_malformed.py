@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Malformed and foreign packets get no reply and do not hurt the kernel.
 Same dgram backend as net_ping_in: after one valid echo request (answered,
 so the path works), a batch of bad frames, then a last valid echo request

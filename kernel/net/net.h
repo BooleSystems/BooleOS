@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/net/net.h — network layer above the e1000 driver (Phase 24).
 //
 // Context (24-C, docs/network.md "Concurrency"): the whole stack, driver

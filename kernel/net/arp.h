@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/net/arp.h — ARP over Ethernet/IPv4 (Phase 24-B, 24-C).
 // Same calling context as net.h: the network context only (boot, or the
 // idle loop through net_service()), never a process or an IRQ handler.

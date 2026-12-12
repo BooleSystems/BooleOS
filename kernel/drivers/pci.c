@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/drivers/pci.c — PCI configuration space access and bus
 // enumeration via the legacy Configuration Mechanism #1 (CONFIG_ADDRESS/
 // CONFIG_DATA at ports 0xCF8/0xCFC). This is the discovery path future

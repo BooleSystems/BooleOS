@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """`ping 10.0.2.2` from the shell, over QEMU's user-mode network (slirp
 answers ICMP echo for its gateway address itself). Checked on the screen
 (four replies, "4 sent, 4 received") and on the wire (net.pcap): the ARP

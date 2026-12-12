@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Boot RUNS times (default 30) and count the boots where the ATA probe found
 no disk. It used to happen on ~1 boot in 100 (the probe sent IDENTIFY to a
 drive still coming out of its soft reset; fixed in 0.24.2). Each boot only

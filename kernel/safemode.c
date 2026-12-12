@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/safemode.c — Safe Mode, tier 1 (see safemode.h).
 //
 // Tier 1 runs with nothing but the HAL and bootcfg: NO kmalloc, PMM, VMM,
@@ -106,7 +107,7 @@ static void screen_reboot(void) {
         put_title(MSG_SAFE_REBOOT_TITLE);
         console_puts(msg(MSG_SAFE_REBOOT_1));
         console_puts(msg(MSG_SAFE_REBOOT_2));
-        // GUI debug / Text mode entries join this submenu when the GUI exists (Phase 27).
+        // GUI debug / Text mode entries join this submenu when the GUI exists (Phase 28).
         console_puts(msg(MSG_SAFE_REBOOT_BACK));
         if (bootcfg_get_u32(BOOTCFG_KEY_FAIL_COUNT, 0) < BOOTCFG_FAIL_THRESHOLD)
             console_puts(msg(MSG_SAFE_REBOOT_NOTE_LOW));
@@ -318,6 +319,7 @@ static int tier2_init(void) {
     }
     if (g_t2_stage < T2_VMM) {
         vmm_init();                    // no return value: it works or the machine faults
+        block_vmm_ready();             // an AHCI disk's registers need mapping
         g_t2_stage = T2_VMM;
     }
     if (g_t2_stage < T2_HEAP) {

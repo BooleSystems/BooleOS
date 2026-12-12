@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Host-side test of the kernel's ELF loader (`make test-elf`, tools/test_elf_load.c):
 every built program loads, truncated and fuzzed images do not fault, hostile
 headers are rejected, and two PT_LOAD segments that share a page map it once

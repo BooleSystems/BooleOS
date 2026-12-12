@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/power.h — platform power control (reboot / shutdown).
 //
 // Arch-neutral signatures on purpose: everything x86-specific (the 8042

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/net/icmp.h — ICMP echo (ping), both ways (Phase 24-C).
 //
 // icmp_input() and icmp_service() run in the network context (see net.h).

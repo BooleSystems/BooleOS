@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/net/icmp.c — ICMP echo (ping), both ways (Phase 24-C).
 //
 // The pending ping is one state block shared by two contexts:

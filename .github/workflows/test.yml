@@ -1,20 +1,28 @@
-# Headless QEMU test harness (docs/testing.md) on every push to nightly.
-# Informative: not a required check, it blocks nothing.
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
+# Headless QEMU test harness (docs/testing.md) on every push to nightly,
+# current and stable. A commit is promoted nightly -> current only after its
+# run on nightly is green, and current -> stable the same way (CLAUDE.md,
+# "Branch strategy"), so the runs on current and stable confirm the promotion.
+# On `stable` the job runs the release gate (`make test-stable`: the zip is
+# built and tested, docs/testing.md "Release gate") instead of `make test`.
+# Not a required check in GitHub's settings: it blocks nothing by itself.
 name: test
 
 on:
   push:
-    branches: [nightly]
+    branches: [nightly, current, stable]
 
 jobs:
   make-test:
     runs-on: ubuntu-latest
     container: randomdude/gcc-cross-i686-elf
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: make test
+      - name: make test (make test-stable on the stable branch)
         run: bash tools/ci_test.sh
+        env:
+          STAGE: ${{ github.ref_name == 'stable' && 'stable' || 'current' }}
       - name: keep the artifacts of a failed run
         if: failure()
         uses: actions/upload-artifact@v4

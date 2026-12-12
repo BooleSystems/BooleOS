@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/safemode.h — Safe Mode (Phase 18-B).
 //
 // A recovery environment inside the same kernel binary, entered very early in

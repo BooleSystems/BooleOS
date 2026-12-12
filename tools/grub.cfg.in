@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 ## booleos/tools/grub.cfg.in
 ## GRUB configuration TEMPLATE for BooleOS. The menu entry's version
 ## placeholder below is substituted with the version from

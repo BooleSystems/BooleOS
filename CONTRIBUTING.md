@@ -37,3 +37,7 @@ gets closed and you'll be asked to redo it properly.
   writing code, might not fit the project's direction.
 - Docs fixes: welcome, same AI-generation rule applies (typos are the one
   exception, feel free to just fix those by hand).
+
+## License of contributions
+
+A contribution is licensed like the files it changes (see `LICENSE`): GPL-3.0-or-later with the system call exception for the kernel and tools, LGPL-3.0-or-later in `user/lib/`, MIT in `sdk/`. A new source file starts with an `SPDX-License-Identifier:` line, copied from a neighbouring file in the same directory.

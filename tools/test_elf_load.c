@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/tools/test_elf_load.c — host-side test of the kernel's ELF loader.
  *
  * Compiles the REAL kernel/elf.c (no copy of its logic) against stand-ins for

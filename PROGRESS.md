@@ -13,20 +13,25 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.24.2** (`kernel/version.h`), a PATCH that fixed the
-known bugs left open by 0.24.0 (ATA probe flake, kill-inside-ATA, heap leak
-on kill, reserved child, `elf_load()` shared page; CHANGELOG `[0.24.2]`).
-0.24.1 was a documentation-only patch. Last closed phase:
-**Phase 24** (e1000 driver, ARP, IPv4, ICMP echo, `ping`), released as
-`0.24.0`, tagged `v0.24.0`. Next: Phase 25 (AHCI). `nightly` carries
-`0.25.0-nightly` work from here on.
+Current version: **0.25.0** (`kernel/version.h`). Last closed phase:
+**Phase 25** (AHCI disk driver, the `make test-stable` release gate, the
+three-branch model, the GPL license), released as `0.25.0`, tagged `v0.25.0`.
+Next: Phase 26 (USB HID via xHCI). `nightly` carries `0.26.0-nightly` work
+from here on. 0.24.1 and 0.24.2 were patches (docs, then the known bugs).
+
+Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
+LGPL-3.0-or-later for `user/lib/`, MIT for `sdk/`, from 0.25.0-nightly; releases
+up to 0.24.2 stay MIT. See `LICENSE`; new files need the SPDX line (CLAUDE.md,
+"License").
 
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 12 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 13 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
-push to `nightly`. Still open in docs/TODO.md: only the selftest hangs seen
+push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
+release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
+release, release checklist; docs/testing.md "Release gate"). Still open in docs/TODO.md: only the selftest hangs seen
 before the idle-loop fix (none since, not reproducible). The harness covers Safe Mode's menu and
 restricted shell (`safemode`) and the GRUB previous-release entry
 (`prev_release`); it does not cover the editor or a crash and reboot
@@ -66,22 +71,35 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   (24-B), IPv4 + ICMP echo, `SYS_PING`, shell `ping` (24-C); headless QEMU
   harness `make test` and CI; idle-loop lost-wakeup fix — `0.24.0`.
 
-### Next: Phase 25 — AHCI driver
+- Phase 25 — AHCI disk driver (`kernel/drivers/ahci.c`, polling, static
+  buffers, HAL backend choice), release gate `make test-stable`, branches
+  nightly/current/stable, GPL license — `0.25.0`.
+
+### Next: Phase 26 — USB HID via xHCI
 
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
 GitHub Release with the zip (see the Definition of Done in CLAUDE.md).
-Deferred, not blocking: test `docs/setup.md` on Windows (Phase 30). The
-heap/identity-map redesign below has NO phase scheduled and must happen
-before the DOOM port (Phase 31).
+Deferred, not blocking: test `docs/setup.md` on Windows (Phase 31). The
+heap/identity-map redesign below is Phase 27 (with the arch/x86 separation) and must happen
+before the DOOM port (Phase 34).
 
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 25–31, v1.0.0 closes right after Phase 31, the DOOM port). A
+(Phases 26–34, v1.0.0 closes right after Phase 34, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
+
+- **The AHCI driver runs with interrupts off per command and polls (docs/ahci.md).** It is the HAL's second block backend (`block_init()`: IDE first, AHCI if no IDE disk). Static buffers and the controller's physical address before paging are what let Safe Mode and the boot config use it; `block_vmm_ready()` must follow every `vmm_init()` (kmain and Safe Mode's own init), before the first `exec()`. No NCQ, no IRQ, no write-cache flush.
+- **Three branches, code only moves up (since 0.24.2): `nightly` (everything,
+  tested or not) -> `current` (only commits that passed `make test` and had a
+  green CI run on `nightly`, fast-forwarded to that exact commit) -> `stable`
+  (the old `main`, the default branch: released versions only, tags and zips
+  come out of it).** After a release, `stable` is merged back into `nightly`
+  and `current`. No branch is ever deleted or force-pushed (a ruleset forbids
+  both). See CLAUDE.md "Branch strategy", `docs/setup.md`.
 
 - **A syscall that holds kernel state across a call that can block must
   register it with the process, because a killed process never resumes
@@ -216,7 +234,7 @@ package manager phase was deliberately decided against — don't add one.
   `docs/safemode.md`.
 - **PMM manages only 0–8 MB (`PMM_LIMIT_ADDR`)** because the kernel touches
   frames by physical address and only 0–8 MB is identity-mapped; a mitigation,
-  not the fix (no phase scheduled). See `docs/memory.md`.
+  not the fix (Phase 27). See `docs/memory.md`.
 - **HAL (`kernel/hal.h`) is a forwarding layer, not a rewrite**: the
   interface is arch-neutral, `hal.c` just calls the existing drivers; the
   exception handler (`idt.c`) and driver bring-up deliberately bypass it.
@@ -234,7 +252,7 @@ package manager phase was deliberately decided against — don't add one.
 
 ## Known technical debt
 
-- **The heap is virt == phys inside the process page pool (no phase scheduled; prerequisite of the DOOM port, Phase 31).** The
+- **The heap is virt == phys inside the process page pool (Phase 27 since 0.25.0; prerequisite of the DOOM port, Phase 34).** The
   kernel heap (4–8 MB virtual) is the identity-mapped range that the PMM also
   hands to processes; `heap_expand()` takes the exact physical page at
   `heap_end` and `heap_init()` pre-grows to 256 KB, but the heap cannot grow
@@ -243,7 +261,7 @@ package manager phase was deliberately decided against — don't add one.
   first `exec()` from FAT16 grew the heap with the lowest free page and
   repointed the identity view of a process's page directory.
 - **The kernel writes to physical pages through the 0–8 MB identity map
-  without checking (pre-existing, real; no phase scheduled).** The PMM can hand out
+  without checking (pre-existing, real; Phase 27).** The PMM can hand out
   frames above 8 MB while only 0–8 MB is identity-mapped, yet `elf.c:54`
   (`memzero8((uint8_t *)phys, ...)`) and `vmm_cow_break()` (the copy-on-write
   copy via `old_phys`/`new_phys`) access a frame by its physical
@@ -263,10 +281,11 @@ package manager phase was deliberately decided against — don't add one.
 - **Safe Mode gaps:** no erase action (`fat16_unlink()` exists since Phase 22,
   the menu action doesn't), no fsck-like
   verify/repair submenu (its own future sub-phase), no GUI-debug/Text-mode
-  entries (Phase 27). `kmain` keeps its own copy of the module/boot-info PMM
+  entries (Phase 28). `kmain` keeps its own copy of the module/boot-info PMM
   reservations that could use `boot_get_module()`/`boot_get_info_region()`.
-- **The selftest's Intel 440FX check (`8086:1237`) breaks by design in Phase 25**
-  (QEMU `-machine q35`): update the IDs then (noted in ROADMAP Phase 25).
+- **The selftest's Intel 440FX check (`8086:1237`) only holds on QEMU's `-machine pc`.**
+  Phase 25 kept `pc` and added the AHCI controller to it, so it passes; it fails
+  under `-machine q35` by design (docs/ahci.md).
 
 - **`exec_arg` (`kernel/syscall.c`) is one global shared by all
   processes**; `SYS_GETARG` can read an arg clobbered by another exec.
@@ -279,7 +298,7 @@ package manager phase was deliberately decided against — don't add one.
   clobber them. `unlink`/`rmdir` share the gap: two processes rewriting one
   directory sector can lose an entry. Two concurrent selftests fail cleanup
   (30/31), but fixed shared names + the cwd refusal explain that too, so it is
-  not proof of the race (`docs/filesystem.md`). Fix = whole-operation FAT16 lock, Phase 29
+  not proof of the race (`docs/filesystem.md`). Fix = whole-operation FAT16 lock, Phase 30
   (`docs/filesystem.md`).
 - **Shell redirection limits:** builtins can't be redirected; `>`/`<`
   can't combine with `|` and pass no arguments (`docs/shell.md`).

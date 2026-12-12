@@ -1,0 +1,20 @@
+BooleOS system call exception
+=============================
+
+Additional permission under section 7 of the GNU General Public License,
+version 3 (this is a "further permission" in the sense of that section):
+
+The BooleOS kernel is licensed under GPL-3.0-or-later. A program that runs
+on BooleOS and uses the kernel only through its system call interface (the
+`int 0x80` calling convention and the numbers, arguments and results
+documented in docs/syscalls.md and defined in kernel/syscall.h) is not a work
+based on the kernel, and the terms of the GPL do not apply to it. Such a
+program may be distributed under any license, including a proprietary one.
+
+This permission covers use of the system call interface only. It does not
+cover code copied from the kernel itself, and it does not cover the user
+libraries in user/lib/, which have their own license (LGPL-3.0-or-later, see
+COPYING.LESSER).
+
+If you modify the kernel, you may extend this exception to your version, or
+delete it; if you delete it, delete it from the source files that carry it.

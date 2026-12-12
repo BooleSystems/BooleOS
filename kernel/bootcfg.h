@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/bootcfg.h — the boot configuration sector.
 //
 // A tiny key=value store that lives in ONE raw sector outside the

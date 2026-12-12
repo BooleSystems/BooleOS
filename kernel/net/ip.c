@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/net/ip.c — IPv4, receive and send (Phase 24-C).
 //
 // Headers are read and written by explicit offset with the big-endian
