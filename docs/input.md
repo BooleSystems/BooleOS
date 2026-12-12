@@ -89,3 +89,10 @@ kernel/input.c/h       the queues and their producers and consumers
 kernel/keyboard.c/h    PS/2 scan codes to key codes
 user/inputmon.c        prints events
 ```
+
+## Tests
+
+The `input_queue` test case builds this file on the host with
+`tools/test_input_queue.c` and checks event order, device ids, modifiers, the
+text a key gives, a full queue and wrap-around (`make test-input`, no QEMU).
+Nothing in user space can push an event, so the selftest cannot cover it.

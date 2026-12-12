@@ -52,7 +52,16 @@ Expected output shape (exact wording may evolve as tests are added):
 [PASS] concurrent console writers don't corrupt kernel state (vga race, 0.22.1)
 [PASS] fork()+exit x30 returns every page to the PMM (23-B)
 [PASS] exec()+exit x20 returns every page to the PMM (23-B)
-Selftest: 34/34 passed
+[PASS] 12 MB program above the 8 MB mark: zeroed, written, read back, pages returned
+[PASS] fork()+exec()+exit x200 leaks no page, heap byte or process slot
+[PASS] invalid syscall numbers return -1
+[PASS] syscalls refuse kernel addresses and buffers that cross into kernel space
+[PASS] exec() of a program that does not exist fails cleanly
+timer: waiting 50 ticks
+timer: 50 ticks done
+[PASS] timer: a 50-tick wait takes 50 ticks
+[PASS] disk full: writes fail cleanly, files stay intact, space comes back
+Selftest: 41/41 passed
 ```
 
 A `[FAIL] <name>: <reason>` line pinpoints which subsystem broke without
@@ -60,7 +69,10 @@ needing to reproduce the bug by hand first.
 
 ## What each test checks
 
-**34 tests in total**; the cleanup (31) is a counted test too.
+**41 tests in total**; the cleanup (31) is a counted test too. Test 41
+(disk full) runs only on a disk that carries the marker file `FULLTEST.OK`
+(below); on any other disk it prints `[SKIP] disk full: ... (not counted)`
+and the total is 40. The harness always gives it a marked test disk.
 
 1. **Memory** — calls `SYS_MEMINFO` and checks it returns a plausible
    process count. There is no userland-facing syscall that allocates a
@@ -269,6 +281,58 @@ needing to reproduce the bug by hand first.
     with a pipe as stdin whose write end the parent closes at once, so
     `cat` reads EOF and exits. Each run has its own directory, page tables,
     ELF pages and stack pages.
+35. **A 12 MB program above the 8 MB mark** (Phase 27): runs `bigmem`
+    from the ramfs, a program with a 12 MB `.bss`. It checks the whole
+    array is zero, writes a pattern over it, reads it back, and prints
+    `bigmem: OK`. While it runs the free PMM count must drop by at least
+    3072 pages (12 MB), and after it exits the count must be exactly what
+    it was before. Before 27-A user memory and the kernel shared the first
+    8 MB, so a program this size could not load.
+36. **`fork()` + `exec()` + exit x200 leaks nothing** (Phase 27): 200
+    times forks a child that runs `cat` with `nos_exec_pipe()`, waits for
+    it and exits. Afterwards the free PMM count is exact, the kernel heap
+    is within 256 bytes of where it started, and the process count is the
+    same. A leak of one page or one slot per round shows up as 200.
+37. **Invalid syscall numbers** (Phase 27): calls `int $0x80` directly
+    with 9999, `0xFFFFFFFF` and 0; each must return -1 without killing the
+    process.
+38. **Kernel addresses are refused** (Phase 27): `write()` and
+    `getcwd()` with buffers at `0xC0000000` (direct map), `0xC0001000`,
+    `0xE0000000` (heap), `0xE4000000` (MMIO) and `0xFFFFF000`, plus a
+    64-byte buffer at `0xBFFFFFF8` that starts in user space and ends in
+    kernel space. Every call must fail.
+39. **`exec()` of a missing program** (Phase 27): `exec("nosuchprog")`,
+    `exec("")` and `nos_exec_pipe("nosuch.elf")` all fail and the caller
+    keeps running.
+40. **Timer** (Phase 27): prints `timer: waiting 50 ticks`, yields until
+    the uptime has moved 50 ticks, then prints `timer: 50 ticks done`. In
+    the guest the wait must not go past 60 ticks. The harness also times
+    the two lines by the host clock (from the serial timeline) and wants
+    0.3 to 3.0 s, so a timer running at the wrong rate fails even when the
+    guest's own count looks right. The bounds are loose on purpose: QEMU
+    TCG on a busy host can stretch it.
+41. **Disk full** (Phase 27, marked disk only): in a directory `stfull`
+    it writes `keep.txt`, then 64 KB files until the disk is full, then
+    512-byte files until even those fail. Once full: another write fails,
+    a stream write to the failed file returns -1, rewriting `keep.txt` with
+    64 KB fails and leaves `keep.txt` as it was, and every file reads back
+    byte for byte. It then deletes everything and does it again; the
+    second round must fit exactly as many files as the first, or space
+    leaked. This test found a real bug: `fat16_write_file()` used to free
+    a file's old clusters before it knew the new content would fit, so a
+    rewrite on a full disk corrupted the file and lost the space
+    ([filesystem.md](filesystem.md)).
+
+The disk-full test only runs when the root of the disk has a file
+`FULLTEST.OK` whose first line is `BooleOS selftest may fill this disk`,
+because it fills the disk to the last cluster. The harness writes that
+file to its throwaway test disk (padded to 30 MB, so filling the rest
+takes seconds and not minutes). Never put it on a disk you care about.
+
+The input queue (keyboard and mouse events) has no path from user space
+to inject an event, and adding a test-only syscall for it would put test
+code in the kernel. It is tested on the host instead: `input_queue` below
+builds the real `kernel/input.c` with `tools/test_input_queue.c`.
 
 ## Manual test: typing while a background process prints (0.22.1)
 
@@ -454,14 +518,19 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | Case | What it checks |
 |---|---|
 | `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` line. A boot without the disk is only reported here (that is `boot_flake`'s job). |
-| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. It takes ~6 s; the 60 s limit catches a return of the ~120 s idle-loop bug. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
+| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 41, no `[FAIL]`, within 120 s. The test disk carries the `FULLTEST.OK` marker, so the disk-full test runs. It takes ~25 s, most of it filling the disk twice. The timer test's two lines must be 0.3 to 3.0 s apart by the host clock. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
 | `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then kills `selftest` with Ctrl+C after `[PASS] file create`: `Heap` and `Mem PMM` must come back to the same values. A kill inside `sys_write_file()` used to leave its 44-byte kernel buffer behind (229344 to 229300 B, 0.24.2 fixed it). |
 | `ata_kill` | starts `run selftest` 12 times and kills it with Ctrl+C after its 1st, 2nd, ... 8th `[PASS]`, so the kill lands in different disk operations (in practice every kill is inside an ATA command, and the case notes how many held the gate). After each one `ls` must list the disk within 20 s, and at the end there is no `[ATA] IRQ timeout` on the serial port and `Heap` and `Mem PMM` are unchanged. Before 0.24.2 a process killed inside an ATA command kept the gate, and the next disk access blocked for good. |
-| `elf_load` | runs `make test-elf` (host `gcc`, `tools/test_elf_load.c` against the real `kernel/elf.c`): every built program loads, truncated and fuzzed images do not fault, hostile headers are rejected, and two `PT_LOAD` segments that share a page map it once, keep both segments' bytes and leak no frame. No QEMU. |
+| `source_rules` | host only, no QEMU: every string literal in the C code of `kernel/`, `user/` and `sdk/` is plain ASCII (comments are skipped). VGA text mode draws code page 437, so a UTF-8 em dash in a message came out as three wrong characters in 0.26.0. Since 27-B it also checks the architecture split: no assembly file and no inline assembly in `kernel/` or `include/`, and no include of an `arch/` header outside `arch/` ([arch.md](arch.md)). |
+| `elf_load` | runs `make test-elf` (host `gcc`, `tools/test_elf_load.c` against the real `kernel/elf.c`): every built program loads, truncated and fuzzed images do not fault, hostile headers are rejected, and two `PT_LOAD` segments that share a page map it once, keep both segments' bytes and leak no frame. No QEMU. A big program, by file size or by memory size (`bigprog.elf`, 5 MB in memory; `bigmem.elf`, 12 MB of `.bss`), is truncated in coarser steps and fuzzed fewer times than the 5000 rounds of the small ones, or the run takes minutes: every load maps each page it gets to. |
+| `input_queue` | runs `make test-input` (host `gcc`, `tools/test_input_queue.c` against the real `kernel/input.c`): event order, device ids, modifiers and the text a key gives (Shift+1 is `!`, Ctrl+C is 3), key and mouse events kept apart, a full queue dropping the newest events and counting them, 1000 rounds of wrap-around, and bad codes ignored. No QEMU. |
+| `bigprog` | `user/bigprog.c` (1 MB of initialized data, 4 MB of `.bss`) is copied to the VM's disk as `BIGPROG.ELF` (`Vm(disk_files=...)`) and started with `run bigprog.elf` four times. Each run must print `bigprog: OK`: the program checks every data byte against the generator the build used, that the `.bss` reads as zero, and that a pattern written over all of it reads back. After the first run (the heap keeps the pages it grew into), `Heap` and `Mem PMM` of `fetch` must not move. The file is far above the 192 KB that `exec()` accepted before 0.27 (docs/memory.md). |
+| `heap` | runs `bigprog.elf` once (its ~1 MB file is read into one `kmalloc()` buffer) and checks that `Heap` free in `fetch` is then above 1 MB, so the heap grew past its first 256 KB and gave the space back. Then 3 rounds of 20 `cat readme.txt` and one more `bigprog` run must leave `Heap` and `Mem PMM` exactly where they were: the freed space is reused, the heap does not grow again, nothing leaks. |
+| `mem_sizes` | boots with `-m 32M` and with `-m 1G` (`Vm(mem=...)`, 256 MB otherwise): `[PMM] Total` must match the RAM (28 to 32 MB) and stop at the PMM's 512 MB limit (the direct map covers 0 to 512 MB), and `bigprog.elf` must print `bigprog: OK` on both. |
 | `net_ping_out` | `ping 10.0.2.2` over slirp (it answers ICMP echo for its gateway address itself). On the screen: four `Reply from` lines and `Packets: 4 sent, 4 received`. In `net.pcap` (plain pcap, read by hand): 1 to 3 who-has 10.0.2.2 from 10.0.2.15, broadcast, and the gateway's reply; four echo requests with seq 1 to 4, valid IPv4 and ICMP checksums, TTL 64, no options, no fragment bits, id `0x424F`, 32 data bytes, distinct IP identifications; exactly one matching reply per request, same data. |
 | `net_ping_in` | the guest's NIC on a `dgram` socket backend, the test being the other end of the wire (slirp never delivers ICMP from outside, and tap needs root). The test injects an ARP who-has for 10.0.2.15 and checks the reply field by field, then three echo requests (seq 1 to 3, 0, 56 and 1472 data bytes) and checks each reply: MACs, IPs, both checksums, id, seq, TTL 64, total length, data. No other frame may come back, no red cell on screen. |
 | `net_malformed` | same `dgram` setup. One valid echo request first (proves the path works), then 17 bad frames: bad IPv4 checksum, bad ICMP checksum, frame cut short, total length larger than the frame, MF set, non-zero offset, foreign destination, broadcast destination, IHL 4, version 6, total length below the header, ICMP shorter than 8 bytes, echo request with code 1, ICMP type 13, IP protocol 253, ethertype 0x88b5, an unsolicited echo reply. Then a valid request (seq 100). The only frame after the valid first one must be the reply to seq 100, and `uname` must still answer. Every wait is on the frame or the prompt, never on time. |
-| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 34/34 on it, a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
+| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 41/41 on it (disk-full test included), a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
 | `usb_hid` | the xHCI driver and Deflection (Phase 26, docs/usb.md, docs/input.md): a boot with `qemu-xhci`, `usb-kbd` and `usb-mouse`. The serial log must show the controller and both devices enumerated; `lsusb` lists them; a shell command typed on the USB keyboard runs; `inputmon` reports key events with the USB device id (16 + slot) and PS/2 events with id 0; a key held for 0.8 s gives repeated key-down events; a mouse move and a button click arrive as one movement event and a button event; after `inputmon` exits, nothing typed during it shows up at the prompt. The USB keyboard is bound to the `vga0` display (`-vga none -device VGA,id=vga0`, `usb-kbd,display=vga0`), so QMP `input-send-event device=vga0` reaches only the USB keyboard while `send-key` reaches only PS/2. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
 | `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATA]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case; with an explicit `RUNS=` it only reports. The probe bug it measured (about 1 boot in 100 reported no disk) was fixed in 0.24.2: 0 in 300 boots afterwards, 4 VMs in parallel. |
@@ -603,7 +672,7 @@ release artifact and not only the build folder:
 | `zip_artifact` | the zip is named `booleos-X.Y.Z.zip` and holds exactly `README.txt`, `booleos.iso` and `disk.img`; `disk.img` is 32 MB and `mdir` lists only `readme.txt`, equal to `tools/readme.txt`; `xorriso` reports a BIOS and a UEFI El Torito entry; `README.txt` starts with `BooleOS X.Y.Z - <name>`, has one QEMU command, without `-display` or `-no-reboot`, and no template placeholder. |
 | `zip_uefi` | the ISO boots under OVMF (`qemu-system-x86_64 -machine pc`, the `q35` machine hides the IDE disk) up to the version banner, `[FAT16] Initializing... OK` and the shell. |
 | `stability` | 300 boots (`RUNS=` changes it), 4 VMs at a time, each to the shell prompt; every other boot also has `qemu-xhci` with a USB keyboard and mouse. A boot without the disk, with a timeout, or with no prompt after `Shell started!` fails the case. The ATA probe bug of 0.24.2 showed in about 1 boot in 100, the first-switch preemption race of 0.26.0 in about 1 in 200. |
-| `release_checklist` | the mechanical part of the Definition of Done (B): `version.h` is a clean `X.Y.Z` and `BOOLEOS_PHASE` matches MINOR; CHANGELOG has nothing under `[Unreleased]` and its newest heading is this version; the README banner, `SECURITY.md` ("Today that is `vX.Y.Z`") and `PROGRESS.md` ("Current version") match; every `#define SYS_*` of `syscall.h` is in `docs/syscalls.md`; `docs/TODO.md` has no `WIP:` stub; `tools/prev/VERSION` is older than this version; README links every `docs/*.md`; no Portuguese (accented letters) in code, docs and tools; every source file has an `SPDX-License-Identifier:` line and `LICENSE`, `COPYING`, `COPYING.LESSER` exist; no uncommitted changes. All problems are listed, not only the first. |
+| `release_checklist` | the mechanical part of the Definition of Done (B): `version.h` is a clean `X.Y.Z` and `BOOLEOS_PHASE` matches MINOR; CHANGELOG has nothing under `[Unreleased]` and its newest heading is this version; the README banner, `SECURITY.md` ("Today that is `vX.Y.Z`") and `PROGRESS.md` ("Current version") match; every `#define SYS_*` of `syscall.h` is in `docs/syscalls.md`; `docs/TODO.md` has no `WIP:` stub; `tools/prev/VERSION` is older than this version; README links every `docs/*.md`; no Portuguese (accented letters) in code, docs and tools; every source file has an `SPDX-License-Identifier:` line, `LICENSE` and `COPYING` exist, `LICENSES/` has a text for every license the SPDX lines name and its GPL copy matches `COPYING`; no uncommitted changes. All problems are listed, not only the first. |
 
 It takes about 15 minutes. `CASE=name` runs one case on the zip. The checklist
 case was validated on a worktree of the `v0.24.2` tag: it passed every check
@@ -636,6 +705,7 @@ commit that already passed.
 ```
 user/selftest.c    the test suite itself (see docs/shell.md for the file list)
 tools/test_elf_load.c  host-side test of kernel/elf.c (make test-elf)
+tools/test_input_queue.c  host-side test of kernel/input.c (make test-input)
 user/cat.c          minimal pipe sink, used for the manual pipeline test above
 tools/test/qemu_driver.py  headless QEMU driver of make test (QMP, serial, VGA, pcap)
 tools/test/run.py          make test's runner (PASS/FAIL/XFAIL/XPASS)

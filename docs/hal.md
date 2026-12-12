@@ -1,6 +1,6 @@
 # Hardware abstraction layer (HAL) and `msg(ID)` — Phase 18-A
 
-`kernel/hal.h` declares the interface, `kernel/hal.c` is the x86 implementation. Everything the rest of the kernel needs from the machine — text output, key input, block I/O, power control, the boot memory map — is reached through these functions instead of calling `vga.c`/`keyboard.c`/`ata.c`/Multiboot2 code directly.
+`kernel/hal.h` declares the interface; `kernel/hal.c` and, for the boot information, `arch/x86/boot_info.c` implement it. Since Phase 27-B the CPU-level side (interrupts, port I/O, the tick, context switch, paging) has its own interfaces in `include/arch/`, described in [arch.md](arch.md). Everything the rest of the kernel needs from the machine — text output, key input, block I/O, power control, the boot memory map — is reached through these functions instead of calling `vga.c`/`keyboard.c`/`ata.c`/Multiboot2 code directly.
 
 ## Why it exists
 
@@ -16,7 +16,7 @@ Portability. The signatures are plain C and architecture-neutral: no VGA cells, 
 | Input | `input_poll_key()` (next character or -1), `input_poll_raw()` (raw event or -1; bit 8 = Ctrl, bit 9 = Shift), `input_flush()` | `input.c` (the Deflection queue, fed by `keyboard.c` and `drivers/usb_hid.c`, see [input.md](input.md)) |
 | Block device | `block_read_sector(lba, buf)`, `block_write_sector(lba, buf)` — 512-byte sectors, 0 / -1; `block_init()` picks the backend (the IDE disk if there is one, else AHCI), `block_vmm_ready()` maps an AHCI controller after `vmm_init()` | `ata.c`, `ahci.c` (second backend since Phase 25, docs/ahci.md) |
 | Power | `power_reboot()`, `power_shutdown()` — `hal.h` includes `power.h`; no wrapper (the functions already had arch-neutral signatures) | `power.c` |
-| Boot info | `hal_boot_init(magic, info)`, `boot_get_memory_map(out, max)`, `boot_mem_region_t`, `BOOT_MEM_*` | Multiboot2 (`multiboot2.h`) |
+| Boot info | `hal_boot_init(magic, info)`, `boot_get_memory_map(out, max)`, `boot_get_module()`, `boot_get_info_region()`, `boot_get_cmdline()`, `boot_has_flag()`, `boot_mem_region_t`, `BOOT_MEM_*` | Multiboot2 (`arch/x86/boot_info.c`, `arch/x86/multiboot2.h`); `boot_has_flag()` is plain C in `hal.c` |
 
 Notes:
 
@@ -72,8 +72,9 @@ User programs cannot call the kernel's `msg()` (separate address space, no share
 
 ```
 kernel/hal.h          interface (arch-neutral)
-kernel/hal.c          x86 implementation (forwards to the drivers)
-kernel/multiboot2.h   Multiboot2 tag parser (module + memory map)
+kernel/hal.c          console, input and block parts (forward to the drivers), boot_has_flag()
+arch/x86/boot_info.c  boot information from Multiboot2
+arch/x86/multiboot2.h Multiboot2 tag parser (module + memory map)
 kernel/messages.h     msg_id_t enum + msg()
 kernel/messages.c     the message table
 user/lib/messages.h   userland umsg_id_t enum + msg()

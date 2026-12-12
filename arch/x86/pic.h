@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-// booleos/kernel/pic.h
+// booleos/arch/x86/pic.h
 // Programmable Interrupt Controller (8259 PIC)
 // Remaps hardware IRQs so they don't conflict with CPU exceptions
 

@@ -22,6 +22,36 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.27.0] - 2026-12-12 - Phase 27: Kernel memory and arch/x86
+
+The kernel can now use memory above 8 MB and run programs up to 16 MB, and the code that is specific to x86 lives in its own directory, ready for other architectures after 1.0.
+
+### Added
+- **Kernel memory above 8 MB (Phase 27-A).** The kernel now has a direct map of physical RAM at `0xC0000000` (4 MB pages, up to 512 MB), a 64 MB heap at `0xE0000000` and an MMIO window at `0xE4000000` (`vmm_map_mmio()`). The PMM manages up to 512 MB and hands out high frames first; `pmm_alloc_page_low()` gives frames below 16 MB for drivers that need them (e1000 rings). The address space table is in `docs/memory.md`.
+- `exec()` takes programs up to 16 MB (it stopped at 192 KB). Test case `bigprog`: a program with 1 MB of initialized data and 4 MB of `.bss` is copied to the disk and run four times; every byte is checked and `Heap`/`PMM` must not move after the first run. Test case `heap`: after one such run `Heap` free is above 1 MB, and rounds of short programs plus another big one leave `Heap` and `PMM` unchanged.
+- `LICENSES/GPL-3.0-or-later.txt`, a copy of `COPYING` under its SPDX name, so the tree follows the REUSE layout (`reuse lint`). The `release_checklist` case checks that every license has its file in `LICENSES/` and that the copy matches.
+- `docs/arch.md`: what is specific to x86 and the interfaces a port implements.
+- Selftest tests 35-41 (Phase 27), 41 in total: a 12 MB program (`bigmem`, new in the ramfs) runs above the 8 MB mark and returns its pages; 200 rounds of `fork()`+`exec()`+exit leak no page, heap byte or process slot; invalid syscall numbers return -1; syscalls refuse kernel addresses and buffers that cross into kernel space; `exec()` of a missing program fails cleanly; a 50-tick timer wait, also timed by the host clock in the harness; and a disk-full test that fills the disk twice and checks writes fail cleanly, files stay intact and the space comes back. The disk-full test runs only on a disk with the marker file `FULLTEST.OK`, which the harness puts on its test disk.
+- Test case `input_queue`: `make test-input` builds the real `kernel/input.c` on the host with `tools/test_input_queue.c` (event order, device ids, modifiers, the text a key gives, a full queue, wrap-around). There is no way to inject an input event from user space, and this avoids a test-only syscall.
+- Test case `mem_sizes`: boots with 32 MB and with 1 GB of RAM; the PMM manages what is there up to its 512 MB limit and `bigprog` runs on both.
+- `Vm(disk_files=...)` in the test driver copies host files onto the VM's FAT16 disk before boot, and `Vm(mem=...)` sets the RAM size.
+
+### Changed
+- **`user/lib/` (libnos: the system call wrappers, the printf family, the message table) is MIT from this version on**, like `sdk/`; it was LGPL-3.0-or-later in 0.25.0 and 0.26.0, and those releases keep that license. Programs link these libraries statically, and under the LGPL a closed program would have had to ship its object files so the library could be relinked; under MIT it ships only the notice. Kernel, tools and user programs stay GPL-3.0-or-later with the system call exception. `COPYING.LESSER` is gone, since no file is LGPL any more; `LICENSE`, the syscall exception text, `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `PROGRESS.md`, `docs/quickstart.md`, the release `README.txt` template and `release_checklist` follow.
+- `kernel/version.h` is `0.27.0`, phase 27.
+- `tools/prev/` holds the v0.26.0 snapshot (kernel and ramfs built from the `v0.26.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.26.0.
+- `tools/verify_release.sh` reads the Release and downloads its zip through GitHub's REST API (`gh api`) instead of `gh release view`/`gh release download`, so it also runs where the GraphQL API is not available.
+- `CLAUDE.md`: after the Release is published, the release checklist runs the website's `update.yml` workflow so the site shows the new version.
+- Page tables, user frames, the AHCI and xHCI rings and the ELF loader reach physical memory through `phys_to_virt()` instead of relying on identity-mapped frames. The identity map now covers only the first 8 MB, which the boot code and the legacy drivers use.
+- **x86 code moved to `arch/x86/` (Phase 27-B).** The boot code, GDT/IDT/PIC/TSS/PIT, the context switch, the user-mode entry, the Multiboot2 parsing and the paging code now live in `arch/x86/`. The rest of the kernel uses small neutral interfaces in `include/arch/` (`cpu.h`, `io.h`, `interrupts.h`, `timer.h`, `context.h`) instead of inline `cli`/`sti`/`hlt`, copied port I/O helpers and a hand-built x86 stack frame in `process.c`. No change in behavior. The `source_rules` test case now fails on assembly or an `arch/` header used outside `arch/`.
+- `make test-elf` checks big programs (by file size or by memory size) with coarser truncation steps and fewer fuzz rounds, so it still runs in seconds.
+
+### Fixed
+- Rewriting a file on a full FAT16 disk (`SYS_WRITE_FILE`) corrupted it and lost space: `fat16_write_file()` freed the old clusters, wrote over them and then failed when the new content did not fit. It now checks the room first, writes to fresh clusters when it can and frees the old chain only afterwards, and returns -1 with nothing changed when the content cannot fit. Found by the new disk-full selftest.
+- The test driver read the process table with the wrong record size, so every slot after the first was garbage in its state dumps.
+- A new program's user stack was not cleared, so it could start with bytes an earlier process left in the same frames. `exec()` now zeroes the stack frames, as the ELF loader already did for code and data.
+- The shell's welcome line showed three wrong characters in place of a dash: the message had a UTF-8 em dash, which VGA text mode (code page 437) draws as three other characters. That line, the `help` text and the kernel's "no module" boot line now use plain ASCII, and the new host case `source_rules` fails if a string literal in `kernel/`, `user/` or `sdk/` has a non-ASCII character.
+
 ## [0.26.0] - 2026-12-12 - Phase 26: USB HID via xHCI
 
 BooleOS now drives a USB keyboard and mouse through an xHCI controller, and every input device feeds one event queue that programs can read.

@@ -29,6 +29,7 @@
 #include "../timer.h"
 #include "../memory/vmm.h"
 #include "../memory/pmm.h"
+#include "arch/cpu.h"
 
 /* ── register offsets ──────────────────────────────────────────────── */
 /* capability registers */
@@ -150,7 +151,8 @@ static ring_t g_cmd;
 static uint32_t g_evt_deq = 0;
 static uint32_t g_evt_ccs = 1;
 
-static uint32_t g_base = 0;       /* BAR0 (physical = virtual, identity mapped) */
+static uint32_t g_base = 0;       /* BAR0, physical */
+static uint32_t g_regs = 0;       /* BAR0 in the device window (vmm_map_mmio()) */
 static uint32_t g_op = 0;
 static uint32_t g_rt = 0;
 static uint32_t g_db = 0;
@@ -181,7 +183,7 @@ static void log_x(uint32_t v, int digits) {
 static inline uint32_t rd(uint32_t addr) { return *(volatile uint32_t *)addr; }
 static inline void wr(uint32_t addr, uint32_t v) { *(volatile uint32_t *)addr = v; }
 static inline uint8_t rd8(uint32_t addr) { return *(volatile uint8_t *)addr; }
-static inline void barrier(void) { __asm__ volatile ("" ::: "memory"); }
+static inline void barrier(void) { cpu_compiler_barrier(); }
 
 static void zero(void *p, uint32_t n) {
     uint8_t *b = (uint8_t *)p;
@@ -538,7 +540,7 @@ static void enumerate_port(uint32_t port, uint32_t speed) {
 static void bios_handoff(uint32_t hccparams1) {
     uint32_t off = (hccparams1 >> 16) << 2;
     while (off) {
-        uint32_t cap = g_base + off;
+        uint32_t cap = g_regs + off;
         uint32_t v = rd(cap);
         if ((v & 0xFF) == 1) {                                   /* USB Legacy Support */
             if (v & (1u << 16)) {
@@ -577,17 +579,17 @@ static int controller_init(void) {
     pci_config_write16(g_pci_bus, g_pci_dev, g_pci_fn, 0x04,
                        (uint16_t)(pcmd | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
 
-    for (uint32_t off = 0; off < size; off += 0x1000)
-        if (vmm_map_page(g_base + off, g_base + off, VMM_KERNEL | VMM_PCD | VMM_PWT) != 0)
-            return fail("cannot map the registers");
+    uint32_t regs = (uint32_t)vmm_map_mmio(g_base, size);
+    if (!regs) return fail("cannot map the registers");
+    g_regs = regs;
 
-    uint32_t caplen = rd8(g_base + CAP_CAPLENGTH);
-    uint32_t hcs1 = rd(g_base + CAP_HCSPARAMS1);
-    uint32_t hcs2 = rd(g_base + CAP_HCSPARAMS2);
-    uint32_t hcc1 = rd(g_base + CAP_HCCPARAMS1);
-    g_op = g_base + caplen;
-    g_rt = g_base + (rd(g_base + CAP_RTSOFF) & ~0x1Fu);
-    g_db = g_base + (rd(g_base + CAP_DBOFF) & ~0x3u);
+    uint32_t caplen = rd8(regs + CAP_CAPLENGTH);
+    uint32_t hcs1 = rd(regs + CAP_HCSPARAMS1);
+    uint32_t hcs2 = rd(regs + CAP_HCSPARAMS2);
+    uint32_t hcc1 = rd(regs + CAP_HCCPARAMS1);
+    g_op = regs + caplen;
+    g_rt = regs + (rd(regs + CAP_RTSOFF) & ~0x1Fu);
+    g_db = regs + (rd(regs + CAP_DBOFF) & ~0x3u);
     g_max_slots = hcs1 & 0xFF;
     g_max_ports = hcs1 >> 24;
     g_ctx_size = (hcc1 & (1u << 2)) ? 64 : 32;
@@ -613,7 +615,7 @@ static int controller_init(void) {
     uint32_t nscratch = ((hcs2 >> 27) & 0x1F) | (((hcs2 >> 21) & 0x1F) << 5);
     if (nscratch > MAX_SCRATCH) return fail("too many scratchpad buffers");
     for (uint32_t k = 0; k < nscratch; k++) {
-        uint32_t pg = pmm_alloc_page();
+        uint32_t pg = pmm_alloc_page_low();
         if (!pg || pg >= 0x00800000u) return fail("no memory for scratchpad buffers");
         zero((void *)pg, 4096);
         g_scratch_arr[k * 2] = pg;

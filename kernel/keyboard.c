@@ -9,8 +9,8 @@
 
 #include "keyboard.h"
 #include "input.h"
-#include "idt.h"
-#include "pic.h"
+#include "arch/interrupts.h"
+#include "arch/io.h"
 #include <stdint.h>
 
 #define KB_DATA_PORT 0x60
@@ -53,12 +53,6 @@ static uint8_t extended(uint8_t make) {
     }
 }
 
-static inline uint8_t inb(uint16_t port) {
-    uint8_t ret;
-    __asm__ volatile ("inb %1, %0" : "=a"(ret) : "Nd"(port));
-    return ret;
-}
-
 static int g_e0 = 0;
 
 static void keyboard_callback(uint32_t int_no) {
@@ -75,6 +69,5 @@ static void keyboard_callback(uint32_t int_no) {
 }
 
 void keyboard_init(void) {
-    idt_register_handler(33, keyboard_callback);
-    pic_unmask_irq(1);
+    arch_irq_install(1, keyboard_callback);   /* IRQ 1: the PS/2 keyboard */
 }

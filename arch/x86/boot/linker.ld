@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception */
-/* booleos/boot/linker.ld
+/* booleos/arch/x86/boot/linker.ld
    BooleOS linker script — i686-elf
    The kernel is linked from 1 MB (0x100000), where GRUB loads it. */
 

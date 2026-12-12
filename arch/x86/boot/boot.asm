@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-; booleos/boot/boot.asm
+; booleos/arch/x86/boot/boot.asm
 ; BooleOS entry point — Multiboot2 header + initial setup before calling kmain()
 
 bits 32

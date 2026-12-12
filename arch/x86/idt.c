@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-// booleos/kernel/idt.c
+// booleos/arch/x86/idt.c
 #include "idt.h"
 #include "hal.h"
 #include "messages.h"

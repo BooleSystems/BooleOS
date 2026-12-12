@@ -20,8 +20,10 @@ SHA="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
 gh api "repos/$REPO/compare/$SHA...stable" --jq .status | grep -Eq 'identical|ahead' \
     && ok "tag commit is on stable" || bad "tag commit ${SHA:0:7} is not an ancestor of stable"
 
-J="$(gh release view "$TAG" -R "$REPO" --json isDraft,isPrerelease,name,body,assets)"
-[ "$(echo "$J" | jq -r .isDraft)" = false ] && ok "not a draft" || bad "release is a draft"
+# REST only (gh api), so the script also runs where GitHub's GraphQL API, and
+# with it `gh release view`/`gh release download`, is not available.
+J="$(gh api "repos/$REPO/releases/tags/$TAG")"
+[ "$(echo "$J" | jq -r .draft)" = false ] && ok "not a draft" || bad "release is a draft"
 echo "$J" | jq -r .name | grep -q "^BooleOS $VER - " && ok "title: $(echo "$J" | jq -r .name)" || bad "title is not 'BooleOS $VER - <name>'"
 BODY="$(echo "$J" | jq -r .body)"
 echo "$BODY" | head -n 1 | grep -Eq "^\*\*BooleOS $VER - (Phase [0-9]+|Patch): " && ok "body first line" || bad "body first line is not '**BooleOS $VER - Phase N: <name>**' (or 'Patch: <name>')"
@@ -33,7 +35,9 @@ echo "$J" | jq -e --arg n "booleos-$VER.zip" '.assets[]|select(.name==$n)' >/dev
 
 D="$(mktemp -d)"
 trap 'rm -rf "$D"' EXIT
-gh release download "$TAG" -R "$REPO" -p "booleos-$VER.zip" -D "$D" >/dev/null 2>&1 || bad "could not download the zip"
+AID="$(echo "$J" | jq -r --arg n "booleos-$VER.zip" '.assets[]|select(.name==$n)|.id')"
+{ [ -n "$AID" ] && gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$AID" > "$D/booleos-$VER.zip"; } \
+    || { rm -f "$D/booleos-$VER.zip"; bad "could not download the zip"; }
 if [ -f "$D/booleos-$VER.zip" ]; then
     [ "$(unzip -Z1 "$D/booleos-$VER.zip" | LC_ALL=C sort | tr '\n' ' ')" = "README.txt booleos.iso disk.img " ] \
         && ok "zip holds README.txt, booleos.iso, disk.img" || bad "zip content differs"

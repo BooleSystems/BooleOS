@@ -40,4 +40,4 @@ gets closed and you'll be asked to redo it properly.
 
 ## License of contributions
 
-A contribution is licensed like the files it changes (see `LICENSE`): GPL-3.0-or-later with the system call exception for the kernel and tools, LGPL-3.0-or-later in `user/lib/`, MIT in `sdk/`. A new source file starts with an `SPDX-License-Identifier:` line, copied from a neighbouring file in the same directory.
+A contribution is licensed like the files it changes (see `LICENSE`): GPL-3.0-or-later with the system call exception for the kernel and tools, MIT in `user/lib/` and `sdk/`. A new source file starts with an `SPDX-License-Identifier:` line, copied from a neighbouring file in the same directory.

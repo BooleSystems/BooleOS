@@ -4,7 +4,7 @@ BooleOS is a hobby operating system, pre-1.0, written by one maintainer with AI 
 
 ## Supported versions
 
-Only the latest released tag gets security fixes. Today that is `v0.26.0`. This line is updated whenever a new version is released.
+Only the latest released tag gets security fixes. Today that is `v0.27.0`. This line is updated whenever a new version is released.
 
 `current` and `nightly` are development branches and come with no guarantee. There is no long-term-support table: an older release is not patched, upgrade to the latest tag.
 
@@ -57,11 +57,14 @@ The kernel writes user memory through the physical address, not through the proc
 ```
 kernel/
   memory/pmm.c/h      per-page reference count: pmm_page_ref(), pmm_page_refcount(), pmm_free_page()
-  memory/vmm.c/h      VMM_COW, vmm_cow_break(), vmm_get_user_pte(), CR0.WP in vmm_init()
-  process.c           process_fork() (sharing pass), release_user_pages(), process_exit()
-  idt.c               exception_handler(): copy-on-write fault check before the fatal path
+  memory/vmm.h        VMM_COW and the VMM interface
+  process.c           process_fork(), release_user_pages(), process_exit()
   syscall.c           user_kptr_write(), copy_to_user(), sys_getarg(), sys_pageref()
-  irq.h               irq_save()/irq_restore()
+arch/x86/
+  vmm.c               vmm_cow_break(), vmm_share_user_cow() (the fork sharing pass), vmm_get_user_pte(), CR0.WP in vmm_init()
+  idt.c               exception_handler(): copy-on-write fault check before the fatal path
+include/arch/
+  cpu.h               irq_save()/irq_restore()
 user/
   selftest.c          tests 22 to 24: private writes, three generations, preemption
 ```

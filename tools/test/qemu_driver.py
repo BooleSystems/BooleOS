@@ -48,6 +48,28 @@ class Timeout(TestFailure):
     pass
 
 
+# The selftest's disk-full test (user/selftest.c, test 41) runs only on a disk
+# that has FULLTEST.OK starting with this line. The rest of the file is
+# padding, so the guest has only the last few MB of the 32 MB disk to fill
+# (filling all of it through ATA PIO under TCG would take minutes).
+FULL_MARKER_LINE = b"BooleOS selftest may fill this disk\n"
+FULL_MARKER_MB = 30
+
+
+def full_marker_file():
+    """Path of the FULLTEST.OK marker, made once per run in TEST_DIR. Pass it
+    as disk_files=[(full_marker_file(), "FULLTEST.OK")] to a VM that runs the
+    selftest; never put it on a disk with data that matters."""
+    path = os.path.join(TEST_DIR, "fulltest.ok")
+    size = FULL_MARKER_MB * 1024 * 1024
+    if not os.path.exists(path) or os.path.getsize(path) != size:
+        os.makedirs(TEST_DIR, exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(FULL_MARKER_LINE)
+            f.write(b"\0" * (size - len(FULL_MARKER_LINE)))
+    return path
+
+
 # US layout, char -> (shift, qcode)
 _KEYS = {" ": (False, "spc"), "\n": (False, "ret"), "\t": (False, "tab")}
 for _c in "abcdefghijklmnopqrstuvwxyz":
@@ -112,7 +134,8 @@ USB = "vga0"
 
 
 class Vm:
-    def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False):
+    def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
+                 disk_files=(), mem="256M"):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -121,13 +144,20 @@ class Vm:
         that inject frames pass a dgram backend (tools/test/netpkt.py).
         ahci: put the disk on an ICH9 AHCI controller (SATA) instead of the
         IDE controller; the kernel then has no IDE disk (Phase 25).
+        mem: guest RAM, QEMU's -m (256M like `make run` unless a case
+        tests another size).
         usb: add an xHCI controller with a USB keyboard and a USB mouse on it
         (Phase 26). press(..., device=USB) then types on the USB keyboard
         only, press() without device still on the PS/2 keyboard, and
-        mouse_*() moves the USB mouse."""
+        mouse_*() moves the USB mouse.
+        disk_files: (host path, 8.3 name) pairs copied with mcopy into the
+        root of this VM's disk copy before boot (Phase 27: a program too big
+        for the ramfs). The template itself is never written."""
         self.case = case
         self.usb = usb
         self.ahci = ahci
+        self.mem = mem
+        self.disk_files = list(disk_files)
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -169,6 +199,9 @@ class Vm:
 
     def start(self, timeout=10):
         shutil.copyfile(make_disk_template(), self.disk_path)
+        for host_path, name in self.disk_files:
+            subprocess.run(["mcopy", "-o", "-i", self.disk_path, host_path, "::/" + name],
+                           check=True, stdout=subprocess.DEVNULL)
         for p in (self.serial_path, self.pcap_path):
             if os.path.exists(p):
                 os.remove(p)
@@ -178,7 +211,7 @@ class Vm:
                 "-boot", "d",
                 "-cdrom", ISO,
                 *self.disk_args(),
-                "-m", "256M",
+                "-m", self.mem,
                 "-serial", "file:%s" % self.serial_path,
                 "-no-shutdown",
                 "-display", "none",
@@ -420,11 +453,13 @@ class Vm:
             lines.append("process_table: symbol not found")
             return lines
         pmax, name_max = process_h_sizes()
-        # process_t (kernel/process.h): pid, name[NAME_MAX], then 16 32-bit
+        # process_t (kernel/process.h): pid, name[NAME_MAX], then 19 32-bit
         # fields: state entry arg esp stack stack_size cr3 user_stack
         # user_esp wake_tick ticks_run runs cwd_cluster stdin_redirect
-        # stdout_redirect waiting_for_pid. Update here if the struct changes.
-        size = 4 + name_max + 16 * 4
+        # stdout_redirect kbuf[0] kbuf[1] reserved_by waiting_for_pid.
+        # Update here if the struct changes (0.27.0 found this still at the
+        # 16 fields of before kbuf/reserved_by, which misread every slot > 0).
+        size = 4 + name_max + 19 * 4
         path = os.path.join(self.dir, ".ptab.bin")
         self._qmp_cmd("pmemsave", val=syms["process_table"], size=size * pmax, filename=path)
         with open(path, "rb") as f:
@@ -436,18 +471,18 @@ class Vm:
             e = tab[i * size:(i + 1) * size]
             pid = struct.unpack("<I", e[:4])[0]
             name = e[4:4 + name_max].split(b"\0")[0].decode("latin-1")
-            f = struct.unpack("<16I", e[4 + name_max:])
+            f = struct.unpack("<19I", e[4 + name_max:])
             if f[0] == 0:
                 continue
             st = states[f[0]] if f[0] < len(states) else str(f[0])
             lines.append("slot %2d @0x%08x pid %-3d %-10s %-8s esp=0x%08x wake_tick=%d "
                          "ticks_run=%d runs=%d waiting_for=%d"
-                         % (i, base + i * size, pid, name, st, f[3], f[9], f[10], f[11], f[15]))
+                         % (i, base + i * size, pid, name, st, f[3], f[9], f[10], f[11], f[18]))
         return lines
 
     def red_cells(self):
         """Cells with a red background (the crash handler paints its banner
-        white-on-red, kernel/idt.c)."""
+        white-on-red, arch/x86/idt.c)."""
         raw = self.screen_raw()
         return sum(1 for i in range(1, 4000, 2) if (raw[i] >> 4) & 0x7 == 4)
 

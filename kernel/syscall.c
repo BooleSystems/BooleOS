@@ -20,6 +20,8 @@
 #include "net/icmp.h"
 #include "drivers/xhci.h"
 #include "input.h"
+#include "arch/cpu.h"
+#include "arch/context.h"
 #include <stdint.h>
 
 /* ── file descriptor table ─────────────────────────────────── */
@@ -48,8 +50,8 @@ static int slot_of(process_t *p) {
     return -1;
 }
 
-/* Resolves a byte in cur's virtual address space to its identity-mapped
-   physical address — but ONLY if that byte's page is both mapped and
+/* Resolves a byte in cur's virtual address space to a kernel pointer to it
+   (through the direct map, phys_to_virt()) — but ONLY if that byte's page is both mapped and
    user-accessible (VMM_USER) in cur's OWN directory, via
    vmm_get_user_phys_from_dir(). This is deliberately stricter than the
    plain vmm_get_phys_from_dir(): every process's directory clones the
@@ -66,11 +68,11 @@ static int slot_of(process_t *p) {
 static char *user_kptr(process_t *cur, uint32_t uaddr) {
     uint32_t phys = vmm_get_user_phys_from_dir(cur->cr3, uaddr);
     if (!phys) return (char *)0;
-    return (char *)((phys & ~0xFFFu) | (uaddr & 0xFFFu));
+    return (char *)phys_to_virt((phys & ~0xFFFu) | (uaddr & 0xFFFu));
 }
 
 /* user_kptr() for a byte the kernel is about to WRITE. The kernel writes
-   through the identity-mapped physical address, not through the process's
+   through the direct map, not through the process's
    page tables, so a read-only copy-on-write PTE would not stop it: it would
    write straight into a frame still shared with another process. Breaking
    the copy-on-write first gives this process its own frame (or takes the
@@ -154,8 +156,8 @@ static int copy_to_user(process_t *cur, uint32_t udst, const void *ksrc, uint32_
    or elsewhere — should read g_syscall_frame again for this call. */
 uint32_t g_syscall_frame = 0;
 
-#define SYSCALL_FRAME_WORDS 13
-#define SYSCALL_FRAME_EAX   7   /* index of the saved EAX within the block above */
+#define SYSCALL_FRAME_WORDS ARCH_SYSCALL_FRAME_WORDS   /* include/arch/context.h */
+#define SYSCALL_FRAME_EAX   ARCH_SYSCALL_FRAME_RETVAL  /* the saved return-value register */
 
 static uint32_t sys_fork(void) {
     /* snapshot FIRST — see the comment on g_syscall_frame above */
@@ -278,7 +280,7 @@ static uint32_t sys_exit(uint32_t code) {
     if (p) reap_reserved_children(p->pid);
     if (p) process_exit(p);
     scheduler_yield();
-    for (;;) __asm__ volatile ("hlt");
+    for (;;) cpu_wait();
     return 0;
 }
 
@@ -891,7 +893,7 @@ static uint32_t sys_wait(uint32_t pid) {
     if (!cur) return (uint32_t)-1;
 
     for (;;) {
-        __asm__ volatile ("cli");
+        cpu_irq_disable();
         int alive = 0;
         for (uint32_t i = 0; i < PROCESS_MAX; i++) {
             process_t *p = process_at(i);
@@ -900,11 +902,11 @@ static uint32_t sys_wait(uint32_t pid) {
                 break;
             }
         }
-        if (!alive) { __asm__ volatile ("sti"); return 0; }
+        if (!alive) { cpu_irq_enable(); return 0; }
 
         cur->waiting_for_pid = pid;
         cur->state = PROCESS_BLOCKED;
-        __asm__ volatile ("sti");
+        cpu_irq_enable();
 
         scheduler_block_current();   /* resumes once process_exit() wakes us for this pid */
         cur->waiting_for_pid = 0;
@@ -924,7 +926,7 @@ static uint32_t sys_kill(uint32_t pid) {
                Leave the CPU like sys_exit() does. */
             if (p == process_current()) {
                 scheduler_yield();
-                for (;;) __asm__ volatile ("hlt");
+                for (;;) cpu_wait();
             }
             return 0;
         }

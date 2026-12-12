@@ -19,19 +19,21 @@ CFLAGS  = -m32 \
            -Wall \
            -Wextra \
            -I$(ROOT)/kernel \
+           -I$(ROOT)/include \
+           -I$(ROOT)/arch/x86/include \
            -I$(ROOT)
 
 ASMFLAGS = -f elf32
 
 LDFLAGS  = -m elf_i386 \
-            -T $(ROOT)/boot/linker.ld \
+            -T $(ROOT)/arch/x86/boot/linker.ld \
             --no-undefined
 
-ASM_SRCS = $(ROOT)/boot/boot.asm \
-            $(ROOT)/kernel/gdt_flush.asm \
-            $(ROOT)/kernel/isr.asm \
-            $(ROOT)/kernel/context_switch.asm \
-            $(ROOT)/kernel/usermode.asm
+ASM_SRCS = $(ROOT)/arch/x86/boot/boot.asm \
+            $(ROOT)/arch/x86/gdt_flush.asm \
+            $(ROOT)/arch/x86/isr.asm \
+            $(ROOT)/arch/x86/context_switch.asm \
+            $(ROOT)/arch/x86/usermode.asm
 
 C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/serial.c \
@@ -39,12 +41,17 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/ramfs.c \
             $(ROOT)/kernel/elf.c \
             $(ROOT)/kernel/exec.c \
-            $(ROOT)/kernel/gdt.c \
-            $(ROOT)/kernel/idt.c \
-            $(ROOT)/kernel/pic.c \
+            $(ROOT)/arch/x86/gdt.c \
+            $(ROOT)/arch/x86/idt.c \
+            $(ROOT)/arch/x86/pic.c \
             $(ROOT)/kernel/timer.c \
             $(ROOT)/kernel/keyboard.c \
-            $(ROOT)/kernel/tss.c \
+            $(ROOT)/arch/x86/tss.c \
+            $(ROOT)/arch/x86/interrupts.c \
+            $(ROOT)/arch/x86/context.c \
+            $(ROOT)/arch/x86/pit.c \
+            $(ROOT)/arch/x86/boot_info.c \
+            $(ROOT)/arch/x86/cpu.c \
             $(ROOT)/kernel/process.c \
             $(ROOT)/kernel/scheduler.c \
             $(ROOT)/kernel/pipe.c \
@@ -56,7 +63,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/safeshell.c \
             $(ROOT)/kernel/messages.c \
             $(ROOT)/kernel/memory/pmm.c \
-            $(ROOT)/kernel/memory/vmm.c \
+            $(ROOT)/arch/x86/vmm.c \
             $(ROOT)/kernel/memory/heap.c \
             $(ROOT)/kernel/drivers/vga.c \
             $(ROOT)/kernel/drivers/ata.c \
@@ -87,6 +94,7 @@ FORKTEST_ELF = $(BUILD)/user/forktest.elf
 SELFTEST_ELF = $(BUILD)/user/selftest.elf
 CAT_ELF      = $(BUILD)/user/cat.elf
 INPUTMON_ELF = $(BUILD)/user/inputmon.elf
+BIGMEM_ELF   = $(BUILD)/user/bigmem.elf
 RAMFS_IMG    = $(BUILD)/ramfs.img
 DISK_IMG     = $(BUILD)/disk.img
 GRUB_CFG_IN  = $(ROOT)/tools/grub.cfg.in
@@ -116,7 +124,7 @@ QEMU_FLAGS = -boot d \
 # `run-reboot-test` to test a real reboot.
 QEMU_FLAGS_RUN = $(QEMU_FLAGS) -no-reboot
 
-.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test test-fast test-stable
+.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test-input test test-fast test-stable
 
 all: dirs user $(KERNEL_ISO) $(DISK_IMG)
 	@echo ""
@@ -125,7 +133,7 @@ all: dirs user $(KERNEL_ISO) $(DISK_IMG)
 	@echo ""
 
 dirs:
-	@mkdir -p $(BUILD)/boot
+	@mkdir -p $(BUILD)/arch/x86/boot
 	@mkdir -p $(BUILD)/kernel/drivers
 	@mkdir -p $(BUILD)/kernel/memory
 	@mkdir -p $(BUILD)/kernel/fs
@@ -157,13 +165,13 @@ $(KERNEL_ELF): $(ALL_OBJS)
 # prerequisite (after the |) on purpose: it always runs first, but being phony it
 # does not make the .elf files look "changed" — what triggers a ramfs/ISO rebuild
 # is still an .elf that user/ actually rewrote.
-USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF)
+USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(BIGMEM_ELF)
 $(USER_ELFS): | user
 	@true
 
-$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF)
+$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(BIGMEM_ELF)
 	@echo "  RAMFS $@"
-	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF)
+	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) bigmem=$(BIGMEM_ELF)
 
 # Generates the GRUB menu config from the template, substituting the
 # version straight out of kernel/version.h — the single source of
@@ -212,9 +220,19 @@ disk: $(DISK_IMG)
 # crafted hostile headers. Needs the host gcc (Linux). Run it after changing
 # elf.c, the linker script or the size of a user program.
 test-elf: user
-	gcc -std=gnu99 -O1 -Wall -Wextra -Wno-int-to-pointer-cast -I$(ROOT)/kernel \
+	gcc -std=gnu99 -O1 -Wall -Wextra -Wno-int-to-pointer-cast -DVMM_HOST_TEST -I$(ROOT)/kernel \
 	    -o $(BUILD)/test_elf_load $(ROOT)/tools/test_elf_load.c $(ROOT)/kernel/elf.c
 	$(BUILD)/test_elf_load $(wildcard $(BUILD)/user/*.elf)
+
+# make test-input
+# Host-side test of Deflection, the kernel's input queue: builds the real
+# kernel/input.c with the host gcc (tools/test_input_queue.c) and feeds it fake
+# key, button and mouse events. No QEMU, no USB device.
+test-input:
+	@mkdir -p $(BUILD)
+	gcc -std=gnu99 -O1 -Wall -Wextra -I$(ROOT)/kernel \
+	    -o $(BUILD)/test_input_queue $(ROOT)/tools/test_input_queue.c $(ROOT)/kernel/input.c
+	$(BUILD)/test_input_queue
 
 # make test [CASE=name] [RUNS=n]
 # Headless QEMU test harness (docs/testing.md): runs every

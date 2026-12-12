@@ -65,8 +65,8 @@ window was closed in the Safe Mode `read_key()`s, the keyboard read (then `keybo
 - Copy-on-write since Phase 21 (see [memory.md](memory.md)): a fresh page directory whose user pages are the parent's own frames, shared read-only with a reference count, and a duplicated fd table entry for every open file
 - `process_fork()` (`process.c`) does the heavy lifting:
   1. Atomically claims a free process-table slot under `cli`/`sti` (assigns the pid and sets `PROCESS_BLOCKED` — reserved but not runnable — in one uninterruptible step), so two `fork()`s interleaved by the preemptive timer can't pick the same slot
-  2. Walks the parent's page directory beyond the two shared kernel PDEs, with interrupts off: for every present mapping it takes a reference on the frame, maps the same frame into the child read-only with `VMM_COW`, and does the same to the parent's PTE with an immediate `invlpg`
-  3. Fabricates the child's kernel stack: the 13-word frame captured from the parent's syscall entry (8 `pusha` registers + the CPU's ring3→ring0 trap frame), with `eax` forced to 0, preceded by the same 4-dummy-words-plus-return-address prologue `build_initial_stack()` uses for brand-new processes — except the return address is `isr128_resume` (a new label in `isr.asm`, right before the existing `popa`/`iret`) instead of a bootstrap function
+  2. Walks the parent's page directory beyond the two shared kernel PDEs (`vmm_share_user_cow()`, `arch/x86/vmm.c`), with interrupts off: for every present mapping it takes a reference on the frame, maps the same frame into the child read-only with `VMM_COW`, and does the same to the parent's PTE with an immediate `invlpg`
+  3. Fabricates the child's kernel stack (`arch_stack_for_fork()`, `arch/x86/context.c`): the 13-word frame captured from the parent's syscall entry (8 `pusha` registers + the CPU's ring3→ring0 trap frame), with `eax` forced to 0, preceded by the same 4-dummy-words-plus-return-address prologue `build_initial_stack()` uses for brand-new processes — except the return address is `isr128_resume` (a new label in `isr.asm`, right before the existing `popa`/`iret`) instead of a bootstrap function
   4. Only then flips the child to `PROCESS_READY`
 - The first time the scheduler runs the child, `context_switch()`'s `ret` lands on `isr128_resume`, which does `popa; iret` off that fabricated frame — resuming in ring 3 at the exact instruction after the parent's `fork()` call, with `eax=0`
 - `g_syscall_frame` (`syscall.c`): set by `isr128` right after `pusha` to a pointer at the 13-word frame above; `sys_fork()` copies it into a **local** buffer as its very first action, before anything that could be preempted, and nothing else ever reads the global again for that call — otherwise a different process's syscall entry could overwrite it mid-copy and corrupt the child being built
@@ -79,7 +79,7 @@ window was closed in the Safe Mode `read_key()`s, the keyboard read (then `keybo
 
 ## Exit and the CR3 in use (Phase 23-B)
 
-- A process that exits itself runs `process_exit()` on its own directory. `vmm_destroy_directory()` loads the kernel directory before freeing it, inside the same interrupt-off section that marks the slot `PROCESS_UNUSED`. The kernel directory maps the same 0–8 MB, so the exit path keeps running on the slot's static kernel stack until `scheduler_yield()`.
+- A process that exits itself runs `process_exit()` on its own directory. `vmm_destroy_directory()` loads the kernel directory before freeing it, inside the same interrupt-off section that marks the slot `PROCESS_UNUSED`. The kernel directory maps the same kernel half (docs/memory.md, "Address space"), so the exit path keeps running on the slot's static kernel stack until `scheduler_yield()`.
 - From `PROCESS_UNUSED` on, `timer_callback()` no longer preempts it and `scheduler_run_once()` never picks it, so it never resumes. `switch_back_to_scheduler()` loads the kernel directory anyway.
 - `sys_kill()` of the caller's own pid now ends like `sys_exit()` (`scheduler_yield()`, never returns). Returning to user mode would land in an address space that no longer exists.
 - No zombie state: `PROCESS_ZOMBIE` is only a name in `process_state_name()`, and `sys_wait()` only waits for the slot to stop being in use.
@@ -113,9 +113,15 @@ A child spawned with `start_blocked` (`SYS_EXEC_PIPE`) is `PROCESS_BLOCKED` unti
 kernel/
   process.c/h         Process table + process_fork()
   scheduler.c/h       Cooperative round-robin
+include/arch/
+  context.h           context_switch(), arch_set_kernel_stack(), arch_enter_user(), arch_stack_for_new/fork()
+  cpu.h               irq_save()/irq_restore(), cpu_irq_enable_and_wait() (the idle loop's "sti; hlt")
+arch/x86/
+  context.c           the x86 kernel stack layouts behind arch_stack_for_new/fork()
   context_switch.asm  ESP context switch
   usermode.asm        jump_to_usermode
   tss.c               Task State Segment
+kernel/
   pipe.c/h            In-kernel pipes (Phase 16) — see docs/pipes.md
 user/
   forktest.c          calls fork(), prints the parent/child paths and PIDs

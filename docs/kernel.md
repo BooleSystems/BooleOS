@@ -14,8 +14,8 @@
 ## Program loading
 - Multiboot2 tag parser (`multiboot2_find_module`)
 - Flat ramfs: `[uint32_t n] [entry×n: name[32]+offset+size] [data...]`
-- ELF32 loader `elf_load(cr3, data, size, &entry)`: validates the magic and header, then iterates `PT_LOAD`, allocates physical pages, maps them into the process's CR3 and copies the segments. The image comes from disk, so it is **not trusted**: the program header table and every segment's file data are checked against `size`, `p_filesz <= p_memsz`, segments must lie in `[0x00800000, 0x02000000)` (below is the kernel identity map, above is where `exec()` puts the user stack), all in 64-bit arithmetic so a 32-bit field cannot wrap, and all headers are validated **before** anything is mapped
-- `exec(name, cwd_cluster, start_blocked)`: finds the program with `vfs_open()` — the same lookup every file open uses (ramfs first, then FAT16 resolved against `cwd_cluster`; there is deliberately no second lookup loop in `exec()`) → for a ramfs program, loads straight from the image in memory; for a FAT16 program, reads the whole file from disk by its directory-entry size (at most `EXEC_MAX_FILE_SIZE`, 192 KB — the heap is a fixed 256 KB that cannot grow once processes exist, see `docs/memory.md`) into a temporary `kmalloc` buffer, loads it and frees the buffer → creates a CR3 → `elf_load` → allocates a user stack → `scheduler_spawn_user`. So a program only has to be *on the disk*, not packed into the ISO: see [sdk.md](sdk.md). The system programs in the ramfs are looked up first, so a disk file cannot shadow one. A failed `exec()` frees the page directory and the pages it already mapped (`vmm_destroy_directory()`, Phase 23)
+- ELF32 loader `elf_load(cr3, data, size, &entry)`: validates the magic and header, then iterates `PT_LOAD`, allocates physical pages, maps them into the process's CR3 and copies the segments. The image comes from disk, so it is **not trusted**: the program header table and every segment's file data are checked against `size`, `p_filesz <= p_memsz`, segments must lie in `[0x00800000, 0x02000000)` (below is the kernel's identity map of the first 8 MB, above is where `exec()` puts the user stack), all in 64-bit arithmetic so a 32-bit field cannot wrap, and all headers are validated **before** anything is mapped
+- `exec(name, cwd_cluster, start_blocked)`: finds the program with `vfs_open()` — the same lookup every file open uses (ramfs first, then FAT16 resolved against `cwd_cluster`; there is deliberately no second lookup loop in `exec()`) → for a ramfs program, loads straight from the image in memory; for a FAT16 program, reads the whole file from disk by its directory-entry size (at most `EXEC_MAX_FILE_SIZE`, 16 MB, which is also about what fits between the 16 MB link address and the user stack at 32 MB; the heap grows to hold the copy, see `docs/memory.md`) into a temporary `kmalloc` buffer, loads it and frees the buffer → creates a CR3 → `elf_load` → allocates a user stack → `scheduler_spawn_user`. So a program only has to be *on the disk*, not packed into the ISO: see [sdk.md](sdk.md). The system programs in the ramfs are looked up first, so a disk file cannot shadow one. A failed `exec()` frees the page directory and the pages it already mapped (`vmm_destroy_directory()`, Phase 23)
 - `kmain` calls `exec("shell")` if GRUB passed a module; otherwise it boots without a user process
 
 ## User-space syscall library (libnos)
@@ -33,7 +33,7 @@
 
 ## Exceptions: the crash handler (Phase 20)
 
-An unhandled CPU exception is fatal (there is no per-process fault isolation yet). `exception_handler()` (`kernel/idt.c`) no longer just halts: with interrupts off it saves a crash record into the boot config sector through polling-only ATA I/O, prints the red screen, and resets the machine (8042 pulse, then a triple fault), after which Safe Mode shows the crash. If the record cannot be saved it halts with the screen readable instead. The full description, the record format and how to test it are in `docs/safemode.md`. Supporting pieces: `timer_poll_delay_ms()` (a delay that reads the PIT counter directly, usable with interrupts off) and `power_reboot_request()` (the reset pulse without the wait or the message).
+An unhandled CPU exception is fatal (there is no per-process fault isolation yet). `exception_handler()` (`arch/x86/idt.c`) no longer just halts: with interrupts off it saves a crash record into the boot config sector through polling-only ATA I/O, prints the red screen, and resets the machine (8042 pulse, then a triple fault), after which Safe Mode shows the crash. If the record cannot be saved it halts with the screen readable instead. The full description, the record format and how to test it are in `docs/safemode.md`. Supporting pieces: `timer_poll_delay_ms()` (a delay that reads the PIT counter directly, usable with interrupts off) and `power_reboot_request()` (the reset pulse without the wait or the message).
 
 ## Power: reboot and shutdown (`kernel/power.c/h`)
 
@@ -71,21 +71,19 @@ To add a new user program to the ramfs (the same steps used to add
 ## Relevant files
 
 ```
-boot/
-  boot.asm            Multiboot2 header + _start
-  linker.ld           Memory layout (kernel @ 0x100000)
+arch/x86/             x86 32-bit code (boot, GDT/IDT/PIC/PIT/TSS, paging, context switch), see docs/arch.md
+  boot/boot.asm       Multiboot2 header + _start
+  boot/linker.ld      Memory layout (kernel @ 0x100000)
+  idt.c, isr.asm      Interrupt Descriptor Table, exception handler, syscall gate (isr128)
+  multiboot2.h        Multiboot2 tag parser
+include/arch/         architecture-neutral interfaces the kernel includes instead
 kernel/
   main.c              kmain: initialization and the scheduler loop
   version.h           Single source of truth for the version string
   serial.c/h          Serial driver (initialized before VGA; mirrored by vga_putchar())
-  gdt.c/asm           Global Descriptor Table
-  idt.c               Interrupt Descriptor Table + exception handler
-  isr.asm             Exception stubs and the syscall gate (isr128)
-  pic.c               8259 PIC
-  timer.c             PIT 100 Hz
+  timer.c             tick count, sleeping and preemption
   keyboard.c          PS/2 keyboard (scan codes to key codes)
   input.c/h           Deflection input queue, see docs/input.md
-  multiboot2.h        Multiboot2 tag parser
   ramfs.c/h           Flat ramfs (find by name)
   elf.c/h             ELF32 loader
   exec.c/h            exec(): vfs_open() (ramfs, then FAT16) → ELF → spawn

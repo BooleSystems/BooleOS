@@ -4,7 +4,7 @@
 #include "../hal.h"
 #include "../messages.h"
 #include "../memory/heap.h"
-#include "../irq.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 /* ── BPB (BIOS Parameter Block) — fixed on-disk layout ─────── */
@@ -221,6 +221,24 @@ static void fat16_free_chain(uint32_t cluster) {
         cluster = next;
     }
     irq_restore(flags);
+}
+
+/* Number of clusters in the chain starting at `cluster` (0 for none). */
+static uint32_t fat16_chain_length(uint32_t cluster) {
+    uint32_t n = 0;
+    while (cluster >= 2 && cluster < 0xFFF8 && cluster < g_total_clusters && n < g_total_clusters) {
+        n++;
+        cluster = g_fat[cluster];
+    }
+    return n;
+}
+
+/* Number of free clusters in the in-memory FAT. */
+static uint32_t fat16_free_cluster_count(void) {
+    uint32_t n = 0;
+    for (uint32_t c = 2; c < g_total_clusters; c++)
+        if (g_fat[c] == 0x0000) n++;
+    return n;
 }
 
 /* allocates a free cluster, marks it as end-of-chain, returns the cluster or 0 */
@@ -704,19 +722,36 @@ int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf,
        during that loop's blocking disk writes could still clobber it —
        known, tracked as Phase 30's whole-operation FAT16 lock.) */
     fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + index;
+    uint32_t old_first = entry->first_cluster;
+    uint32_t bpc = g_sectors_per_cluster * 512;
+    uint32_t needed = (len + bpc - 1) / bpc;
 
-    /* free the old chain */
-    fat16_free_chain(entry->first_cluster);
+    /* Room check first (Phase 27, found by the selftest's disk-full test):
+       this used to free the old chain, then fail part way when the new data
+       did not fit, leaving the dirent on freed clusters already overwritten
+       with new data and the half-built new chain allocated for good.
+       - Enough free clusters for the new data: write it to fresh clusters,
+         update the dirent, and only then free the old chain. Any failure
+         before the dirent write leaves the old file exactly as it was.
+       - Not enough free, but enough once the old chain is freed: the old
+         way (free first); the old content cannot be kept anyway.
+       - Not enough either way: -1 with nothing changed. */
+    uint32_t free_now = fat16_free_cluster_count();
+    int replace_in_place = 0;
+    if (needed > free_now) {
+        if (needed > free_now + fat16_chain_length(old_first)) return -1;  /* disk full */
+        replace_in_place = 1;
+        fat16_free_chain(old_first);
+    }
 
     /* allocate a new chain and write the data */
     uint32_t first_new = 0;
     uint32_t prev_cluster = 0;
     uint32_t written = 0;
-    uint32_t bpc = g_sectors_per_cluster * 512;
 
     while (written < len) {
         uint32_t c = fat16_alloc_cluster();
-        if (c == 0) return -1;  /* disk full */
+        if (c == 0) goto fail;  /* only if another writer took the space meanwhile */
 
         if (prev_cluster == 0) first_new = c;
         else                   g_fat[prev_cluster] = (uint16_t)c;
@@ -732,7 +767,7 @@ int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf,
                 uint32_t pos = written + cluster_written + b;
                 sector_buf[b] = (pos < len) ? (uint8_t)buf[pos] : 0;
             }
-            if (block_write_sector(clba + sec, sector_buf) < 0) return -1;
+            if (block_write_sector(clba + sec, sector_buf) < 0) goto fail;
             cluster_written += 512;
         }
         written += (bpc < (len - written)) ? bpc : (len - written);
@@ -741,10 +776,20 @@ int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf,
     /* update the dir entry: first_cluster and size */
     entry->first_cluster = (len == 0) ? 0 : (uint16_t)first_new;
     entry->size          = len;
-    if (block_write_sector(lba, dir_buf) < 0) return -1;
+    if (block_write_sector(lba, dir_buf) < 0) goto fail;
+
+    /* the dirent now points at the new chain: the old one can go */
+    if (!replace_in_place) fat16_free_chain(old_first);
 
     /* flush the FAT to disk */
     return fat16_flush_fat();
+
+fail:
+    /* Give back the clusters of the new chain (nothing on disk refers to
+       them; the FAT on disk was not written). Without replace_in_place the
+       old chain was never touched, so the file reads as before. */
+    fat16_free_chain(first_new);
+    return -1;
 }
 
 /* ── fat16_get_path (cluster -> path, for pwd) ──────────────── */

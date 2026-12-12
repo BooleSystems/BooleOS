@@ -5,11 +5,8 @@
 #include "hal.h"
 #include "messages.h"
 #include "memory/vmm.h"
-#include "tss.h"
-#include "usermode.h"
+#include "arch/context.h"
 #include <stdint.h>
-
-extern void context_switch(uint32_t *old_esp, uint32_t new_esp, uint32_t new_cr3);
 
 static uint32_t scheduler_ready = 0;
 static uint32_t current_index = PROCESS_MAX - 1;
@@ -28,13 +25,13 @@ void scheduler_init(void) {
     scheduler_esp = 0;
 }
 
-/* Bootstrap for user processes: updates the TSS and jumps to ring 3.
+/* Bootstrap for user processes: sets the kernel stack for traps and enters user mode.
    p->arg holds the user EIP; p->user_esp holds the user ESP. */
 static void user_task_bootstrap(void) {
     process_t *p = process_current();
     if (!p) return;
-    tss_set_stack(0x10, (uint32_t)p->stack + p->stack_size);
-    jump_to_usermode((uint32_t)p->arg, p->user_esp);
+    arch_set_kernel_stack((uintptr_t)p->stack + p->stack_size);
+    arch_enter_user((uint32_t)p->arg, p->user_esp);
     /* does not return */
 }
 
@@ -82,7 +79,7 @@ void scheduler_run_once(void) {
         process->state = PROCESS_RUNNING;
         process->runs++;
         process->ticks_run = timer_get_ticks();
-        tss_set_stack(0x10, (uint32_t)process->stack + process->stack_size);
+        arch_set_kernel_stack((uintptr_t)process->stack + process->stack_size);
         context_switch(&scheduler_esp, process->esp, process->cr3);
         if (process->state == PROCESS_RUNNING)
             process->state = PROCESS_READY;

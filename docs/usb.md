@@ -8,11 +8,12 @@ what the test case `usb_hid` runs on.
 
 ## Boot order
 
-`kmain` calls `xhci_init()` after the PCI scan and the network card, before the
-first `exec()`. The reason is the same as for the e1000: the controller's
-registers sit above the 8 MB identity map and are mapped into the kernel
-directory with `vmm_map_page(..., VMM_PCD | VMM_PWT)`, and only page directory
-entries present when a process directory is created get copied into it.
+`kmain` calls `xhci_init()` after the PCI scan and the network card. The
+controller's registers are mapped uncached into the kernel's device window with
+`vmm_map_mmio()` (docs/memory.md, "Address space"); the driver reads them
+through that virtual address and keeps the physical one only for its log line.
+The scratchpad buffers come from `pmm_alloc_page_low()`, below 8 MB, so their
+physical address is also the one the kernel writes through.
 `xhci_init()` never fails the boot. With no controller the serial log says
 `[USB] no xHCI controller`; when the bring-up fails it says why, the console
 says `[USB] xHCI init failed, continuing with PS/2 input only`, and the PS/2

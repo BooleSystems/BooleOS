@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/memory/vmm.h
-// Virtual Memory Manager — public interface
+// Virtual Memory Manager — public interface. The kernel calls these; the
+// implementation is the architecture's (arch/x86/vmm.c since Phase 27-B).
+// The VMM_* flag values below are the x86 PTE bits, so the x86 code uses them
+// as they are; another architecture translates them in its own vmm.c.
 
 #ifndef VMM_H
 #define VMM_H
@@ -19,6 +22,40 @@
 // read-only page WITHOUT this bit is read-only for its own reasons, and a
 // write to it is a genuine fault.
 #define VMM_COW        0x200
+
+#define VMM_PS         0x80  // PDE only: maps a 4 MB page directly (needs CR4.PSE)
+
+// Kernel virtual layout (Phase 27-A, docs/memory.md "Address space"):
+//   0x00000000-0x00800000  identity map of physical 0-8 MB (kernel image,
+//                          static tables, DMA buffers)
+//   0x00800000-0xC0000000  user space (programs are linked at 16 MB)
+//   0xC0000000-0xE0000000  direct map of physical RAM 0-512 MB, 4 MB pages
+//   0xE0000000-0xE4000000  kernel heap (kmalloc), 64 MB
+//   0xE4000000-0xE8000000  device registers (vmm_map_mmio()), 64 MB
+// The page tables of the heap and of the device window are made in
+// vmm_init(), so every page directory created later shares them and a page
+// mapped there after boot is seen by every process.
+#define VMM_DMAP_BASE   0xC0000000u
+#define VMM_DMAP_MAX    0x20000000u   // 512 MB of physical RAM at most
+#define VMM_HEAP_BASE   0xE0000000u
+#define VMM_HEAP_SIZE   0x04000000u
+#define VMM_MMIO_BASE   0xE4000000u
+#define VMM_MMIO_SIZE   0x04000000u
+#define VMM_USER_TOP    VMM_DMAP_BASE // user mappings must stay below this
+
+// Kernel pointer to a physical address of RAM, through the direct map. Valid
+// after vmm_init() for any address below the end of RAM the PMM manages
+// (pmm_total_pages() * PAGE_SIZE). Every frame the PMM hands out is reached
+// this way: page directories, page tables, user pages.
+// The host test of the ELF loader (tools/test_elf_load.c) builds with
+// VMM_HOST_TEST and supplies its own phys_to_virt().
+#ifndef VMM_HOST_TEST
+static inline void *phys_to_virt(uint32_t phys) {
+    return (void *)(VMM_DMAP_BASE + phys);
+}
+#else
+void *phys_to_virt(uint32_t phys);
+#endif
 
 // Error codes returned (negated) by the mapping functions
 #define VMM_ERR_RANGE  (-1)  // virt is inside the kernel's first 8MB (user mappings)
@@ -40,8 +77,8 @@ uint32_t vmm_get_phys(uint32_t virt);
 // Returns the kernel's page directory (physical)
 uint32_t vmm_get_kernel_directory(void);
 
-// Creates a new page directory cloning every kernel PDE present at that moment
-// (identity map 0-8MB plus kernel mappings made at boot, e.g. MMIO)
+// Creates a new page directory cloning every kernel PDE (identity map, direct
+// map, heap and device window: all made in vmm_init())
 uint32_t vmm_create_directory(void);
 
 // Frees a process's whole address space: drops its reference to every user
@@ -58,8 +95,8 @@ void vmm_destroy_directory(uint32_t pd_phys);
 // Switches the current page directory
 void vmm_switch_directory(uint32_t cr3);
 
-// Maps virt->phys in page directory pd_phys with user flags (RW + USER)
-// pd_phys must be within the first 8MB (identity-mapped).
+// Maps virt->phys in page directory pd_phys with user flags (RW + USER).
+// virt must be in [8 MB, VMM_USER_TOP).
 // Returns 0 on success, or a negative VMM_ERR_* code on failure (nothing
 // was mapped). The caller still owns `phys` on failure and must free it.
 int vmm_map_user_page(uint32_t pd_phys, uint32_t virt, uint32_t phys);
@@ -70,8 +107,7 @@ int vmm_map_user_page(uint32_t pd_phys, uint32_t virt, uint32_t phys);
 int vmm_map_user_page_flags(uint32_t pd_phys, uint32_t virt, uint32_t phys, uint32_t flags);
 
 // Pointer to the PTE mapping virt in pd_phys, or 0 unless the PDE and the PTE
-// are both present and VMM_USER. The pointer is into an identity-mapped page
-// table.
+// are both present and VMM_USER. The pointer goes through the direct map.
 uint32_t *vmm_get_user_pte(uint32_t pd_phys, uint32_t virt);
 
 // Makes the page at virt privately writable if it is a copy-on-write page:
@@ -84,7 +120,16 @@ uint32_t *vmm_get_user_pte(uint32_t pd_phys, uint32_t virt);
 // mapped, or not VMM_COW), -1 if out of memory for the copy.
 int vmm_cow_break(uint32_t pd_phys, uint32_t virt);
 
-// Resolves virt->phys in an arbitrary page directory (identity-mapped)
+// fork(): maps every present user page of parent_dir into child_dir at the
+// same frame, with one more reference on each frame; a writable page becomes
+// read-only + VMM_COW in both. A page already read-only stays so, one already
+// VMM_COW just gains a sharer. Call with interrupts off. Returns 0, or -1 if
+// a reference or a page table could not be had; the caller then destroys
+// child_dir (pages the parent already turned VMM_COW come back writable on
+// its next write, vmm_cow_break()).
+int vmm_share_user_cow(uint32_t parent_dir, uint32_t child_dir);
+
+// Resolves virt->phys in an arbitrary page directory (4 MB pages included)
 uint32_t vmm_get_phys_from_dir(uint32_t pd_phys, uint32_t virt);
 
 // Same as above, but returns 0 unless the mapping also carries VMM_USER
@@ -95,6 +140,12 @@ uint32_t vmm_get_phys_from_dir(uint32_t pd_phys, uint32_t virt);
 // shared kernel identity map (0-8MB) that every process's directory
 // clones, since that mapping IS present — just not meant for userland.
 uint32_t vmm_get_user_phys_from_dir(uint32_t pd_phys, uint32_t virt);
+
+// Maps `size` bytes of device registers at physical `phys` (any alignment)
+// into the device window, uncached (PCD|PWT), kernel only. Returns the
+// kernel virtual address of `phys`, or 0 if the window is full. Mappings
+// are never taken back; a driver that gives up keeps its window slot.
+void *vmm_map_mmio(uint32_t phys, uint32_t size);
 
 // Debug
 void vmm_dump(void);

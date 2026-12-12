@@ -16,7 +16,7 @@
 #include "net.h"
 #include "arp.h"
 #include "../drivers/e1000.h"
-#include "../irq.h"
+#include "arch/cpu.h"
 #include "../process.h"
 #include "../scheduler.h"
 #include "../timer.h"

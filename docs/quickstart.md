@@ -78,7 +78,7 @@ Safe Mode also starts by itself after 3 boots in a row that never reached the sh
 
 - `disk.img` keeps your files between runs. To start over, extract `disk.img` from the zip again.
 - `-serial stdio` shows the kernel's serial log in your terminal; if it gives you trouble on your platform you can drop it.
-- Source code and the rest of the documentation: <https://github.com/BooleSystems/BooleOS>. License: GPL-3.0-or-later for the kernel, with an exception for programs that only use the system calls; LGPL-3.0-or-later for the libraries; versions up to 0.24.2 were MIT. See `LICENSE` in the repository.
+- Source code and the rest of the documentation: <https://github.com/BooleSystems/BooleOS>. License: GPL-3.0-or-later for the kernel, with an exception for programs that only use the system calls; MIT for the libraries; versions up to 0.24.2 were MIT. See `LICENSE` in the repository.
 
 ## Running it in other virtual machine programs
 

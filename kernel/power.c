@@ -4,21 +4,9 @@
 #include "drivers/pci.h"
 #include "hal.h"
 #include "messages.h"
+#include "arch/io.h"
 #include <stdint.h>
 
-static inline uint8_t inb(uint16_t port) {
-    uint8_t ret;
-    __asm__ volatile ("inb %1, %0" : "=a"(ret) : "Nd"(port));
-    return ret;
-}
-
-static inline void outb(uint16_t port, uint8_t val) {
-    __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
-}
-
-static inline void outw(uint16_t port, uint16_t val) {
-    __asm__ volatile ("outw %0, %1" : : "a"(val), "Nd"(port));
-}
 
 #define KBC_STATUS_PORT 0x64
 #define KBC_STATUS_IBF  0x02   // input buffer full: controller not ready for a command

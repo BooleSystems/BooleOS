@@ -10,7 +10,7 @@ Before this, an unhandled CPU exception ended in a red screen and a `hlt` loop: 
 
 ### The flow
 
-1. **`exception_handler()`** (`kernel/idt.c`) runs with interrupts off (exception gates are interrupt gates; it also executes `cli`). First it calls `crash_begin()`: if a crash is *already* being handled — a second exception while saving or printing — it skips the dump and goes straight to the reset, so a fault during the dump cannot loop.
+1. **`exception_handler()`** (`arch/x86/idt.c`) runs with interrupts off (exception gates are interrupt gates; it also executes `cli`). First it calls `crash_begin()`: if a crash is *already* being handled — a second exception while saving or printing — it skips the dump and goes straight to the reset, so a fault during the dump cannot loop.
 2. **`crash_save()`** (`kernel/crashdump.c`) runs **first**, before any output: it saves the record into the boot configuration sector (LBA 1, the same sector as `boot_fail_count`).
 3. The red screen is printed as before (also mirrored to serial), with "Crash information saved. Restarting into Safe Mode...".
 4. A 3-second pause (raw PIT polling) keeps the screen readable, then **`crash_reset()`**.
@@ -147,7 +147,7 @@ A tiny `key=value` store in **one raw sector, LBA 1**, outside the filesystem, a
 - **Why LBA 1 works on existing disks:** FAT16's first FAT starts at LBA `reserved_sectors` (`fat16.c`: `g_fat_start_lba = bpb->reserved_sectors`). The disks made before this pass have 4 reserved sectors (the `mkfs.vfat` default here) and sector 1 is zero on them, so no disk needs to be recreated. `tools/make_disk.sh` now passes `-R 8` explicitly (the default varies by dosfstools version); `fsck.vfat` accepts the result.
 - **Known caveat:** if a disk ever becomes a GRUB boot disk, GRUB's embedded core image lives right after the MBR and would collide with LBA 1. Boot is by ISO today.
 
-### The boot command line (`kernel/multiboot2.h`, HAL)
+### The boot command line (`arch/x86/multiboot2.h`, HAL)
 
 The kernel used to ignore the Multiboot2 command line (the `debug` word of the "serial debug mode" GRUB entry was never read; since 0.20.1 it turns on extra serial-only boot detail, see `docs/setup.md`, "Debug via serial"). Now `multiboot2_find_cmdline()` parses tag type 1, and the HAL gained:
 
@@ -173,7 +173,7 @@ kernel/safemode.h/.c    Safe Mode (tier-1 TUI; menu item 5 initializes tier 2 on
 kernel/crashdump.h/.c   the crash path: save the record, reset; load/acknowledge/clear on the boot side
 kernel/safeshell.h/.c   Safe Mode restricted shell (tier 2)
 kernel/hal.h/.c         boot_get_cmdline(), boot_has_flag()
-kernel/multiboot2.h     cmdline tag (type 1) parser
+arch/x86/multiboot2.h   cmdline tag (type 1) parser
 tools/make_disk.sh      mkfs.vfat -R 8
 tools/grub.cfg.in       menu template (Default, serial debug, Safe Mode, previous release)
 tools/prev/             previous-release booleos.elf + ramfs.img + VERSION (make snapshot)

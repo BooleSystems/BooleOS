@@ -7,6 +7,7 @@
 #include "pci.h"
 #include "../hal.h"
 #include "../messages.h"
+#include "arch/io.h"
 #include <stdint.h>
 
 #define PCI_CONFIG_ADDRESS 0xCF8
@@ -14,14 +15,6 @@
 
 #define PCI_MAX_DEVICES 64
 
-static inline void outl(uint16_t port, uint32_t val) {
-    __asm__ volatile ("outl %0, %1" : : "a"(val), "Nd"(port));
-}
-static inline uint32_t inl(uint16_t port) {
-    uint32_t v;
-    __asm__ volatile ("inl %1, %0" : "=a"(v) : "Nd"(port));
-    return v;
-}
 
 static uint32_t pci_make_address(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset) {
     return 0x80000000u
@@ -44,10 +37,6 @@ uint16_t pci_config_read16(uint8_t bus, uint8_t device, uint8_t function, uint8_
 uint8_t pci_config_read8(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset) {
     uint32_t dword = pci_config_read32(bus, device, function, (uint8_t)(offset & 0xFC));
     return (uint8_t)(dword >> ((offset & 3) * 8));
-}
-
-static inline void outw(uint16_t port, uint16_t val) {
-    __asm__ volatile ("outw %0, %1" : : "a"(val), "Nd"(port));
 }
 
 void pci_config_write32(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset, uint32_t value) {

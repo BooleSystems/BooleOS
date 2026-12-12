@@ -37,6 +37,9 @@ uint32_t pmm_alloc_page(void) {
     return (uint32_t)(uintptr_t)p;
 }
 void pmm_free_page(uint32_t a) { g_live--; munmap((void *)(uintptr_t)a, 4096); }
+/* The kernel reaches a frame through its direct map (vmm.h, Phase 27); here a
+   "physical" address is the host address of the page mmap() returned. */
+void *phys_to_virt(uint32_t phys) { return (void *)(uintptr_t)phys; }
 int vmm_map_user_page(uint32_t cr3, uint32_t v, uint32_t p) {
     (void)cr3;
     if (v < 0x800000) return -2;
@@ -80,7 +83,7 @@ static int try_load(const unsigned char *img, uint32_t size, uint32_t *entry) {
     g_img_base = g + size - data_pages * pg;
     g_img_len  = (data_pages + 1) * pg;
     memcpy(g, img, size);
-    g_pages_left = 1000;
+    g_pages_left = MAXMAP;   /* bigprog.elf needs ~1300 pages */
     return elf_load(1, g, size, entry);
 }
 
@@ -117,10 +120,27 @@ int main(int argc, char **argv) {
             }
         }
 
-        for (long len = 0; len < n; len += 7) try_load(img, (uint32_t)len, &entry);   /* must not fault */
+        /* A big program (bigprog.elf, 1 MB file, 5 MB in memory; bigmem.elf,
+           a small file with 12 MB of .bss) gets a coarser truncation step and
+           fewer fuzz rounds, or this takes minutes: each load maps every page
+           it gets to, so what counts is the memory size, not the file size.
+           The small programs keep the full step of 7 bytes and 5000 rounds. */
+        uint32_t memsz = 0;
+        if (r == 0) {
+            const elf32_ehdr_t *eh = (const void *)img;
+            for (int i = 0; i < eh->e_phnum; i++) {
+                const elf32_phdr_t *ph = (const void *)(img + eh->e_phoff + i * eh->e_phentsize);
+                if (ph->p_type == PT_LOAD) memsz += ph->p_memsz;
+            }
+        }
+        int big = n > 65536 || memsz > 1024 * 1024;
+        long step = big ? (n / 256) | 1 : 7;
+        int rounds = big ? 50 : 5000;
+        if (n > 65536) step = (n / 4096) | 1;
+        for (long len = 0; len < n; len += step) try_load(img, (uint32_t)len, &entry);   /* must not fault */
 
         srand(12345);
-        for (int it = 0; it < 5000; it++) {
+        for (int it = 0; it < rounds; it++) {
             unsigned char *m = malloc(n);
             memcpy(m, img, n);
             int k = 1 + rand() % 4;

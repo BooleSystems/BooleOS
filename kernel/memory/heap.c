@@ -2,7 +2,8 @@
 // booleos/kernel/memory/heap.c
 // Kernel heap — kmalloc/kfree
 // Simple implementation using a linked list of blocks
-// The heap starts at 0x400000 (4MB) and grows upward
+// The heap has its own virtual range (VMM_HEAP_BASE, 64 MB, see vmm.h) and
+// grows upward one page at a time, with any free physical frame behind it.
 
 #include "heap.h"
 #include "pmm.h"
@@ -12,8 +13,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define HEAP_START  0x400000   // 4MB
-#define HEAP_MAX    0x800000   // 8MB (4MB of heap)
+#define HEAP_START  VMM_HEAP_BASE
+#define HEAP_MAX    (VMM_HEAP_BASE + VMM_HEAP_SIZE)
 #define MAGIC_FREE  0xDEAD1234
 #define MAGIC_USED  0xBEEF5678
 
@@ -36,17 +37,13 @@ static uint32_t        heap_end       = HEAP_START;
 
 // Expands the heap by allocating new physical pages.
 //
-// The heap's virtual range (4-8MB) is the SAME memory as the identity-mapped
-// physical range 4-8MB: the kernel reaches page tables, page directories and
-// user pages there by their physical address. So a heap page must be mapped
-// to the physical page with the SAME address (virt == phys), which keeps that
-// identity mapping intact. Mapping heap_end to whatever page the PMM returns
-// instead (the lowest free one) silently REPOINTS the identity view of the
-// physical page at heap_end: if a process's page directory or page table lives
-// there, the kernel then reads another page's contents through it and faults
-// (this is what broke `run hello.elf` when exec() grew the heap after a
-// process had already been given the pages right after it). If the physical
-// page at heap_end is no longer free, the heap simply cannot grow.
+// Phase 27-A: the heap's virtual range is its own (VMM_HEAP_BASE), so a page
+// can be any free frame; the page tables of that range are shared by every
+// page directory (vmm_init() makes them before the first process), so the
+// new page is visible in every process at once. Before Phase 27 the heap was
+// the identity-mapped 4-8 MB, had to take the frame with the same address
+// (pmm_alloc_page_at()), and could not grow once processes owned the pages
+// after it.
 static int heap_expand(uint32_t size) {
     uint32_t pages_needed = (size + PAGE_SIZE - 1) / PAGE_SIZE;
     uint32_t i;
@@ -56,7 +53,7 @@ static int heap_expand(uint32_t size) {
             console_puts(msg(MSG_HEAP_ERROR_NO_ROOM_TO));
             return 0;
         }
-        uint32_t phys = pmm_alloc_page_at(heap_end);
+        uint32_t phys = pmm_alloc_page();
         if (!phys) {
             console_puts(msg(MSG_HEAP_ERROR_OUT_OF_PHYSICAL));
             return 0;
@@ -75,10 +72,8 @@ static int heap_expand(uint32_t size) {
 // Public API
 // ============================================================
 
-// The heap is grown to this size up front, while the physical pages right
-// after it are still free (see heap_expand()); once processes exist they take
-// those pages and the heap can no longer grow. 256 KB covers the FAT cache and
-// the temporary buffer exec() reads a program file into.
+// The heap starts with this much mapped and grows on demand after that
+// (heap_expand()), up to HEAP_MAX.
 #define HEAP_INITIAL_SIZE (256 * 1024)
 
 void heap_init(void) {

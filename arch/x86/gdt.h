@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-// booleos/kernel/gdt.h
+// booleos/arch/x86/gdt.h
 // Global Descriptor Table — public interface
 
 #ifndef GDT_H

@@ -9,10 +9,10 @@
 #include "../timer.h"
 #include "../process.h"
 #include "../scheduler.h"
-#include "../idt.h"
+#include "arch/interrupts.h"
+#include "arch/io.h"
 #include "../serial.h"
-#include "../pic.h"
-#include "../irq.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 /* ── register offsets relative to the channel base ───────── */
@@ -56,20 +56,6 @@
 /* ── known channels ───────────────────────────────────────── */
 static const uint16_t BASES[2]      = { 0x1F0, 0x170 };
 static const uint16_t CTRL_BASES[2] = { 0x3F6, 0x376 };
-
-/* ── inline I/O ─────────────────────────────────────────────── */
-static inline uint8_t inb(uint16_t p) {
-    uint8_t v; __asm__ volatile ("inb %1,%0":"=a"(v):"Nd"(p)); return v;
-}
-static inline void outb(uint16_t p, uint8_t v) {
-    __asm__ volatile ("outb %0,%1"::"a"(v),"Nd"(p));
-}
-static inline uint16_t inw(uint16_t p) {
-    uint16_t v; __asm__ volatile ("inw %1,%0":"=a"(v):"Nd"(p)); return v;
-}
-static inline void outw(uint16_t p, uint16_t v) {
-    __asm__ volatile ("outw %0,%1"::"a"(v),"Nd"(p));
-}
 
 /* ── state of the selected drive ────────────────────────────── */
 static int      g_present   = 0;
@@ -132,9 +118,7 @@ static void ata_irq_handler(uint32_t int_no) {
    slave-PIC IRQ — 8-15 — to ever reach the CPU). channel: 0=primary
    (IRQ14/vector 46), 1=secondary (IRQ15/vector 47). */
 static void ata_irq_init(int channel) {
-    idt_register_handler(channel == 0 ? 46 : 47, ata_irq_handler);
-    pic_unmask_irq(2);
-    pic_unmask_irq(channel == 0 ? 14 : 15);
+    arch_irq_install(channel == 0 ? 14 : 15, ata_irq_handler);
 }
 
 /* Safety net for ata_wait_irq(): how long a command may take before the
@@ -244,33 +228,33 @@ static process_t   *g_gate_owner             = 0;   /* who holds the gate (0: no
 
 static void ata_gate_acquire(void) {
     for (;;) {
-        __asm__ volatile ("cli");
+        cpu_irq_disable();
         process_t *self = process_current();
         if (!g_ata_busy) {
             g_ata_busy = 1;
             g_gate_owner = self;
-            __asm__ volatile ("sti");
+            cpu_irq_enable();
             return;
         }
 
         if (!self) {
             /* boot path: single-threaded at this point, so this is not
                expected to actually happen — but don't hot-spin if it does */
-            __asm__ volatile ("sti; hlt");
+            cpu_irq_enable_and_wait();
             continue;
         }
 
         if (g_gate_waiter_count < PROCESS_MAX)
             g_gate_waiters[g_gate_waiter_count++] = self;
         self->state = PROCESS_BLOCKED;
-        __asm__ volatile ("sti");
+        cpu_irq_enable();
 
         scheduler_block_current();   /* woken by ata_gate_release(); recheck above */
     }
 }
 
 static void ata_gate_release(void) {
-    __asm__ volatile ("cli");
+    cpu_irq_disable();
     g_ata_busy = 0;
     g_gate_owner = 0;
     for (uint32_t i = 0; i < g_gate_waiter_count; i++) {
@@ -279,7 +263,7 @@ static void ata_gate_release(void) {
             g_gate_waiters[i]->state = PROCESS_READY;
     }
     g_gate_waiter_count = 0;
-    __asm__ volatile ("sti");
+    cpu_irq_enable();
 }
 
 /* ── helpers (use g_base/g_ctrl) ───────────────────────────── */
