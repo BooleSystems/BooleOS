@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.25.0 - Phase 25: AHCI disk driver
+ BooleOS v0.26.0 - Phase 26: USB HID via xHCI
 ```
 
 ## Overview
@@ -48,6 +48,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **23** | Process memory release: `process_exit()` now frees a process's page directory and page tables, not only its data pages. `vmm_destroy_directory()` loads the kernel directory first if the dying process runs on the one being freed, never touches the shared kernel tables behind PDE 0/1, and drops one reference per user page so pages still shared copy-on-write stay allocated; `fork()`/`exec()` failure paths free their half-built directory too; `sys_kill()` of the caller's own pid no longer returns to user mode; `pmm_free_page()` reports a double free on the serial port; selftest expanded to 34 tests ([docs/memory.md](docs/memory.md)) | ✅ Done |
 | **24** | Networking: an Intel e1000 driver (`kernel/drivers/e1000.c`: uncached MMIO mapping, 16-descriptor RX/TX rings, polling, every wait with a timeout) and a minimal IPv4 stack in `kernel/net/` (ARP cache and responder, IPv4 receive checks, ICMP echo) that runs from the idle loop without locks; the guest answers ping and can ping 10.0.2.2 (`SYS_PING`, shell `ping <a.b.c.d>`); headless QEMU test harness `make test` with 10 cases, Safe Mode and the previous-release GRUB entry included, and CI on `nightly`; idle-loop lost-wakeup and `timer_poll_delay_ms()` fixes ([docs/network.md](docs/network.md), [docs/testing.md](docs/testing.md)) | ✅ Done |
 | **25** | AHCI disk driver (`kernel/drivers/ahci.c`): a SATA disk behind an AHCI controller works as the boot disk, polling, static buffers, so Safe Mode and the boot config use it too; the HAL picks the IDE disk if there is one, else the AHCI disk; boots on QEMU `-machine q35`. Release gate `make test-stable` (the release zip itself: BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist), three branches `nightly` / `current` / `stable`, and a new license: GPL-3.0-or-later with a system call exception, LGPL-3.0-or-later for the libraries, MIT up to 0.24.2 ([docs/ahci.md](docs/ahci.md), [docs/testing.md](docs/testing.md), [LICENSE](LICENSE)) | ✅ Done |
+| **26** | USB keyboard and mouse: an xHCI host controller driver (`kernel/drivers/xhci.c`: BIOS handoff, reset, command and event rings, port reset, device enumeration, the event ring drained from the timer interrupt) and HID boot keyboard and mouse support (`kernel/drivers/usb_hid.c`, host-side key repeat); Deflection, one input queue that the PS/2 and USB drivers feed and every reader uses (`kernel/input.c`); `lsusb`, `SYS_INPUT_EVENT` and the `inputmon` program; test case `usb_hid` ([docs/usb.md](docs/usb.md), [docs/input.md](docs/input.md)) | ✅ Done |
 
 For planned Phases 26–34, see **[ROADMAP.md](ROADMAP.md)**.
 
@@ -67,6 +68,8 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/pci.md](docs/pci.md) — PCI bus enumeration
 - [docs/network.md](docs/network.md) — e1000 driver, ARP, IPv4, ICMP and `ping`
 - [docs/ahci.md](docs/ahci.md) — AHCI (SATA) disk driver, the HAL's choice between IDE and AHCI
+- [docs/usb.md](docs/usb.md) — xHCI controller, USB keyboard and mouse
+- [docs/input.md](docs/input.md) — Deflection, the input queue every keyboard and mouse feeds
 - [docs/shell.md](docs/shell.md) — interactive shell and commands
 - [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [docs/quickstart.md](docs/quickstart.md) — just run a release in QEMU, without compiling anything
@@ -92,7 +95,9 @@ kernel/
   isr.asm             Exception stubs and the syscall gate (isr128)
   pic.c               8259 PIC
   timer.c             PIT 100 Hz
-  keyboard.c          PS/2 keyboard
+  keyboard.c          PS/2 keyboard (scan codes to key codes)
+  input.c/h           Deflection input queue (all keyboards and mice) — see docs/input.md
+  input_event.h       input_event_t and key codes, shared with userland
   serial.c/h          Serial driver (mirrors VGA output)
   power.c/h           power_reboot() / power_shutdown()
   hal.c/h             Hardware abstraction layer (console/input/block/boot info) — see docs/hal.md
@@ -116,6 +121,8 @@ kernel/
     pci.c/h           PCI config space access (ports 0xCF8/0xCFC) + bus enumeration
     ahci.c/h          AHCI (SATA) disk driver: polling, static buffers — see docs/ahci.md
     e1000.c/h         Intel e1000 NIC: MMIO, RX/TX rings, polling — see docs/network.md
+    xhci.c/h          xHCI USB controller: enumeration, event ring polled from the timer — see docs/usb.md
+    usb_hid.c/h       USB boot keyboard and mouse reports to input events
   net/
     net.c/h           addressing, checksum, net_service() (runs from the idle loop)
     arp.c/h           ARP cache, who-has, responder
@@ -137,6 +144,7 @@ user/
   shell.c             interactive shell: help/uname/fetch/ps/mem/ls/touch/mkdir/cd/pwd/echo/kill/run/edit/cat/ping/redirects/reboot/shutdown/clear/exit
   edit.c              text editor: opens/creates/saves files on FAT16
   cat.c               prints a file, or copies stdin to stdout (pipe sink)
+  inputmon.c          prints keyboard and mouse events until Esc (docs/input.md)
   forktest.c          calls fork(), prints the parent/child paths and PIDs
   selftest.c          automated regression suite ("run selftest") — see docs/testing.md
   link.ld             user linker script (entry @ 0x01000000)

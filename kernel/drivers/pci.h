@@ -62,4 +62,8 @@ int pci_device_count(void);
 int pci_find_device(uint16_t vendor_id, uint16_t device_id,
                     uint8_t *bus, uint8_t *device, uint8_t *function);
 
+/* Same lookup by class code, subclass and programming interface. */
+int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
+                   uint8_t *bus, uint8_t *device, uint8_t *function);
+
 #endif

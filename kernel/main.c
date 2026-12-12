@@ -27,6 +27,7 @@
 #include "fs/fat16.h"
 #include "drivers/pci.h"
 #include "drivers/e1000.h"
+#include "drivers/xhci.h"
 #include "net/net.h"
 
 // ── serial-only boot detail (the "debug" boot argument, g_debug_boot) ──────
@@ -326,6 +327,13 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     if (e1000_init())
         net_init();   /* the stack runs from the idle loop below (net_service()) */
     debug_step("network init done");
+
+    // USB keyboard and mouse (Phase 26). Same reason as the network card:
+    // its registers must be mapped before the first exec(). Enumerates the
+    // devices plugged in now; after this the timer IRQ drains the event
+    // ring. Never fails the boot: PS/2 keeps working without it.
+    xhci_init();
+    debug_step("USB init done");
 
     print_separator();
 

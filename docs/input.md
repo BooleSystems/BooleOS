@@ -1,0 +1,91 @@
+# Input: the Deflection queue
+
+Since Phase 26 every input device feeds one kernel queue, called Deflection
+(`kernel/input.c`). Drivers push events; everything that reads input reads
+from it. Before that, the PS/2 driver kept its own character buffer.
+
+## Producers
+
+Drivers call, from interrupt context:
+
+```c
+void input_key(uint32_t device_id, uint16_t code, int down);
+void input_move(uint32_t device_id, int dx, int dy);
+void input_button(uint32_t device_id, uint16_t button, int down);
+```
+
+`code` is a BooleOS key code (`kernel/input_event.h`: `KEY_A` = 1 ... `KEY_Z`,
+`KEY_0` ... `KEY_9`, `KEY_ENTER`, `KEY_ESC`, the F keys, arrows, modifiers),
+the same for every keyboard. `device_id` is 1 for the PS/2 keyboard and 16
+plus the xHCI slot id for a USB device.
+
+- `kernel/keyboard.c` (IRQ1) translates PS/2 scan code set 1, with the `E0`
+  prefixed keys, to key codes. The fake shifts some keyboards send around the
+  extended keys are dropped.
+- `kernel/drivers/usb_hid.c` (timer interrupt) translates HID usage codes
+  ([usb.md](usb.md)).
+
+The producers never run at the same time (interrupt gates keep interrupts off
+inside a handler), so each queue has one writer, and one reader.
+
+## Queues
+
+Three rings of 256 entries, filled from the same key events:
+
+| queue | entries | read by |
+|-------|---------|---------|
+| events | `input_event_t` (type, code, dx, dy, device id, modifiers) | `SYS_INPUT_EVENT` |
+| characters | ASCII after Shift and Caps Lock; Ctrl+C is `0x03` | `SYS_READ` on fd 0, through `input_poll_key()` |
+| legacy raw | PS/2 set 1 make code, bit 8 Ctrl held, bit 9 Shift held | `SYS_READ_RAW`, through `input_poll_raw()` (the editor) |
+
+A key press with no character (an arrow, F1) goes only to the events and raw
+queues. Shift and Ctrl presses are not queued as characters or raw codes; they
+set the modifier state. The modifier state is shared by all keyboards: Shift
+held on one keyboard and a letter on another gives the capital letter. A full
+queue drops the new entry, never an old one.
+
+The legacy raw queue keeps the editor's 0.25 interface working unchanged with
+a USB keyboard: a USB arrow key arrives as the PS/2 make code of that arrow.
+
+## Reading events from userland
+
+```c
+int nos_input_event(input_event_t *ev, unsigned flags);
+```
+
+`SYS_INPUT_EVENT` (39). Flags: `INPUT_EV_BLOCK` waits (sleeping a tick at a
+time) until an event arrives; `INPUT_EV_FLUSH` first drops the events queued
+before the call, so a program does not start with keys pressed earlier.
+Returns 1 with `*ev` filled, 0 when there is no event and the call does not
+block, -1 when `ev` is not a valid user pointer.
+
+The character queues and the event queue fill from the same keys. A program
+that reads events owns the keyboard while it runs, so each successful
+`SYS_INPUT_EVENT` also empties the character and raw queues; otherwise every
+key it read would reach the shell after it exits. A program that reads
+characters (the shell) leaves the event queue to fill up and drop new
+entries, which is why a program that starts reading events should pass
+`INPUT_EV_FLUSH` on its first call.
+
+`inputmon` (shell command, foreground) prints one line per event until Esc:
+
+```
+ev key_down code=1 dev=17 mods=0
+ev move dx=10 dy=5 dev=18 mods=0
+```
+
+## Kernel consumers
+
+- `hal.c`: `input_poll_key()`, `input_poll_raw()`, `input_flush()` read the
+  character and raw queues, so `SYS_READ`, `SYS_READ_RAW`, the crash screen
+  and the Safe Mode shell work with any keyboard Deflection has.
+- Safe Mode runs before USB is up, so in practice it reads the PS/2 keyboard.
+
+## Relevant files
+
+```
+kernel/input_event.h   input_event_t, key codes, event types, flags (shared with userland)
+kernel/input.c/h       the queues and their producers and consumers
+kernel/keyboard.c/h    PS/2 scan codes to key codes
+user/inputmon.c        prints events
+```

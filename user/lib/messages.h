@@ -110,6 +110,18 @@ typedef enum {
     /* cat (cat.c) */
     UMSG_CAT_CANNOT_OPEN,
 
+    /* inputmon (inputmon.c) */
+    UMSG_IM_BANNER,
+    UMSG_IM_KEY_DOWN,
+    UMSG_IM_KEY_UP,
+    UMSG_IM_MOVE,
+    UMSG_IM_BUTTON_DOWN,
+    UMSG_IM_BUTTON_UP,
+    UMSG_IM_UNKNOWN,
+    UMSG_IM_DEV,
+    UMSG_IM_MODS,
+    UMSG_IM_BYE,
+
     UMSG_COUNT
 } umsg_id_t;
 

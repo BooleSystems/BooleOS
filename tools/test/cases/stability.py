@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Release gate (stable only): a long stability run. 300 boots (RUNS= changes
-it), 4 VMs at a time, each to the FAT16 init line; any boot without the disk
-or with a timeout fails. The ATA probe bug fixed in 0.24.2 showed in about 1
-boot in 100; 300 boots is where 0 failures starts to mean something."""
+it), 4 VMs at a time, each to the shell prompt; every other boot also has the
+xHCI controller with a USB keyboard and mouse. Any boot without the disk, or
+that does not reach the prompt, fails. The ATA probe bug fixed in 0.24.2
+showed in about 1 boot in 100, and the first-switch preemption race fixed in
+0.26.0 (a triple fault right after "Shell started!") in about 1 in 200; 300
+boots is where 0 failures starts to mean something. Up to 0.25 the boots
+stopped at the FAT16 line, before the scheduler starts, which is why the race
+was only seen once a USB case booted to the prompt under load."""
 
 import os
 import shutil
@@ -32,12 +37,18 @@ def run(ctx):
                 idx = done[0]
             log = ""
             try:
-                with Vm(ctx.name, subdir="w%d" % w, keep_dir=False) as vm:
+                with Vm(ctx.name, subdir="w%d" % w, keep_dir=False, usb=(idx % 2 == 0)) as vm:
                     try:
                         m = vm.wait_serial(r"\[FAT16\] Initializing\.\.\. (OK|no FAT16 disk)", 60)
                         ok, why = m.group(1) == "OK", "no disk"
+                        if ok:
+                            vm.wait_serial(r"Shell started!", 30)
+                            try:
+                                vm.wait_prompt(15)
+                            except Timeout:
+                                ok, why = False, "no prompt after \"Shell started!\""
                     except Timeout:
-                        ok, why = False, "timeout before the FAT16 line"
+                        ok, why = False, "timeout before the FAT16 line or the shell"
                     log = vm.serial()
             except Exception as e:  # noqa: BLE001
                 ok, why = False, "%s: %s" % (type(e).__name__, e)

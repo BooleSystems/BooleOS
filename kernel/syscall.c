@@ -18,6 +18,8 @@
 #include "drivers/pci.h"
 #include "pipe.h"
 #include "net/icmp.h"
+#include "drivers/xhci.h"
+#include "input.h"
 #include <stdint.h>
 
 /* ── file descriptor table ─────────────────────────────────── */
@@ -984,6 +986,24 @@ static uint32_t sys_pageref(uint32_t uaddr) {
     return pmm_page_refcount(phys);
 }
 
+/* Phase 26: the next Deflection event. A program that reads events owns
+   the keyboard while it does, so the character queues are emptied each time:
+   otherwise every key it read would also reach the shell after it exits
+   (docs/input.md). */
+static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
+    process_t *cur = process_current();
+    if (!cur || !user_ptr_valid(cur, uev, sizeof(input_event_t))) return (uint32_t)-1;
+    if (flags & INPUT_EV_FLUSH) input_flush_events();
+    input_event_t ev;
+    while (!input_read_event(&ev)) {
+        if (!(flags & INPUT_EV_BLOCK)) return 0;
+        scheduler_sleep_current(1);
+    }
+    input_flush_text();
+    if (copy_to_user(cur, uev, &ev, sizeof ev) < 0) return (uint32_t)-1;
+    return 1;
+}
+
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     switch (num) {
         case SYS_WRITE:   return sys_write(arg1, (const char *)arg2, arg3);
@@ -1028,6 +1048,11 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_UNLINK:       return sys_unlink_rmdir((const char *)arg1, 0);
         case SYS_RMDIR:        return sys_unlink_rmdir((const char *)arg1, 1);
         case SYS_PING:         return (uint32_t)icmp_ping(arg1, (uint16_t)arg2, arg3);
+        case SYS_USB_LIST:
+            if (!xhci_ready()) { xhci_print_list(); return (uint32_t)-1; }
+            xhci_print_list();
+            return (uint32_t)xhci_device_count();
+        case SYS_INPUT_EVENT:  return sys_input_event(arg1, arg2);
         default:
             console_set_color(CONSOLE_YELLOW, CONSOLE_BLACK);
             console_puts(msg(MSG_SYS_UNKNOWN_SYSCALL));

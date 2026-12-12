@@ -1,46 +1,57 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-// booleos/kernel/keyboard.c
+// booleos/kernel/keyboard.c — PS/2 keyboard driver (scancode set 1).
+//
+// Since 26-F this driver only translates: each make/break code becomes a
+// BooleOS key event for Deflection (kernel/input.c), which builds the
+// character and raw queues programs read. The 0xE0 prefix marks the extended
+// keys (arrows, Home/End, right Ctrl/Alt); without it the keypad's navigation
+// keys give the same key codes, as with Num Lock off.
+
 #include "keyboard.h"
+#include "input.h"
 #include "idt.h"
 #include "pic.h"
 #include <stdint.h>
 
 #define KB_DATA_PORT 0x60
 
-static const char scancode_map[128] = {
-    0,    27,  '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-',  '=',
-    '\b', '\t','q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[',  ']',
-    '\n', 0,   'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`',
-    0,    '\\','z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0,    '*',
-    0,    ' ', 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,
+/* Set-1 make code -> key code, no prefix. */
+static const uint8_t g_plain[128] = {
+    [0x01] = KEY_ESC, [0x02] = KEY_1, [0x03] = KEY_2, [0x04] = KEY_3, [0x05] = KEY_4,
+    [0x06] = KEY_5, [0x07] = KEY_6, [0x08] = KEY_7, [0x09] = KEY_8, [0x0A] = KEY_9,
+    [0x0B] = KEY_0, [0x0C] = KEY_MINUS, [0x0D] = KEY_EQUAL, [0x0E] = KEY_BACKSPACE,
+    [0x0F] = KEY_TAB, [0x10] = KEY_Q, [0x11] = KEY_W, [0x12] = KEY_E, [0x13] = KEY_R,
+    [0x14] = KEY_T, [0x15] = KEY_Y, [0x16] = KEY_U, [0x17] = KEY_I, [0x18] = KEY_O,
+    [0x19] = KEY_P, [0x1A] = KEY_LEFTBRACKET, [0x1B] = KEY_RIGHTBRACKET,
+    [0x1C] = KEY_ENTER, [0x1D] = KEY_LEFTCTRL, [0x1E] = KEY_A, [0x1F] = KEY_S,
+    [0x20] = KEY_D, [0x21] = KEY_F, [0x22] = KEY_G, [0x23] = KEY_H, [0x24] = KEY_J,
+    [0x25] = KEY_K, [0x26] = KEY_L, [0x27] = KEY_SEMICOLON, [0x28] = KEY_APOSTROPHE,
+    [0x29] = KEY_GRAVE, [0x2A] = KEY_LEFTSHIFT, [0x2B] = KEY_BACKSLASH,
+    [0x2C] = KEY_Z, [0x2D] = KEY_X, [0x2E] = KEY_C, [0x2F] = KEY_V, [0x30] = KEY_B,
+    [0x31] = KEY_N, [0x32] = KEY_M, [0x33] = KEY_COMMA, [0x34] = KEY_DOT,
+    [0x35] = KEY_SLASH, [0x36] = KEY_RIGHTSHIFT, [0x37] = KEY_KPASTERISK,
+    [0x38] = KEY_LEFTALT, [0x39] = KEY_SPACE, [0x3A] = KEY_CAPSLOCK,
+    [0x3B] = KEY_F1, [0x3C] = KEY_F2, [0x3D] = KEY_F3, [0x3E] = KEY_F4,
+    [0x3F] = KEY_F5, [0x40] = KEY_F6, [0x41] = KEY_F7, [0x42] = KEY_F8,
+    [0x43] = KEY_F9, [0x44] = KEY_F10, [0x57] = KEY_F11, [0x58] = KEY_F12,
+    [0x47] = KEY_HOME, [0x48] = KEY_UP, [0x49] = KEY_PAGEUP, [0x4B] = KEY_LEFT,
+    [0x4D] = KEY_RIGHT, [0x4F] = KEY_END, [0x50] = KEY_DOWN, [0x51] = KEY_PAGEDOWN,
+    [0x52] = KEY_INSERT, [0x53] = KEY_DELETE,
 };
 
-/* Same layout as scancode_map, index-for-index, but with Shift held —
-   US QWERTY. Added because there was previously NO Shift handling at
-   all here (not a wrong entry in an existing shifted table — there
-   was no shifted table, and no Shift press/release tracking either),
-   which is why Shift+5 never produced '%' and Shift+\ (scancode
-   0x2B) never produced '|': every character always came from the
-   single unshifted table above, regardless of Shift. Keys with no
-   shifted variant (Enter, Backspace, Tab, Esc, space, the keypad '*')
-   keep the same character as the unshifted table. */
-static const char scancode_map_shift[128] = {
-    0,    27,  '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_',  '+',
-    '\b', '\t','Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{',  '}',
-    '\n', 0,   'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"',  '~',
-    0,    '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0,    '*',
-    0,    ' ', 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0,
-    0,    0,
-};
+/* After 0xE0. Only the codes that differ from the plain table. */
+static uint8_t extended(uint8_t make) {
+    switch (make) {
+    case 0x1C: return KEY_ENTER;      /* keypad Enter */
+    case 0x1D: return KEY_RIGHTCTRL;
+    case 0x35: return KEY_SLASH;      /* keypad / */
+    case 0x38: return KEY_RIGHTALT;
+    case 0x5B: return KEY_LEFTMETA;
+    case 0x5C: return KEY_RIGHTMETA;
+    case 0x2A: case 0x36: return KEY_NONE;   /* fake shifts around PrtSc */
+    default:   return g_plain[make];
+    }
+}
 
 static inline uint8_t inb(uint16_t port) {
     uint8_t ret;
@@ -48,103 +59,22 @@ static inline uint8_t inb(uint16_t port) {
     return ret;
 }
 
-#define KB_BUFFER_SIZE 256
-static char    kb_buffer[KB_BUFFER_SIZE];
-static uint8_t kb_head = 0;
-static uint8_t kb_tail = 0;
-
-/* raw scancode buffer: bit9=shift, bit8=ctrl, bits0-7=scancode */
-static uint16_t kb_raw_buf[KB_BUFFER_SIZE];
-static uint8_t  kb_raw_head = 0;
-static uint8_t  kb_raw_tail = 0;
-
-void keyboard_flush(void) {
-    kb_head = kb_tail = 0;
-    kb_raw_head = kb_raw_tail = 0;
-}
-
-static int ctrl_pressed  = 0;
-static int shift_pressed = 0;
+static int g_e0 = 0;
 
 static void keyboard_callback(uint32_t int_no) {
     (void)int_no;
-    uint8_t scancode = inb(KB_DATA_PORT);
+    uint8_t sc = inb(KB_DATA_PORT);
 
-    /* tracks left Ctrl (0x1D press, 0x9D release) */
-    if (scancode == 0x1D) { ctrl_pressed = 1; return; }
-    if (scancode == 0x9D) { ctrl_pressed = 0; return; }
+    if (sc == 0xE0) { g_e0 = 1; return; }
+    if (sc == 0xE1) { g_e0 = 0; return; }   /* Pause: not mapped */
 
-    /* tracks left/right Shift (0x2A/0x36 press, 0xAA/0xB6 release) */
-    if (scancode == 0x2A || scancode == 0x36) { shift_pressed = 1; return; }
-    if (scancode == 0xAA || scancode == 0xB6) { shift_pressed = 0; return; }
-
-    if (scancode & 0x80) return;  /* other key-releases */
-
-    char c;
-    if (ctrl_pressed && scancode == 0x2E) {
-        c = 0x03;  /* Ctrl+C */
-    } else {
-        c = shift_pressed ? scancode_map_shift[scancode & 0x7F]
-                           : scancode_map[scancode & 0x7F];
-        if (c == 0) c = 0;  /* unmapped key: only goes to raw */
-    }
-
-    /* raw: always pushed (keys with and without an ASCII mapping) */
-    uint16_t raw = (uint16_t)(scancode | (ctrl_pressed ? 0x100 : 0)
-                                       | (shift_pressed ? 0x200 : 0));
-    uint8_t rnext = (kb_raw_head + 1) % KB_BUFFER_SIZE;
-    if (rnext != kb_raw_tail) {
-        kb_raw_buf[kb_raw_head] = raw;
-        kb_raw_head = rnext;
-    }
-
-    /* ASCII: only pushed if it has a mapping */
-    if (c != 0) {
-        uint8_t next = (kb_head + 1) % KB_BUFFER_SIZE;
-        if (next != kb_tail) {
-            kb_buffer[kb_head] = c;
-            kb_head = next;
-        }
-    }
+    uint8_t make = sc & 0x7F;
+    uint8_t code = g_e0 ? extended(make) : g_plain[make];
+    g_e0 = 0;
+    input_key(INPUT_DEV_PS2_KBD, code, !(sc & 0x80));
 }
 
 void keyboard_init(void) {
     idt_register_handler(33, keyboard_callback);
     pic_unmask_irq(1);
-}
-
-/* Check with interrupts off, then "sti; hlt" as one statement: a key that
-   arrives between the check and the hlt wakes it (docs/scheduler.md,
-   "Idle loop"). */
-char keyboard_getchar(void) {
-    for (;;) {
-        __asm__ volatile ("cli" ::: "memory");
-        if (kb_head != kb_tail) break;
-        __asm__ volatile ("sti; hlt" ::: "memory");
-    }
-    __asm__ volatile ("sti" ::: "memory");
-    char c = kb_buffer[kb_tail];
-    kb_tail = (kb_tail + 1) % KB_BUFFER_SIZE;
-    return c;
-}
-
-/* Returns the next char from the buffer or -1 if empty (non-blocking). */
-int keyboard_getchar_nowait(void) {
-    if (kb_head == kb_tail)
-        return -1;
-    char c = kb_buffer[kb_tail];
-    kb_tail = (kb_tail + 1) % KB_BUFFER_SIZE;
-    return (int)(unsigned char)c;
-}
-
-int keyboard_haschar(void) {
-    return kb_head != kb_tail;
-}
-
-/* returns raw scancode (bit8=ctrl, bit9=shift) or -1 if the buffer is empty */
-int keyboard_raw_nowait(void) {
-    if (kb_raw_head == kb_raw_tail) return -1;
-    uint16_t raw = kb_raw_buf[kb_raw_tail];
-    kb_raw_tail = (kb_raw_tail + 1) % KB_BUFFER_SIZE;
-    return (int)(unsigned int)raw;
 }

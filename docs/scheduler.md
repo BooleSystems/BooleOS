@@ -6,6 +6,7 @@
 - Context switch in assembly (saves/restores callee-saved registers via ESP)
 - TSS configured for a per-process kernel stack (SS0:ESP0)
 - Processes that never call yield are preempted by the timer automatically
+- The timer preempts only when the tick interrupted the current process itself, that is, when `timer_callback()` runs on that process's kernel stack (`on_own_stack()` in `kernel/timer.c`). `scheduler_run_once()` sets the current process and `PROCESS_RUNNING` before `context_switch()` saves the scheduler's ESP, so a tick in between runs on the boot stack. Yielding from there used a scheduler ESP that was not saved yet, 0 on the very first switch, which ended in a triple fault right after "Shell started!" (fixed in 0.26.0). QEMU can deliver several late ticks in a row when the host is busy, which is how a whole time slice could pass in those few instructions.
 - Idle loop that halts only when nothing is READY (see "Idle loop" below)
 
 ## Idle loop: `cli`, check the queue, `sti; hlt`
@@ -43,7 +44,7 @@ process READY behind a halted CPU, and the loop also halted after running
 one process while others were READY. Every disk wait cost 1-2 ticks: ~11 000
 waits made the selftest take ~120 s headless. With the check it takes ~6 s
 (measured with `make test`, docs/testing.md). The same check-then-`hlt`
-window was closed in the Safe Mode `read_key()`s, `keyboard_getchar()` and
+window was closed in the Safe Mode `read_key()`s, the keyboard read (then `keyboard_getchar()`, gone since Phase 26) and
 `timer_sleep()`.
 
 ## Program execution and foreground control

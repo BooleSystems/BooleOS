@@ -106,8 +106,13 @@ def make_disk_template():
     return DISK_TEMPLATE
 
 
+# The console device the USB keyboard and mouse of Vm(usb=True) are bound to:
+# pass it as press(..., device=USB) to type on the USB keyboard.
+USB = "vga0"
+
+
 class Vm:
-    def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False):
+    def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -115,8 +120,13 @@ class Vm:
         default is QEMU's user-mode network, "user,id=n0". The network cases
         that inject frames pass a dgram backend (tools/test/netpkt.py).
         ahci: put the disk on an ICH9 AHCI controller (SATA) instead of the
-        IDE controller; the kernel then has no IDE disk (Phase 25)."""
+        IDE controller; the kernel then has no IDE disk (Phase 25).
+        usb: add an xHCI controller with a USB keyboard and a USB mouse on it
+        (Phase 26). press(..., device=USB) then types on the USB keyboard
+        only, press() without device still on the PS/2 keyboard, and
+        mouse_*() moves the USB mouse."""
         self.case = case
+        self.usb = usb
         self.ahci = ahci
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
@@ -177,6 +187,18 @@ class Vm:
                 "-netdev", self.netdev,
                 "-device", "e1000,netdev=n0",
                 "-object", "filter-dump,id=f0,netdev=n0,file=%s" % self.pcap_path]
+        if self.usb:
+            # The USB keyboard and mouse are bound to the VGA's console:
+            # QMP input-send-event with device="vga0" reaches only them,
+            # while send-key (no console) still reaches only the PS/2
+            # keyboard. input-send-event looks consoles up by device and
+            # QEMU 8.2 aborts on a text console, so the default vc monitor
+            # and parallel port (the only text consoles) are turned off.
+            args += ["-vga", "none", "-device", "VGA,id=vga0",
+                     "-monitor", "none", "-parallel", "none",
+                     "-device", "qemu-xhci,id=xhci",
+                     "-device", "usb-kbd,id=ukbd,bus=xhci.0,display=vga0",
+                     "-device", "usb-mouse,id=umouse,bus=xhci.0"]
         args += shlex.split(os.environ.get("QEMU_EXTRA", ""))
         self.cmdline = " ".join(shlex.quote(a) for a in args)
         self.t_start = time.monotonic()
@@ -443,30 +465,64 @@ class Vm:
 
     # ── keyboard ────────────────────────────────────────────────
 
-    def press(self, *keys, hold_ms=20):
-        """One chord of QMP qcodes, e.g. press("ctrl", "c")."""
-        self._qmp_cmd("send-key", keys=[{"type": "qcode", "data": k} for k in keys],
-                      **{"hold-time": hold_ms})
+    def press(self, *keys, hold_ms=20, device=None):
+        """One chord of QMP qcodes, e.g. press("ctrl", "c"). With device (a
+        QOM id such as "ukbd"), the keys go to that input device only, as
+        separate down and up events with hold_ms between them."""
+        if device is None:
+            self._qmp_cmd("send-key", keys=[{"type": "qcode", "data": k} for k in keys],
+                          **{"hold-time": hold_ms})
+            return
+        self.key_events(device, keys, True)
+        time.sleep(hold_ms / 1000.0)
+        self.key_events(device, list(reversed(keys)), False)
+        # the USB keyboard reports at its polling interval: give it time to
+        # see the release before the next chord
+        time.sleep(0.03)
 
-    def type_text(self, text):
+    def key_events(self, device, keys, down):
+        self._qmp_cmd("input-send-event", device=device, events=[
+            {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": k}}}
+            for k in keys])
+
+    def mouse_move(self, dx, dy):
+        # usb-mouse has no display property in QEMU 8.2, so mouse events are
+        # sent unbound; QEMU gives them to the most recently activated
+        # pointer, which is the USB mouse once the guest has set it up.
+        self._qmp_cmd("input-send-event", events=[
+            {"type": "rel", "data": {"axis": "x", "value": dx}},
+            {"type": "rel", "data": {"axis": "y", "value": dy}}])
+
+    def mouse_button(self, button, down):
+        self._qmp_cmd("input-send-event", events=[
+            {"type": "btn", "data": {"down": down, "button": button}}])
+
+    def type_text(self, text, device=None):
         for ch in text:
             if ch not in _KEYS:
                 raise ValueError("type_text: no qcode for %r" % ch)
             shift, q = _KEYS[ch]
-            self.press(*(["shift", q] if shift else [q]))
+            self.press(*(["shift", q] if shift else [q]), device=device)
 
-    def type_line(self, text, echo_timeout=10):
+    def type_line(self, text, echo_timeout=10, device=None):
         """Type `text`, wait for the shell to echo it back (backpressure: the
         keyboard buffer is never flooded), then press Enter."""
-        self.type_text(text)
+        self.type_text(text, device=device)
         if text:
             self.wait_serial(re.escape(text), echo_timeout)
-        self.press("ret")
+        self.press("ret", device=device)
 
     def command(self, text, timeout=30):
         """Type a shell command and wait for the next prompt. Returns the
         serial output between the echoed command and that prompt."""
         self.type_line(text)
+        start = self.cursor
+        m = self.wait_prompt(timeout)
+        return self.serial()[start:m.start()]
+
+    def command_on(self, device, text, timeout=30):
+        """command(), typed on the keyboard bound to `device` (USB)."""
+        self.type_line(text, device=device)
         start = self.cursor
         m = self.wait_prompt(timeout)
         return self.serial()[start:m.start()]

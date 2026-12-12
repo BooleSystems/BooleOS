@@ -22,6 +22,26 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.26.0] - 2026-12-12 - Phase 26: USB HID via xHCI
+
+BooleOS now drives a USB keyboard and mouse through an xHCI controller, and every input device feeds one event queue that programs can read.
+
+### Added
+- **USB keyboard and mouse through xHCI (Phase 26-A to 26-E).** `kernel/drivers/xhci.c`: finds the controller by PCI class, takes it from the BIOS, resets it, sets up the command ring, the event ring and the device context array (static memory below 8 MB), resets the root hub ports with a device, and enumerates each one (Enable Slot, Address Device, descriptors, SET_CONFIGURATION, and for a HID boot keyboard or mouse SET_PROTOCOL, SET_IDLE and Configure Endpoint for its interrupt endpoint). After the boot enumeration the event ring is drained from the timer interrupt. `kernel/drivers/usb_hid.c` turns boot reports into input events, with host-side key repeat (500 ms, then every 40 ms). No hotplug, hubs or interrupts yet; Safe Mode stays PS/2 only. Details in `docs/usb.md`.
+- **Deflection, one input queue for every device (Phase 26-F).** `kernel/input.c` with `input_event_t` and BooleOS key codes in `kernel/input_event.h`. The PS/2 driver and the USB HID driver push key, move and button events; `SYS_READ`, `SYS_READ_RAW` (the editor), the crash screen and Safe Mode read from it, so a USB keyboard works everywhere the PS/2 one did. Details in `docs/input.md`.
+- `SYS_USB_LIST` (38) with shell command `lsusb`, and `SYS_INPUT_EVENT` (39) with the program `inputmon`, which prints events until Esc. libnos wrappers `nos_usb_list()` and `nos_input_event()`.
+- Test case `usb_hid`: boots with `qemu-xhci`, `usb-kbd` and `usb-mouse`; checks enumeration, `lsusb`, a shell command typed on the USB keyboard, device ids in `inputmon`, key repeat, mouse movement and a click, and that keys read by `inputmon` do not reach the shell. `Vm(usb=True)`, `press(..., device=USB)` and `mouse_move()`/`mouse_button()` in the test driver.
+- `pci_find_class()` in `kernel/drivers/pci.c`.
+
+### Changed
+- `kernel/keyboard.c` no longer keeps a character buffer: it translates scan codes to key codes and pushes them to the input queue.
+- `kernel/version.h` is `0.26.0`, phase 26.
+- `tools/prev/` holds the v0.25.0 snapshot (kernel and ramfs built from the `v0.25.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.25.0.
+- The `stability` case of the release gate boots each VM to the shell prompt, not only to the FAT16 line, and every other boot has the USB controller, keyboard and mouse.
+
+### Fixed
+- **Triple fault right after "Shell started!", about 1 boot in 200 under load.** `scheduler_run_once()` marks a process current and running a few instructions before `context_switch()` saves the scheduler's stack pointer. A timer tick in that gap that found the time slice used up switched back to the scheduler through a stack pointer that was not saved yet (0 on the first switch). The slice can look used up there because QEMU delivers late ticks in a burst when the host is busy. The timer now preempts a process only when the tick interrupted that process, which means the handler runs on the process's own kernel stack. Found by the release gate (`usb_hid` hung once); a build that holds the gap open for 12 ticks hung on every boot before the fix and boots after it. Details in `docs/scheduler.md`.
+
 ## [0.25.0] - 2026-12-12 - Phase 25: AHCI disk driver
 
 BooleOS can now use a SATA disk behind an AHCI controller. The release also adds the checks that a `stable` release has to pass, a new license for the code from this version on, and a longer roadmap.

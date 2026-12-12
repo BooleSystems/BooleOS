@@ -170,6 +170,22 @@ int pci_find_device(uint16_t vendor_id, uint16_t device_id,
     return 0;
 }
 
+/* Same, by class/subclass/programming interface (e.g. 0x0C/0x03/0x30 for an
+   xHCI controller): the first match in bus order. */
+int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
+                   uint8_t *bus, uint8_t *device, uint8_t *function) {
+    for (uint32_t i = 0; i < g_device_count; i++) {
+        const pci_device_t *d = &g_devices[i];
+        if (d->class_code == class_code && d->subclass == subclass && d->prog_if == prog_if) {
+            if (bus)      *bus      = d->bus;
+            if (device)   *device   = d->device;
+            if (function) *function = d->function;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Returns the count from the last pci_scan_bus() call, without
    rescanning — the numeric counterpart to pci_print_list()'s VGA
    dump, so a caller (e.g. SYS_PCI_LIST) can check "found anything?"

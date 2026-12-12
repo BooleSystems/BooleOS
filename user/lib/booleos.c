@@ -261,6 +261,20 @@ int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks) {
     return ret;
 }
 
+int nos_usb_list(void) {
+    int ret;
+    __asm__ volatile ("int $0x80"
+        : "=a"(ret) : "0"(SYS_USB_LIST) : "memory");
+    return ret;
+}
+
+int nos_input_event(input_event_t *ev, unsigned flags) {
+    int ret;
+    __asm__ volatile ("int $0x80"
+        : "=a"(ret) : "0"(SYS_INPUT_EVENT), "b"(ev), "c"(flags) : "memory");
+    return ret;
+}
+
 int nos_reboot(void) {
     int ret;
     __asm__ volatile ("int $0x80"
