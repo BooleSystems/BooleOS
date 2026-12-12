@@ -40,7 +40,7 @@ since 0.29: see [Errors](#errors).
 | 13 | `SYS_READ_RAW` | 0.10 | testing | `read_raw() → scancode\|(ctrl<<8)\|(shift<<9)` (blocking, no echo; the Shift bit exists because the kernel consumes the Shift make/break scancodes itself) |
 | 14 | `SYS_GOTOXY` | 0.10 | testing | `gotoxy(col, row) → 0` |
 | 15 | `SYS_CLEAR` | 0.10 | testing | `clear() → 0` |
-| 16 | `SYS_GETARG` | 0.10 | testing | `getarg(buf, len) → bytes or -1` (argument passed by `SYS_EXEC`) |
+| 16 | `SYS_GETARG` | 0.10 | testing | `getarg(buf, len) → bytes or -1` (argument passed by `SYS_EXEC`; since 0.31 each process keeps its own copy, and the same string is also split into `argv`, docs/sdk.md "Starting a program") |
 | 17 | `SYS_KBD_FLUSH` | 0.10 | testing | `kbd_flush() → 0` (flushes keyboard buffers) |
 | 18 | `SYS_SETCOLOR` | 0.10 | testing | `set_color(fg, bg) → 0` |
 | 19 | `SYS_SET_RAW_MODE` | 0.10 | testing | `set_raw_mode(1/0) → 0` (turns off `SYS_READ` echo) |
@@ -69,6 +69,7 @@ since 0.29: see [Errors](#errors).
 | 42 | `SYS_FB_BLIT` | 0.28 | testing | `fb_blit(rect, pixels) → 0 or -1` (copies `rect.w` x `rect.h` pixels in `0x00RRGGBB` from `pixels` to (`rect.x`, `rect.y`), clipped to the screen; `rect.pitch` is the source row length in pixels, 0 repeats the first row (a fill). `rect.reserved` must be 0. Only while the caller has the screen; -1 otherwise, on a nonzero `reserved` or on a bad pointer. libnos wrapper `nos_fb_blit()`) |
 | 43 | `SYS_CLOCK` | 0.29 | testing | `clock(which, ns) → 0 or error` (writes a time in nanoseconds into the `uint64_t` at `ns`. `which` is `NOS_CLOCK_MONOTONIC` (0), the time since boot, which never goes back, or `NOS_CLOCK_REALTIME` (1), the wall clock, which returns `-ENODEV` until there is an RTC driver. Any other `which` is `-EINVAL`, a bad `ns` is `-EFAULT`. The monotonic clock moves in whole timer ticks, 10 ms today; a program reads nanoseconds and never needs to know the tick length ([compatibility.md](compatibility.md) R4). `kernel/clock_ping.h`; libnos wrapper `nos_clock()`) |
 | 44 | `SYS_ICMP_ECHO` | 0.29 | testing | `icmp_echo(req) → 0 or error` (`SYS_PING` with milliseconds in, nanoseconds out and a size field. `req` is a `nos_echo_t` from `kernel/clock_ping.h`: the caller sets `size` to `sizeof(nos_echo_t)` (24), `ip` (host order), `seq` (0 to 65535) and `timeout_ms` (0 means 1000, capped at 10000); on success the kernel writes the round trip into `rtt_ns`, in whole timer ticks. Errors: `-EINVAL` for another `size` or a `seq` above 65535, `-EFAULT`, `-ENODEV` no network card, `-EHOSTUNREACH` the next hop did not answer ARP, `-ETIMEDOUT`, `-EBUSY` another ping is in flight, `-EIO` the card did not take the frame. libnos wrapper `nos_icmp_echo()`) |
+| 45 | `SYS_SEEK` | 0.31 | testing | `seek(fd, offset, whence) → 0 or error` (moves the position of an open file. `offset` points at an `int64_t`: the kernel reads the request from it and writes the new position back. `whence` is `NOS_SEEK_SET`, `NOS_SEEK_CUR` or `NOS_SEEK_END` from `kernel/file_seek.h`. The new position must be between 0 and the file's size: seeking past the end is refused (`-EINVAL`) rather than leaving a hole FAT16 does not support here. A `fork()` child has its own copy of each fd, so their positions move separately. Errors: `-EBADF`, `-EFAULT`, `-EINVAL` (bad `whence` or position), `-ESPIPE` (a pipe, or fd 0/1/2 when not redirected to a file). libnos wrapper `nos_seek()`; the DOOM port reads its WAD with it) |
 
 > `SYS_READ` is polymorphic: fd=0 reads from the keyboard (blocking, with echo and backspace) unless redirected (`stdin_redirect`, see `docs/pipes.md`); fd≥3 reads from a file or pipe opened via `SYS_OPEN`/`SYS_CREATE`/`SYS_PIPE`, advances the position (files only — a pipe has no seekable position), and returns 0 on EOF.
 
@@ -115,6 +116,7 @@ one that compares with `== -1` no longer sees most errors.
 | `NOS_EINVAL` | 22 | a bad argument: unknown flag bits, a reserved field that is not 0, a bad size |
 | `NOS_EMFILE` | 24 | the process has no free file descriptor |
 | `NOS_ENOSPC` | 28 | the disk or the root directory is full |
+| `NOS_ESPIPE` | 29 | the fd has no position: a pipe, the keyboard or the screen (`SYS_SEEK`) |
 | `NOS_ERANGE` | 34 | the buffer is too small (`SYS_GETCWD`) |
 | `NOS_ENOSYS` | 38 | no such system call |
 | `NOS_ENOTEMPTY` | 39 | the directory is not empty |
@@ -139,6 +141,7 @@ kernel/
   syscall.c/h         Syscall dispatcher
   nos_errno.h         Error codes (Phase 29)
   clock_ping.h        nos_echo_t and the clock ids (Phase 29)
+  file_seek.h         NOS_SEEK_SET/CUR/END (Phase 31)
 ```
 
 > Whenever this table is updated, `kernel/syscall.h` (the `#define SYS_*` values) is the single source of truth — confirm every number here against it (see CLAUDE.md, "End-of-phase conventions (syscall numbers)").

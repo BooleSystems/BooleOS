@@ -66,7 +66,9 @@ int  vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len);
 /* Whole-file replace (FAT16 only): the file's entire content becomes
    exactly buf[0..len) — the old chain is freed first, len == 0
    truncates. This is what SYS_WRITE_FILE ("save the buffer") needs; it
-   is NOT a stream write. Ignores and does not update fd->pos. Returns 0
+   is NOT a stream write. It leaves fd->pos where it was (clamped to the new
+   size) and refreshes fd->first/fd->size, so the same fd can keep reading
+   or writing the new content (since 0.31). Returns 0
    on success, -1 on error or a non-FAT16 fd. */
 int  vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len);
 

@@ -74,7 +74,7 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **28-C** | Portability groundwork for programs, the ABI note, the Super key and the boot menu | ✅ Done | CHANGELOG `[0.28.0]`, `docs/compatibility.md`, `docs/input.md`, `docs/safemode.md` |
 | **29** | Syscall deprecation/compatibility strategy | ✅ Done | CHANGELOG `[0.29.0]`, `docs/syscalls.md`, `docs/compatibility.md` |
 | **30** | Second pass of audit fixes | ✅ Done | CHANGELOG `[0.30.0]`, `docs/scheduler.md`, `docs/filesystem.md`, `docs/compatibility.md` |
-| **31** | General polish | 🔜 Planned | below |
+| **31** | General polish | ✅ Done | CHANGELOG `[0.31.0]`, `docs/sdk.md`, `docs/shell.md`, `docs/input.md` |
 | **32** | FAT32 (FAT16 keeps working) + an installer that puts the system on a disk | 🔜 Planned | below |
 | **32-A** | FAT32 driver next to FAT16 (format detected at mount) | 🔜 Planned | below |
 | **32-B** | Installer: copy the system to a disk and boot from it | 🔜 Planned | below |
@@ -107,7 +107,7 @@ Done; see the table above, CHANGELOG `[0.18.0]`, `docs/hal.md` and `docs/safemod
 Done; see the table above, CHANGELOG `[0.19.0]` and `docs/sdk.md`. `exec()` finds programs with `vfs_open()` (ramfs, then FAT16) — no second lookup — the ELF loader validates the file against its real size, libnos has a minimal `printf` family, and `sdk/` plus `docs/sdk.md` let someone write, build and run a program without rebuilding the ISO. Carried over, not done in this phase:
 
 - Programs on FAT16 are limited to 192 KB and are read whole into a fixed 256 KB heap that cannot grow once processes exist (`PROGRESS.md`, "Known technical debt"). Phase 23 did not fix the underlying heap/identity-map design, so this limit is still there and that work is Phase 27; a program bigger than that, such as the DOOM engine of Phase 34, needs it first.
-- `run` passes no arguments to a program (`nos_exec()` can); there is no `argc`/`argv` convention yet.
+- `run` passes no arguments to a program (`nos_exec()` can); there is no `argc`/`argv` convention yet. Done in 0.31 (Phase 31, docs/sdk.md "Starting a program").
 - The printf family has no floating point, no 64-bit integers and no `#` flag.
 
 ### Phase 20 — Crash handler leads into Safe Mode (closed in 0.20.0)
@@ -198,7 +198,9 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 - Machine assumptions in the kernel ([compatibility.md](docs/compatibility.md) R8): the page size from one `arch/` constant, memory barrier helpers (`cpu_wmb()`/`cpu_rmb()`/`cpu_mb()`) on the AHCI, xHCI and e1000 rings, a `uaddr_t` type for user addresses in the syscall handlers, byte-wise helpers for unaligned data in packets and disk structures; then the portable kernel files join the x86-64 build of `portable_build` (R9)
 - **Done in 0.30** (CHANGELOG `[0.30.0]`): a fault in a user program (divide error, bad address, protection fault) ends only that program, with a `[FAULT]` line, and the boot shell still takes the crash pipeline so `crash` keeps working ([scheduler.md](docs/scheduler.md)); every public FAT16 call runs whole under one sleeping, recursive lock, released if its owner dies ([filesystem.md](docs/filesystem.md)); R8 in the kernel as listed above, and every kernel C file passes the 64-bit checks of `portable_build`. Selftest 44 and 45 cover the first two. Unaligned data needed no new helpers: the network code already reads headers byte-wise and the disk and ELF structures are `packed`; the ramfs count is now read byte by byte.
 
-### Phase 31 — General polish
+### Phase 31 — General polish (closed in 0.31.0)
+
+Done in 0.31.0, except the Windows test of `docs/setup.md` (last item), which is carried over again: there is still no Windows machine to run it on. Added on the owner's request: a PS/2 mouse driver, for v86 (the site's Try It), which has no USB.
 
 - **Goal:** final UX/consistency review before the v1.0 milestone, not a new feature.
 - **Depends on:** makes the most sense with the command/error surface already mature (hence it sits near the end).
@@ -210,7 +212,7 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 - Stress test with a huge command line / many spaces
 - Measure boot time as a reference for future performance
 - Re-read the README with "a stranger's eyes" before the release
-- Multiple commands per line with `;` (low priority, optional)
+- Multiple commands per line with `;` (low priority, optional). Done in 0.31.
 - Actually test `docs/setup.md` on Windows (not blocking; no environment was available when this was written — carried over from Phase 17; macOS is out of scope)
 
 ### Phase 32 — FAT32 and an installer

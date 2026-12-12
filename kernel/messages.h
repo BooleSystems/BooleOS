@@ -368,6 +368,12 @@ typedef enum {
 
     // PS/2 bytes left from before the kernel (0.30, kernel/keyboard.c)
     MSG_KB_DROPPED,
+    // Boot time (Phase 31)
+    MSG_BOOT_READY_IN,
+    MSG_BOOT_READY_MS,
+    MSG_TAG_MOUSE,
+    MSG_BOOT_MOUSE_INIT,
+    MSG_BOOT_MOUSE_NONE,
 
     MSG_COUNT
 } msg_id_t;

@@ -24,7 +24,7 @@ order. Blank output lines are ignored.
   (CLAUDE.md, release checklist; `release_checklist` fails without them).
   That is the program ABI of `kernel/abi_note.h`, not the release number:
   it moves only when a system call changes, so `0.30/ABICHECK.out` says ABI
-  0.29.
+  0.29, and `0.31/ABICHECK.out` says 0.31 (`SYS_SEEK` was added).
 
 Before 1.0 the interface may still change on purpose. When it does, a stored
 `.out` is updated in the same commit, with a line in CHANGELOG.md that says

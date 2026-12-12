@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/process.c
 #include "process.h"
+#include "syscall.h"
 #include "fs/fat16.h"
 #include "hal.h"
 #include "messages.h"
@@ -119,6 +120,13 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     p->cwd_cluster = cwd_cluster;
     p->stdin_redirect  = -1;
     p->stdout_redirect = -1;
+    arch_fpu_fresh(p->fpu);              /* a new program starts with a clean unit (R11) */
+    {
+        const char *a = syscall_exec_arg();  /* this program's own copy (Phase 31) */
+        uint32_t n = 0;
+        while (a && a[n] && n < PROCESS_ARG_MAX - 1) { p->exec_arg[n] = a[n]; n++; }
+        p->exec_arg[n] = '\0';
+    }
     {
         process_t *creator = start_blocked ? process_current() : 0;
         p->reserved_by = creator ? creator->pid : 0;
@@ -197,6 +205,10 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
     child->kbuf[0] = 0;
     child->kbuf[1] = 0;
     child->focus_group = parent->focus_group;
+    /* The parent is the process running this syscall, so its live registers
+       are in the unit, not in parent->fpu: save them straight into the child. */
+    arch_fpu_save(child->fpu);
+    for (uint32_t i = 0; i < PROCESS_ARG_MAX; i++) child->exec_arg[i] = parent->exec_arg[i];
     child->reserved_by = 0;   /* a fork() child is made READY right here, never reserved */
     /* per-syscall-in-progress state, not identity — never inherited */
     child->waiting_for_pid = 0;

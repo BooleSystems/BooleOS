@@ -4,7 +4,7 @@
 // Drivers call input_key()/input_move()/input_button() with BooleOS key codes
 // (input_event.h); everything that reads input (SYS_READ, SYS_READ_RAW,
 // SYS_INPUT_EVENT, Safe Mode) reads from here. The producers run in interrupt
-// context (IRQ1 for PS/2, the timer IRQ for USB), never nested, so the queues
+// context (IRQ1 and IRQ12 for PS/2, the timer IRQ for USB), never nested, so the queues
 // have one writer at a time. See docs/input.md.
 
 #ifndef INPUT_H
@@ -14,6 +14,7 @@
 #include "input_event.h"
 
 #define INPUT_DEV_PS2_KBD  1u    /* fixed id of the PS/2 keyboard */
+#define INPUT_DEV_PS2_MOUSE 2u   /* fixed id of the PS/2 mouse (0.31) */
 #define INPUT_DEV_USB_BASE 16u   /* USB devices: 16 + xHCI slot id */
 
 /* Producers (driver side). */

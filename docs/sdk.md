@@ -23,12 +23,40 @@ void _start(void) {
 
 The rules:
 
-- The entry point is **`_start`**. There is no `main()`, no `argc`/`argv` and no C runtime.
+- The entry point is **`_start`**. There is no `main()` and no C runtime. From 0.31 `_start` can take `int argc, char **argv, char **envp` (see "Starting a program" below); `void _start(void)` keeps working.
 - There is **no libc**. Use the small library that ships with the system (below): system-call wrappers (`nos_*`), the usual string/memory functions and a minimal `printf`.
 - The program **must end with `nos_exit()`**: `_start` has nowhere to return to.
 - No dynamic memory: there is no `malloc()`. Use fixed-size arrays (globals or locals). The stack is small (8 KB), so keep big buffers `static`.
 - Programs are 32-bit x86 ELF executables linked at `0x01000000`; the `sdk/Makefile` produces exactly that, so you never deal with the format yourself.
 - Every program built with libnos carries a small note with the BooleOS ABI version it was built for (since 0.28, `kernel/abi_note.h`). You do nothing for it: linking libnos adds it. A program built for a newer BooleOS is refused with "needs BooleOS X.Y or later"; from 1.0, a program built before 1.0 is refused with "recompile it" (docs/compatibility.md R10).
+
+## Starting a program
+
+From 0.31 (Phase 31, [compatibility.md](compatibility.md) R11) a program
+starts in a defined state, and nothing else about it is promised:
+
+- The kernel lays out the stack as if `_start(int argc, char **argv, char **envp)`
+  had been called: `esp` points at a return address of 0, then `argc`, `argv`
+  and `envp`, with `esp + 4` on a 16-byte boundary. `argv[0]` is the name the
+  program was started by. The argument string given to `nos_exec()` is split
+  at spaces and tabs, with no quoting, into `argv[1]` and on; at most 32
+  arguments. `argv[argc]` is `NULL`. There is no environment yet: `envp[0]`
+  is `NULL`.
+- `nos_getarg()` still returns the whole argument string, unsplit. Each
+  program has its own copy, so asking late no longer risks getting the
+  argument of a program started after it.
+- EFLAGS has only the interrupt flag set (the direction flag is clear), and
+  `eax`, `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp` are zero.
+- The x87 unit is in its `fninit` state and MXCSR is 0x1F80 (all SSE
+  exceptions masked, round to nearest). Each program has its own floating
+  point registers ([scheduler.md](scheduler.md) "Floating point").
+
+```c
+void _start(int argc, char **argv, char **envp) {
+    for (int i = 0; i < argc; i++) printf("argv[%d] = %s\n", i, argv[i]);
+    nos_exit(0);
+}
+```
 
 ## Build it
 
@@ -121,7 +149,7 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 **Errors:** a call that fails returns a negative code from `nos_errno.h` (`-NOS_ENOENT`, `-NOS_EBADF`, ...), listed in [syscalls.md](syscalls.md#errors). Test with `< 0`, not `== -1`.
 
-**64-bit math:** programs link libgcc (`-lgcc`, last on the link line, as `sdk/Makefile` does), so dividing a `uint64_t`, like the nanoseconds from `nos_clock()`, works. Floating point does not: the SDK builds with `-mno-80387` ([compatibility.md](compatibility.md) R11).
+**64-bit math:** programs link libgcc (`-lgcc`, last on the link line, as `sdk/Makefile` does), so dividing a `uint64_t`, like the nanoseconds from `nos_clock()`, works. Floating point works from 0.31: `float` and `double` use the x87 unit by default, and the kernel saves it per process. Add `-msse2 -mfpmath=sse` to use SSE instead, on CPUs that have it ([compatibility.md](compatibility.md) R11). `printf` still has no `%f`.
 
 **Screen (framebuffer, 0.28+):** `nos_fb_info(&info)`, `nos_fb_take(1)` / `nos_fb_take(0)`, `nos_fb_blit(&rect, pixels)`. See [graphics.md](graphics.md).
 

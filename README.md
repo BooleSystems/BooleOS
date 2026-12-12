@@ -9,12 +9,14 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.30.0 - Phase 30: Second pass of audit fixes
+ BooleOS v0.31.0 - Phase 31: General polish
 ```
 
 ## Overview
 
-BooleOS is an experimental x86 OS written from scratch in C99 and NASM assembly. It boots via GRUB (Multiboot2), runs kernel and user processes with memory isolation, handles syscalls from ring 3 via `int 0x80`, and loads user programs from a flat ramfs image passed as a GRUB module.
+BooleOS is an experimental x86 OS written from scratch in C99 and NASM assembly. It boots via GRUB (Multiboot2), runs user programs in ring 3 with their own address spaces, preempts them on a timer, and gives them a disk (FAT16 on IDE or SATA), pipes, a network card (e1000, ping), USB keyboard and mouse, a framebuffer console and Raster, a small graphical launcher. Programs are loaded from the ramfs built into the ISO or from the disk, and call the kernel through `int 0x80`.
+
+**Try it without compiling anything:** download the zip from a [release](https://github.com/BooleSystems/BooleOS/releases) and follow [docs/quickstart.md](docs/quickstart.md). It boots in QEMU in a few seconds; `help` in the shell lists the commands.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md) for planned future phases.
 
@@ -53,8 +55,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **28** | Framebuffer and a first GUI: Cathode, a framebuffer console that draws the 80x25 console with BooleOS's own font and the VGA palette (`kernel/drivers/cathode.c`); Raster, a launcher with tiles from `raster.apps` and `/apps.txt`, keys and the USB mouse, pages when the tiles do not fit; the default GRUB entry opens Raster, the Super key opens it over any program, and the menu has GUI debug (nightly builds), text mode and Safe Mode, whose Reboot submenu can ask for one GUI debug boot; `SYS_FB_INFO`, `SYS_FB_TAKE`, `SYS_FB_BLIT`; portability rules for programs (libnos only, fixed ABI structures checked at compile time, machine code only in `arch/`, an x86-64 build of libnos and every program in CI) and an ABI note in every program; selftest at 42 tests; new cases `framebuffer`, `raster`, `super_key`, `boot_menu`, `abi_note` and `portable_build`; CI runs the cases as three parallel jobs ([docs/graphics.md](docs/graphics.md), [docs/input.md](docs/input.md), [docs/compatibility.md](docs/compatibility.md)) | ✅ Done |
 | **29** | Syscall compatibility: named error codes with Linux's numbers in every call (`kernel/nos_errno.h`); `SYS_CLOCK` (64-bit nanoseconds since boot) and `SYS_ICMP_ECHO` replace `SYS_UPTIME` and `SYS_PING`, which are obsolete until 1.0; every flag, mode, color and clock id checked; *since*/*status* for every call in `docs/syscalls.md`; the `compat` case, which runs programs of earlier releases on each new kernel, and `abicheck`, which every release stores; app directories `NAME.APP` with one ELF per architecture (`tools/mkapp.py`); selftest at 43 tests ([docs/syscalls.md](docs/syscalls.md), [docs/compatibility.md](docs/compatibility.md), [docs/sdk.md](docs/sdk.md)) | ✅ Done |
 | **30** | Second pass of audit fixes: a crash in a program ends only that program, with a `[FAULT]` line, while the boot shell still takes the crash path into Safe Mode; FAT16 runs each operation whole under one sleeping, recursive lock, which closes the directory-sector race known since 0.22; the kernel's machine assumptions (page size, memory barriers on device rings, `uaddr_t` for user addresses) are explicit and every kernel C file passes the 64-bit checks of `portable_build`; a key pressed during the boot no longer leaves the PS/2 keyboard dead; selftest at 45 tests, new case `kbd_early` ([docs/scheduler.md](docs/scheduler.md), [docs/filesystem.md](docs/filesystem.md), [docs/compatibility.md](docs/compatibility.md)) | ✅ Done |
+| **31** | General polish: floating point for programs (x87, and SSE where the CPU has it, saved per process); a program starts with zeroed registers and EFLAGS 0x202 and gets `argc`, `argv` and an empty `envp`; `SYS_SEEK` and `nos_seek()`; the shell commands `rm`, `rmdir`, `cp` and `mv`, several commands on one line with `;`, and error messages in one plain sentence; the boot time on serial; a PS/2 mouse driver next to the USB one; `exec()` no longer loses the pid of a program that exits at once; selftest at 48 tests, new cases `shell_files` and `ps2_mouse` ([docs/sdk.md](docs/sdk.md), [docs/shell.md](docs/shell.md), [docs/input.md](docs/input.md), [docs/scheduler.md](docs/scheduler.md)) | ✅ Done |
 
-For planned Phases 31–34, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 32–34, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 
@@ -108,6 +111,7 @@ arch/x86/             everything specific to x86 32-bit (Phase 27-B, see docs/ar
   boot_info.c         Multiboot2 side of the HAL's boot information
   multiboot2.h        Multiboot2 tag parser
   cpu.c               cpu_force_reset()
+  fpu.c               x87/SSE state per process (fxsave/fxrstor), docs/scheduler.md
 include/arch/         architecture-neutral interfaces: cpu.h, io.h, interrupts.h, timer.h, context.h
 kernel/
   main.c              kmain: initialization and the scheduler loop
@@ -127,7 +131,7 @@ kernel/
   messages.c/h        msg(ID): central table of kernel output text — see docs/hal.md
   pipe.c/h            Inter-process pipes (fixed pool)
   process.c/h         Process table + process_fork()
-  scheduler.c/h       Cooperative round-robin
+  scheduler.c/h       Round-robin scheduler, preempted by the timer (IRQ0)
   syscall.c/h         Syscall dispatcher
   ramfs.c/h           Flat ramfs (find by name)
   elf.c/h             ELF32 loader
@@ -142,6 +146,7 @@ kernel/
     e1000.c/h         Intel e1000 NIC: MMIO, RX/TX rings, polling — see docs/network.md
     xhci.c/h          xHCI USB controller: enumeration, event ring polled from the timer — see docs/usb.md
     usb_hid.c/h       USB boot keyboard and mouse reports to input events
+    ps2_mouse.c/h     PS/2 mouse on the i8042 second port, IRQ 12 — see docs/input.md
   net/
     net.c/h           addressing, checksum, net_service() (runs from the idle loop)
     arp.c/h           ARP cache, who-has, responder
@@ -161,7 +166,7 @@ user/
   lib/booleos.c/h      Syscall wrapper library (libnos, "nos_*") — one thin wrapper per syscall, see docs/kernel.md
   init.c              simple user process: nos_write + nos_exit
   spintest.c          process without yield: validates IRQ0 preemption
-  shell.c             interactive shell: help/uname/fetch/ps/mem/ls/touch/mkdir/cd/pwd/echo/kill/run/edit/cat/ping/redirects/reboot/shutdown/clear/exit
+  shell.c             interactive shell (commands, pipes, redirection, `;`): see docs/shell.md
   edit.c              text editor: opens/creates/saves files on FAT16
   cat.c               prints a file, or copies stdin to stdout (pipe sink)
   inputmon.c          prints keyboard and mouse events until Esc (docs/input.md)
@@ -171,7 +176,7 @@ user/
   forktest.c          calls fork(), prints the parent/child paths and PIDs
   selftest.c          automated regression suite ("run selftest") — see docs/testing.md
   link.ld             user linker script (entry @ 0x01000000)
-  Makefile            builds lib/booleos.o and links init.elf, spintest.elf, shell.elf, edit.elf, forktest.elf, selftest.elf, and cat.elf against it
+  Makefile            builds libnos and links every program above against it
 tools/
   make_release.sh     builds the release zip (ISO + clean disk + README.txt) for `make test-stable` and the GitHub Release
   release_readme.txt  README.txt of the release zip (template)
@@ -199,7 +204,7 @@ make disk     # forces creation of build/disk.img on its own
 make run      # launches in QEMU with the disk attached (-drive ...,if=ide); keeps -no-reboot (post-mortem state on a triple fault)
 make run-reboot-test   # same, but without -no-reboot, so the shell's `reboot` really restarts the guest
 make run-net    # `make run` plus an explicit e1000 on a user-mode backend and a packet dump in build/net.pcap
-make test       # headless QEMU test harness (19 cases), builds into build-test/ and never touches build/ (docs/testing.md)
+make test       # headless QEMU test harness (every case in tools/test/cases/), builds into build-test/ and never touches build/ (docs/testing.md)
 make test-stable # the release gate: builds the release zip and tests it (BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist); docs/testing.md
 make test-fast  # same with -icount: quick iteration only, not faithful, never a "done"
 make test-elf   # host-side test of the kernel's ELF loader on every built user program

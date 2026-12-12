@@ -9,15 +9,14 @@ LD     = i686-elf-ld
 OBJCOPY = i686-elf-objcopy
 BUILD  = ../build/user
 
-# -mno-sse -mno-mmx -mno-80387: integer code only. The kernel does not save
-# the FPU/SSE registers between processes yet (docs/compatibility.md, R11),
-# so a float anywhere is a build error instead of silent corruption.
+# Floating point is allowed in programs: the kernel saves the x87/SSE
+# registers of each one since 0.31 (docs/compatibility.md, R11). The kernel
+# itself (tools/Makefile) still builds with -mno-sse -mno-mmx -mno-80387.
 CFLAGS = -m32 \
           -std=c99 \
           -ffreestanding \
           -fno-stack-protector \
           -fno-builtin \
-          -mno-sse -mno-mmx -mno-80387 \
           -nostdlib \
           -O2 \
           -Wall \

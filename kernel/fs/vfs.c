@@ -135,7 +135,17 @@ int vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len) {
 int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
     if (!fd || !fd->used) return -1;
     if (fd->backend != VFS_FAT16) return -1;
-    return fat16_write_file(fd->parent_cluster, fd->name, buf, len);
+    int r = fat16_write_file(fd->parent_cluster, fd->name, buf, len);
+    /* The old chain was freed and a new one may start elsewhere: refresh
+       this fd's first cluster and size, or a later stream read or write on
+       the same fd would follow freed clusters (found in Phase 31). */
+    uint32_t cluster = 0, size = 0;
+    if (fat16_find(fd->parent_cluster, fd->name, &cluster, &size, 0) == 1) {
+        fd->first = cluster;
+        fd->size  = size;
+        if (fd->pos > size) fd->pos = size;
+    }
+    return r;
 }
 
 void vfs_close(vfs_fd_t *fd) {

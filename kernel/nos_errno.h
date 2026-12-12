@@ -35,6 +35,7 @@
 #define NOS_EINVAL        22   /* an argument is out of range, or a flag or reserved field is not known */
 #define NOS_EMFILE        24   /* the process has no free file descriptor */
 #define NOS_ENOSPC        28   /* the disk or the directory is full */
+#define NOS_ESPIPE        29   /* not a file with a position (a pipe, the keyboard or the screen) */
 #define NOS_ERANGE        34   /* the buffer is too small for the result */
 #define NOS_ENOSYS        38   /* no such system call */
 #define NOS_ENOTEMPTY     39   /* the directory is not empty */

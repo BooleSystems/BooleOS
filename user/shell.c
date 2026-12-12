@@ -247,6 +247,104 @@ static void cmd_touch(const char *arg) {
     nos_close(fd);
 }
 
+static char *sh_trim(char *s);
+
+static void cmd_rm(const char *arg) {
+    if (!arg || !*arg) { sh_puts(msg(UMSG_SH_USAGE_RM)); return; }
+    if (nos_unlink(arg) < 0) {
+        sh_puts(msg(UMSG_SH_RM_FAILED));
+        sh_puts(arg);
+        sh_puts("\n");
+    }
+}
+
+static void cmd_rmdir(const char *arg) {
+    if (!arg || !*arg) { sh_puts(msg(UMSG_SH_USAGE_RMDIR)); return; }
+    if (nos_rmdir(arg) < 0) {
+        sh_puts(msg(UMSG_SH_RMDIR_FAILED));
+        sh_puts(arg);
+        sh_puts("\n");
+    }
+}
+
+/* Splits "a b" into two words; 0 unless there are exactly two. */
+static int sh_two_words(char *s, char **a, char **b) {
+    s = sh_trim(s);
+    char *p = s;
+    while (*p && *p != ' ' && *p != '\t') p++;
+    if (!*p || p == s) return 0;
+    *p++ = '\0';
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p) return 0;
+    char *q = p;
+    while (*q && *q != ' ' && *q != '\t') q++;
+    if (*q) return 0;           /* a third word */
+    *a = s;
+    *b = p;
+    return 1;
+}
+
+static void sh_cmd_err(const char *cmd, umsg_id_t id, const char *what) {
+    sh_puts(cmd);
+    sh_puts(msg(id));
+    if (what) { sh_puts(what); sh_puts("\n"); }
+}
+
+/* cp / mv (Phase 31). Files only; the destination is a file path, not a
+   directory to copy into. The copy streams 512 bytes at a time through the
+   shell, so there is no size limit beyond the disk. mv is a copy followed
+   by deleting the original: FAT16 has no rename call yet, and the original
+   is deleted only once every byte is written. Returns 0 on success. */
+static int sh_copy(const char *cmd, const char *src, const char *dst) {
+    static char buf[512];
+    if (strcmp(src, dst) == 0) { sh_cmd_err(cmd, UMSG_SH_COPY_SAME, 0); return -1; }
+    int in = nos_open(src);
+    if (in < 0) { sh_cmd_err(cmd, UMSG_SH_COPY_CANNOT_OPEN, src); return -1; }
+    /* an existing destination is replaced: stream writes only overwrite
+       from position 0 and would leave its old tail (a directory is refused
+       by the unlink and then by the create) */
+    /* -EBUSY means an open file is in the way: either another program has
+       it, or it is the source itself under another spelling (A.TXT and
+       a.txt, or dir/../a.txt), which mv would then delete */
+    if (nos_unlink(dst) == -NOS_EBUSY) {
+        nos_close(in);
+        sh_cmd_err(cmd, UMSG_SH_COPY_SAME, 0);
+        return -1;
+    }
+    int out = nos_create(dst);
+    if (out < 0) {
+        nos_close(in);
+        sh_cmd_err(cmd, UMSG_SH_COPY_CANNOT_CREATE, dst);
+        return -1;
+    }
+    int n, ok = 1;
+    while ((n = nos_read(in, buf, sizeof buf)) > 0) {
+        if (nos_write(out, buf, (unsigned)n) != n) { ok = 0; break; }
+    }
+    if (n < 0) ok = 0;
+    nos_close(in);
+    nos_close(out);
+    if (!ok) { sh_cmd_err(cmd, UMSG_SH_COPY_WRITE_FAILED, dst); return -1; }
+    return 0;
+}
+
+static void cmd_cp(char *args) {
+    char *src, *dst;
+    if (!sh_two_words(args, &src, &dst)) { sh_puts(msg(UMSG_SH_USAGE_CP)); return; }
+    sh_copy("cp", src, dst);
+}
+
+static void cmd_mv(char *args) {
+    char *src, *dst;
+    if (!sh_two_words(args, &src, &dst)) { sh_puts(msg(UMSG_SH_USAGE_MV)); return; }
+    if (sh_copy("mv", src, dst) != 0) return;
+    if (nos_unlink(src) < 0) {
+        sh_puts(msg(UMSG_SH_MV_KEPT_SOURCE));
+        sh_puts(src);
+        sh_puts("\n");
+    }
+}
+
 static void cmd_mkdir(const char *arg) {
     if (!arg || !*arg) { sh_puts(msg(UMSG_SH_USAGE_MKDIR_DIR)); return; }
     if (nos_mkdir(arg) < 0) {
@@ -425,7 +523,19 @@ static void run_redirected(char *line) {
 static int cmd_run(char *name) {
     name = sh_trim(name);
     if (!*name) { sh_puts(msg(UMSG_SH_USAGE_RUN_PROGRAM)); return -1; }
-    int pid = nos_exec(name, 0);
+    /* "run prog a b": everything after the program name is its argument
+       string, which the kernel also splits into argv (Phase 31,
+       docs/sdk.md "Starting a program"). */
+    char *arg = 0;
+    for (char *p = name; *p; p++) {
+        if (*p == ' ' || *p == '\t') {
+            *p = '\0';
+            arg = sh_trim(p + 1);
+            if (!*arg) arg = 0;
+            break;
+        }
+    }
+    int pid = nos_exec(name, arg);
     if (pid < 0) {
         sh_puts(msg(UMSG_SH_RUN_NOT_FOUND));
         return -1;
@@ -471,6 +581,14 @@ static void run_command(char *line, int len) {
         cmd_touch(line[5] == ' ' ? line + 6 : "");
     } else if (strncmp(line, "mkdir", 5) == 0 && (line[5] == ' ' || line[5] == '\0')) {
         cmd_mkdir(line[5] == ' ' ? line + 6 : "");
+    } else if (strncmp(line, "rmdir", 5) == 0 && (line[5] == ' ' || line[5] == '\0')) {
+        cmd_rmdir(line[5] == ' ' ? sh_trim(line + 6) : "");
+    } else if (strncmp(line, "rm", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
+        cmd_rm(line[2] == ' ' ? sh_trim(line + 3) : "");
+    } else if (strncmp(line, "cp", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
+        cmd_cp(line[2] == ' ' ? line + 3 : line + 2);
+    } else if (strncmp(line, "mv", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
+        cmd_mv(line[2] == ' ' ? line + 3 : line + 2);
     } else if (strncmp(line, "cd", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
         cmd_cd(line[2] == ' ' ? line + 3 : "");
     } else if (strncmp(line, "echo", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
@@ -497,9 +615,96 @@ static void run_command(char *line, int len) {
 
 /* ── entry point ────────────────────────────────────────────────── */
 
+/* The program the shell waits on, or the last one `run` started: Ctrl+C
+   kills it. File scope since Phase 31 (sh_line uses it too). */
+static int foreground_pid = 0;
+
+/* One command (Phase 31: the main loop splits a line on ';' and calls this
+   for each part, in order). Pipelines, redirection and every built-in are
+   handled here, exactly as a whole line was before. */
+static void sh_line(char *line) {
+    /* "cmd1 | cmd2" — checked first, before any other dispatch,
+       so it can never be shadowed by "edit"/"run" special-casing
+       below (a pipeline's LHS could itself be named "run..." as
+       plain text, e.g. "run1 | cat", and must still split on '|'
+       correctly). Splitting on '|' commits to pipeline handling
+       for the rest of this line — including the invalid-usage
+       case below — since '|' is never a valid character in any
+       other command form here. */
+    char *bar = 0;
+    for (char *p = line; *p; p++) { if (*p == '|') { bar = p; break; } }
+
+    int has_redirect = 0;
+    for (char *p = line; *p; p++) { if (*p == '<' || *p == '>') { has_redirect = 1; break; } }
+
+    if (bar && has_redirect) {
+        sh_puts(msg(UMSG_SH_REDIRECT_WITH_PIPE));
+    } else if (bar) {
+        *bar = '\0';
+        char *cmd1 = sh_trim(line);
+        char *cmd2 = sh_trim(bar + 1);
+        if (!*cmd1 || !*cmd2) {
+            sh_puts(msg(UMSG_SH_USAGE_CMD1_CMD2));
+        } else {
+            foreground_pid = 0;
+            run_pipeline(cmd1, cmd2);
+        }
+    } else if (has_redirect) {
+        foreground_pid = 0;
+        run_redirected(line);
+    } else if (strncmp(line, "cat", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
+        char *arg = sh_trim(line + 3);
+        if (!*arg) {
+            sh_puts(msg(UMSG_SH_USAGE_CAT_FILE));
+        } else {
+            int pid = nos_exec("cat", arg);
+            if (pid < 0) {
+                sh_puts(msg(UMSG_SH_ERROR_CAT_NOT_FOUND));
+            } else {
+                foreground_pid = pid;
+                nos_wait(pid);   /* the output appears before the next prompt */
+                foreground_pid = 0;
+            }
+        }
+    } else if (strncmp(line, "edit", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
+        char *arg = line[4] == ' ' ? line + 5 : "";
+        unsigned int alen = strlen(arg);
+        if (alen > 0 && arg[alen - 1] == '\n') arg[alen - 1] = '\0';
+        int pid = nos_exec("edit", arg);
+        if (pid < 0) {
+            sh_puts(msg(UMSG_SH_ERROR_EDIT_NOT_FOUND));
+        } else {
+            foreground_pid = pid;
+            nos_wait(pid);   /* blocks until the editor exits */
+            foreground_pid = 0;
+        }
+    } else if (strcmp(line, "raster") == 0) {
+        /* foreground, like inputmon: Raster reads every input event */
+        int pid = nos_exec("raster", "");
+        if (pid >= 0) {
+            foreground_pid = pid;
+            nos_wait(pid);
+            foreground_pid = 0;
+        }
+    } else if (strcmp(line, "inputmon") == 0) {
+        /* foreground: the shell must not read the keyboard meanwhile */
+        int pid = nos_exec("inputmon", "");
+        if (pid >= 0) {
+            foreground_pid = pid;
+            nos_wait(pid);
+            foreground_pid = 0;
+        }
+    } else if (strncmp(line, "run", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
+        int pid = cmd_run(line[3] == ' ' ? line + 4 : line + 3);
+        foreground_pid = pid > 0 ? pid : 0;
+    } else {
+        foreground_pid = 0;
+        run_command(line, (int)strlen(line));
+    }
+}
+
 void _start(void) {
     static char line[128];
-    static int foreground_pid = 0;
 
     sh_puts(msg(UMSG_SH_WELCOME));
 
@@ -539,83 +744,19 @@ void _start(void) {
             line[--n] = '\0';
         if (n == 0) continue;
 
-        /* "cmd1 | cmd2" — checked first, before any other dispatch,
-           so it can never be shadowed by "edit"/"run" special-casing
-           below (a pipeline's LHS could itself be named "run..." as
-           plain text, e.g. "run1 | cat", and must still split on '|'
-           correctly). Splitting on '|' commits to pipeline handling
-           for the rest of this line — including the invalid-usage
-           case below — since '|' is never a valid character in any
-           other command form here. */
-        char *bar = 0;
-        for (char *p = line; *p; p++) { if (*p == '|') { bar = p; break; } }
-
-        int has_redirect = 0;
-        for (char *p = line; *p; p++) { if (*p == '<' || *p == '>') { has_redirect = 1; break; } }
-
-        if (bar && has_redirect) {
-            sh_puts(msg(UMSG_SH_REDIRECT_WITH_PIPE));
-        } else if (bar) {
-            *bar = '\0';
-            char *cmd1 = sh_trim(line);
-            char *cmd2 = sh_trim(bar + 1);
-            if (!*cmd1 || !*cmd2) {
-                sh_puts(msg(UMSG_SH_USAGE_CMD1_CMD2));
-            } else {
-                foreground_pid = 0;
-                run_pipeline(cmd1, cmd2);
-            }
-        } else if (has_redirect) {
-            foreground_pid = 0;
-            run_redirected(line);
-        } else if (strncmp(line, "cat", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
-            char *arg = sh_trim(line + 3);
-            if (!*arg) {
-                sh_puts(msg(UMSG_SH_USAGE_CAT_FILE));
-            } else {
-                int pid = nos_exec("cat", arg);
-                if (pid < 0) {
-                    sh_puts(msg(UMSG_SH_ERROR_CAT_NOT_FOUND));
-                } else {
-                    foreground_pid = pid;
-                    nos_wait(pid);   /* the output appears before the next prompt */
-                    foreground_pid = 0;
-                }
-            }
-        } else if (strncmp(line, "edit", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
-            char *arg = line[4] == ' ' ? line + 5 : "";
-            unsigned int alen = strlen(arg);
-            if (alen > 0 && arg[alen - 1] == '\n') arg[alen - 1] = '\0';
-            int pid = nos_exec("edit", arg);
-            if (pid < 0) {
-                sh_puts(msg(UMSG_SH_ERROR_EDIT_NOT_FOUND));
-            } else {
-                foreground_pid = pid;
-                nos_wait(pid);   /* blocks until the editor exits */
-                foreground_pid = 0;
-            }
-        } else if (strcmp(line, "raster") == 0) {
-            /* foreground, like inputmon: Raster reads every input event */
-            int pid = nos_exec("raster", "");
-            if (pid >= 0) {
-                foreground_pid = pid;
-                nos_wait(pid);
-                foreground_pid = 0;
-            }
-        } else if (strcmp(line, "inputmon") == 0) {
-            /* foreground: the shell must not read the keyboard meanwhile */
-            int pid = nos_exec("inputmon", "");
-            if (pid >= 0) {
-                foreground_pid = pid;
-                nos_wait(pid);
-                foreground_pid = 0;
-            }
-        } else if (strncmp(line, "run", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
-            int pid = cmd_run(line[3] == ' ' ? line + 4 : line + 3);
-            foreground_pid = pid > 0 ? pid : 0;
-        } else {
-            foreground_pid = 0;
-            run_command(line, n);
+        /* "a ; b ; c": each part runs in order (Phase 31, docs/shell.md).
+           A part that starts a program with `run` does not wait for it,
+           the same as a lone `run`; cat, edit and the pipelines do. */
+        char *part = line;
+        for (;;) {
+            char *semi = part;
+            while (*semi && *semi != ';') semi++;
+            int last = (*semi == '\0');
+            *semi = '\0';
+            char *cmd = sh_trim(part);
+            if (*cmd) sh_line(cmd);
+            if (last) break;
+            part = semi + 1;
         }
     }
 }

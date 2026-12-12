@@ -4,6 +4,7 @@
 #include "nos_errno.h"
 #include "fb_info.h"
 #include "clock_ping.h"
+#include "file_seek.h"
 #include "drivers/cathode.h"
 #include "drivers/vga.h"
 #include "process.h"
@@ -516,8 +517,11 @@ static uint32_t sys_ps(void) {
     return 0;
 }
 
-/* argument passed by the last SYS_EXEC (e.g. filename for the editor) */
+/* the argument of the exec() in progress (e.g. filename for the editor);
+   every new process keeps its own copy in process_t.exec_arg (Phase 31) */
 static char exec_arg[64];
+
+const char *syscall_exec_arg(void) { return exec_arg; }
 
 /* The argument the next exec() from the kernel itself gets (kmain's shell,
    the Super key's Raster): SYS_GETARG returns it. */
@@ -664,11 +668,17 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
     if (user_arg)
         copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
 
+    /* Spawned blocked: a short program could otherwise run, exit and free
+       its slot (pid 0, no zombie state) before this reads p->pid or sets
+       its focus group, so exec() would report a failure for a program that
+       ran, and the write would land on whatever reused the slot. */
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 0, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
-    return p->pid;
+    uint32_t pid = p->pid;
+    process_make_ready(p);
+    return pid;
 }
 
 /* Launches a program exactly like sys_exec(), except the NEW process's
@@ -759,8 +769,9 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
         if (!placed) { process_exit(p); return NOS_ERR(NOS_EMFILE); }
     }
 
+    uint32_t pid = p->pid;   /* read before it can run and exit (see sys_exec) */
     process_make_ready(p);
-    return p->pid;
+    return pid;
 }
 
 static uint32_t sys_getarg(char *user_buf, uint32_t len) {
@@ -768,10 +779,10 @@ static uint32_t sys_getarg(char *user_buf, uint32_t len) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t n = 0;
-    while (n < len - 1 && exec_arg[n]) {
+    while (n < len - 1 && cur->exec_arg[n]) {
         char *kp = user_kptr_write(cur, (uaddr_t)user_buf + n);
         if (!kp) return NOS_ERR(NOS_EFAULT);
-        *kp = exec_arg[n];
+        *kp = cur->exec_arg[n];
         n++;
     }
     char *kp = user_kptr_write(cur, (uaddr_t)user_buf + n);
@@ -1205,6 +1216,41 @@ static uint32_t sys_clock(uint32_t which, uint32_t uns) {
     return copy_to_user(cur, uns, &ns, sizeof ns) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
 }
 
+/* SYS_SEEK (Phase 31): moves a file's position. The offset travels through
+   an int64_t in user memory so the call never needs a 64-bit successor
+   (R8). The new position must lie in [0, size]: seeking past the end and
+   writing there (a hole) is not supported by FAT16 here, so it is refused
+   instead of half-working. A fork() child has its own copy of the fd, so
+   the two positions move separately. */
+static uint32_t sys_seek(uint32_t fd, uint32_t uoff, uint32_t whence) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    int64_t off;
+    if (copy_from_user(cur, &off, uoff, sizeof off) < 0) return NOS_ERR(NOS_EFAULT);
+    if (fd == 0 && cur->stdin_redirect >= 0)  fd = (uint32_t)cur->stdin_redirect;
+    else if (fd == 1 && cur->stdout_redirect >= 0) fd = (uint32_t)cur->stdout_redirect;
+    if (fd < FD_BASE) return (fd <= 2) ? NOS_ERR(NOS_ESPIPE) : NOS_ERR(NOS_EBADF);
+    int slot = proc_slot();
+    if (slot < 0) return NOS_ERR(NOS_ESRCH);
+    uint32_t idx = fd - FD_BASE;
+    if (idx >= FD_PER_PROC) return NOS_ERR(NOS_EBADF);
+    vfs_fd_t *f = &fd_table[slot][idx];
+    if (!f->used) return NOS_ERR(NOS_EBADF);
+    if (f->backend != VFS_RAMFS && f->backend != VFS_FAT16) return NOS_ERR(NOS_ESPIPE);
+
+    int64_t base;
+    if (whence == NOS_SEEK_SET)      base = 0;
+    else if (whence == NOS_SEEK_CUR) base = (int64_t)f->pos;
+    else if (whence == NOS_SEEK_END) base = (int64_t)f->size;
+    else return NOS_ERR(NOS_EINVAL);
+    /* base is below 4 GB and off is capped at ±2^40, so the sum cannot overflow */
+    if (off > ((int64_t)1 << 40) || off < -((int64_t)1 << 40)) return NOS_ERR(NOS_EINVAL);
+    int64_t np = base + off;
+    if (np < 0 || np > (int64_t)f->size) return NOS_ERR(NOS_EINVAL);
+    f->pos = (uint32_t)np;
+    return copy_to_user(cur, uoff, &np, sizeof np) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
+}
+
 /* SYS_ICMP_ECHO (Phase 29, R4): SYS_PING with milliseconds in and
    nanoseconds out, a size field (R5) and errno codes. */
 static uint32_t sys_icmp_echo(uint32_t ureq) {
@@ -1289,6 +1335,7 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_FB_BLIT:      return sys_fb_blit(arg1, arg2);
         case SYS_CLOCK:        return sys_clock(arg1, arg2);
         case SYS_ICMP_ECHO:    return sys_icmp_echo(arg1);
+        case SYS_SEEK:         return sys_seek(arg1, arg2, arg3);
         default:
             /* Serial only: a program must not be able to write to the
                screen through a bad call (docs/compatibility.md, R5). */

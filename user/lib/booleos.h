@@ -32,6 +32,7 @@
 #include "input_event.h"
 #include "fb_info.h"
 #include "clock_ping.h"
+#include "file_seek.h"
 #include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */
@@ -153,6 +154,13 @@ int nos_fb_blit(const fb_rect_t *rect, const uint32_t *pixels);
    code on failure (see each call in docs/syscalls.md). */
 int nos_clock(int which, uint64_t *ns);
 int nos_icmp_echo(nos_echo_t *req);
+
+/* SYS_SEEK (Phase 31) — moves an open file's position. *offset is the
+   request (from the start, the current position or the end, by whence:
+   NOS_SEEK_SET, NOS_SEEK_CUR, NOS_SEEK_END) and receives the new position.
+   0, or a negative NOS_E* code: -EINVAL for a position before 0 or past the
+   end of the file, -ESPIPE for a pipe or the keyboard/screen. */
+int nos_seek(int fd, int64_t *offset, int whence);
 
 /* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
    had no effect (the kernel prints why). */

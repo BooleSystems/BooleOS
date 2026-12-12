@@ -31,6 +31,7 @@ static isr_handler_t handlers[IDT_SIZE];
 /* IRQ stubs (hardware interrupts) */
 extern void irq0(void);
 extern void irq1(void);
+extern void irq12(void);
 extern void irq14(void);
 extern void irq15(void);
 
@@ -231,6 +232,7 @@ void idt_init(void) {
     console_puts(msg(MSG_IDT_3_IRQ_GATES_32_33));
     idt_set_gate(32, irq0, 0x08, 0x8E);
     idt_set_gate(33, irq1, 0x08, 0x8E);
+    idt_set_gate(44, irq12, 0x08, 0x8E);   /* PS/2 mouse (0.31) */
     idt_set_gate(46, irq14, 0x08, 0x8E);   /* ATA primary channel */
     idt_set_gate(47, irq15, 0x08, 0x8E);   /* ATA secondary channel */
 

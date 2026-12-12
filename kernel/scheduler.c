@@ -80,7 +80,12 @@ void scheduler_run_once(void) {
         process->runs++;
         process->ticks_run = timer_get_ticks();
         arch_set_kernel_stack((uintptr_t)process->stack + process->stack_size);
+        arch_fpu_restore(process->fpu);
         context_switch(&scheduler_esp, process->esp, process->cr3);
+        /* Back in the scheduler: nothing has used the unit since the process
+           stopped (the kernel is built without it), so it still holds the
+           process's values. */
+        arch_fpu_save(process->fpu);
         if (process->state == PROCESS_RUNNING)
             process->state = PROCESS_READY;
         process_set_current(0);

@@ -347,6 +347,14 @@ Things to settle before 1.0:
   instruction pointer, EFLAGS with only the interrupt flag set, and `argc`,
   `argv` (and later the environment) on the stack in a documented layout
   (Phase 31).
+  *Done in 0.31:* `jump_to_usermode` (`arch/x86/usermode.asm`) enters a new
+  program with EFLAGS 0x202 (interrupt flag only, so the direction flag is
+  clear as the C ABI expects) and `eax`, `ebx`, `ecx`, `edx`, `esi`, `edi`,
+  `ebp` zero. A `fork()` child still starts with its parent's registers, as
+  `fork()` promises. `argc`, `argv` and an empty `envp` are on the stack as
+  if `_start` had been called with them ([sdk.md](sdk.md) "Starting a
+  program"), and the `SYS_GETARG` argument is per process instead of one
+  global the next `exec()` overwrote.
 - **Text meant for people is not an interface.** `SYS_PS`, `SYS_READDIR`,
   `SYS_PCI_LIST` and `SYS_USB_LIST` print to the console. Either their output
   is documented as human-readable and free to change, or they get data
@@ -361,6 +369,12 @@ Things to settle before 1.0:
   `-mno-sse -mno-mmx -mno-80387`, so floating point is a build error rather
   than silent corruption. The FPU state and the defined start state come in
   Phase 31.
+  *Done in 0.31:* the kernel saves the x87 and SSE registers of each process
+  on every switch ([scheduler.md](scheduler.md) "Floating point"), and
+  programs and the SDK build without `-mno-sse -mno-mmx -mno-80387`. The
+  baseline is now i686 with the x87 unit: the default build uses x87 for
+  `float` and `double`, and a program that wants SSE builds with
+  `-msse2 -mfpmath=sse` and needs a CPU that has it.
 - *Done in 0.29:* the printing calls are documented as output for people,
   free to change and not to be parsed ([syscalls.md](syscalls.md)). Data
   versions come when a program needs one; none does today.
@@ -518,7 +532,7 @@ run the portable selftests on it, not only the boot banner.
 
 ## Where each rule stands
 
-As of 0.30.0. A phase named here is where the rule is applied; the ROADMAP
+As of 0.31.0. A phase named here is where the rule is applied; the ROADMAP
 entry of that phase points back to this file.
 
 | Rule | State | What is left, and where |
@@ -533,7 +547,7 @@ entry of that phase points back to this file.
 | R8 machine assumptions | done in 0.30 for the kernel: page size constant, barriers, `uaddr_t`, checked casts (`portable_build`) | a port replaces the low-memory 1:1 helpers in the drivers |
 | R9 second architecture | x86-64 build of libnos and programs, and every kernel C file checked for x86-64 (0.30, `portable_build`) | an `arch/x86_64` directory so the kernel links; later ARM64 or RISC-V |
 | R10 ABI note in programs | done in 0.28: every program carries it, the loader reads it and refuses a newer ABI | from 1.0: note required, older than 1.0 refused with "recompile it" |
-| R11 documented behavior | integer-only baseline enforced at build; printing calls documented as for people only (0.29) | Phase 31: zeroed start registers and EFLAGS, `argc`/`argv`, FPU state saved per process |
+| R11 documented behavior | printing calls documented as for people only (0.29); zeroed start registers and EFLAGS 0x202, `argc`/`argv`, FPU state saved per process (0.31) | frozen at 1.0 |
 | R12 ABI change record | done in 0.29: *since* and *status* in `docs/syscalls.md`, checked by `release_checklist` | at 1.0, `testing` becomes `stable` |
 | R13 compat code is attack surface | no compatibility path exists | when one is added (after 1.0) |
 

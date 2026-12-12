@@ -15,8 +15,10 @@
 #include "serial.h"
 #include "arch/cpu.h"
 #include "arch/interrupts.h"
+#include "arch/fpu.h"
 #include "timer.h"
 #include "keyboard.h"
+#include "drivers/ps2_mouse.h"
 #include "memory/pmm.h"
 #include "memory/vmm.h"
 #include "memory/heap.h"
@@ -181,6 +183,7 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     print_tag(msg(MSG_TAG_GDT));
     console_puts(msg(MSG_BOOT_GDT_INITIALIZING));
     arch_cpu_tables_init();
+    arch_fpu_init();   /* before any process exists: each starts from its state */
     print_ok();
 
     // PIC
@@ -213,6 +216,13 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         console_put_dec((uint32_t)keyboard_dropped_at_init());
         console_puts(msg(MSG_KB_DROPPED));
     }
+
+    // PS/2 mouse (0.31): the second port of the same controller, IRQ 12.
+    // No mouse is fine: USB mice still work, and the line says "none".
+    print_tag(msg(MSG_TAG_MOUSE));
+    console_puts(msg(MSG_BOOT_MOUSE_INIT));
+    if (ps2_mouse_init() == 0) print_ok();
+    else console_puts(msg(MSG_BOOT_MOUSE_NONE));
 
     cpu_irq_enable();
 
@@ -413,6 +423,14 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     }
 
     scheduler_dump();
+
+    /* Boot time (Phase 31, docs/testing.md): ticks since timer_init, so it
+       leaves out GRUB and the few steps before the PIT runs. boot_ok reads
+       this line and reports it next to the host's own wall time. */
+    print_tag(msg(MSG_TAG_BOOT));
+    console_puts(msg(MSG_BOOT_READY_IN));
+    console_put_dec((uint32_t)timer_get_ticks64() * 1000u / timer_freq());  /* 32-bit math: no libgcc division in the kernel; fine for hours of uptime */
+    console_puts(msg(MSG_BOOT_READY_MS));
     print_separator();
 
     console_set_color(CONSOLE_YELLOW, CONSOLE_BLACK);

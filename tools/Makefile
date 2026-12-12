@@ -9,9 +9,9 @@ ROOT    = ..
 BUILD   = $(ROOT)/build
 ISO_DIR = $(BUILD)/iso
 
-# -mno-sse -mno-mmx -mno-80387: integer code only. The kernel does not save
-# the FPU/SSE registers between processes yet (docs/compatibility.md, R11),
-# so a float anywhere is a build error instead of silent corruption.
+# -mno-sse -mno-mmx -mno-80387: the kernel never uses the x87/SSE registers.
+# They hold the interrupted program's values until the scheduler saves them
+# (arch/x86/fpu.c), so a float in the kernel would corrupt a program's state.
 CFLAGS  = -m32 \
            -std=c99 \
            -ffreestanding \
@@ -56,6 +56,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/arch/x86/pit.c \
             $(ROOT)/arch/x86/boot_info.c \
             $(ROOT)/arch/x86/cpu.c \
+            $(ROOT)/arch/x86/fpu.c \
             $(ROOT)/kernel/process.c \
             $(ROOT)/kernel/scheduler.c \
             $(ROOT)/kernel/pipe.c \
@@ -78,6 +79,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/drivers/e1000.c \
             $(ROOT)/kernel/drivers/xhci.c \
             $(ROOT)/kernel/drivers/usb_hid.c \
+            $(ROOT)/kernel/drivers/ps2_mouse.c \
             $(ROOT)/kernel/input.c \
             $(ROOT)/kernel/launcher.c \
             $(ROOT)/kernel/net/net.c \

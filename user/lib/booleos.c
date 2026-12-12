@@ -277,6 +277,12 @@ int nos_icmp_echo(nos_echo_t *req) {
     return ret;
 }
 
+int nos_seek(int fd, int64_t *offset, int whence) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_SEEK, (uintptr_t)(fd), (uintptr_t)(offset), (uintptr_t)(whence));
+    return ret;
+}
+
 int nos_reboot(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_REBOOT, 0, 0, 0);

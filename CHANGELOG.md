@@ -22,6 +22,37 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.31.0] - 2026-12-12 - Phase 31: General polish
+
+Programs can use floating point, start in a known state with their arguments, and seek in a file, which the DOOM port needs. The shell gets the file commands it was missing and clearer errors, a PS/2 mouse works next to the USB one, and `exec()` no longer loses track of a program that ends at once.
+
+### Added
+
+- Floating point for programs (Phase 31, docs/scheduler.md "Floating point"): the kernel turns on the x87 unit (and SSE where the CPU has it) at boot and saves each process's registers on every switch. Programs and the SDK no longer build with `-mno-sse -mno-mmx -mno-80387`; `float` and `double` use x87 by default, `-msse2 -mfpmath=sse` for SSE.
+- `argc`, `argv` and an empty `envp` on a new program's stack, as if `_start(int argc, char **argv, char **envp)` had been called (docs/sdk.md "Starting a program"). `void _start(void)` keeps working. `run prog a b` passes the words after the program name.
+- `SYS_SEEK` (45), libnos `nos_seek()`: moves an open file's position, with the offset as an `int64_t` in user memory; `NOS_ESPIPE` (29) for a pipe or the screen. `kernel/file_seek.h` has `NOS_SEEK_SET`, `NOS_SEEK_CUR`, `NOS_SEEK_END`.
+- Shell commands `rm`, `rmdir`, `cp` and `mv` (docs/shell.md "File commands and error messages"). `cp` refuses to copy a file onto itself or onto a file in use; `mv` copies and then removes the source, and keeps the source if that removal fails.
+- `[BOOT] Kernel ready in N ms` before the shell starts, from the timer start; `boot_ok` notes it next to the host's wall time (information only, no threshold).
+- Harness case `shell_files`: the new file commands, a long `echo` and a 300-character line.
+- PS/2 mouse (`kernel/drivers/ps2_mouse.c`, docs/input.md): the i8042's second port on IRQ 12, standard 3-byte packets, feeding Deflection with device id 2 (`INPUT_DEV_PS2_MOUSE`), so Raster and `SYS_INPUT_EVENT` read it like the USB mouse. The boot log says `[MOUSE] PS/2 mouse... OK` or `none`. v86, which runs the site's Try It, has only a PS/2 mouse.
+- Several shell commands on one line with `;` (docs/shell.md).
+- Harness case `ps2_mouse`: a boot with no USB, mouse moves, a left and a right click and a key pressed in between, read through `inputmon`.
+- `tools/compat/0.31/`: the `abicheck` of this release, run by the `compat` case on every later kernel.
+- Selftests 46 (floating point survives a switch), 47 (start state and argc/argv) and 48 (seek); 48 tests in total.
+
+### Changed
+
+- `kernel/version.h` is `0.31.0`, phase 31. The program ABI in `kernel/abi_note.h` is 0.31, for `SYS_SEEK`.
+- `tools/prev/` holds the v0.30.0 snapshot (kernel and ramfs built from the `v0.30.0` tree in a clean worktree), so the GRUB "previous release" entry of 0.31.0 is v0.30.0.
+- A program starts with EFLAGS 0x202 and `eax`, `ebx`, `ecx`, `edx`, `esi`, `edi`, `ebp` zero, instead of the kernel's flags and leftover registers (docs/compatibility.md R11).
+- Shell error messages say what went wrong in one plain sentence, each starting with the command's name (`kill: no such process`, `shell: command not found: x`).
+
+### Fixed
+
+- Rewriting an open file left its descriptor pointing at the file's old, freed clusters: `vfs_write_all` now refreshes the descriptor's first cluster and size.
+- The `SYS_GETARG` argument was one global that the next `exec()` overwrote, so a program that asked late could get another program's argument. Each process now keeps its own copy.
+- `exec()` could return 0 for a program that started: a short program could run, exit and free its slot before the kernel read its pid, and the focus-group write then hit the slot's next user. The program is now spawned blocked and made ready only after its pid is read; `exec_pipe()` and the Super key's launcher do the same.
+
 ## [0.30.0] - 2026-12-12 - Phase 30: Second pass of audit fixes
 
 A crash in a program now ends only that program, two programs writing files at once can no longer corrupt the disk, and the kernel states its machine assumptions so it can be ported. A key pressed while the machine boots no longer leaves the keyboard dead.

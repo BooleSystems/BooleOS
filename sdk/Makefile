@@ -24,10 +24,10 @@ BUILD  = build
 
 ARCH   = x86
 CC     = i686-elf-gcc
-# -mno-sse -mno-mmx -mno-80387: integer code only until the kernel saves the
-# FPU/SSE registers between processes (docs/compatibility.md, R11).
+# Floating point is allowed: the kernel saves the x87/SSE registers of every
+# program since 0.31 (docs/compatibility.md, R11). The default target is
+# i686, so float math is x87; ask for SSE with -msse2 -mfpmath=sse.
 CFLAGS = -m32 -std=c99 -ffreestanding -fno-stack-protector -fno-builtin \
-         -mno-sse -mno-mmx -mno-80387 \
          -nostdlib -O2 -Wall -Wextra -I$(USER)/lib -I$(ROOT)/kernel \
          -I$(USER)/lib/arch/$(ARCH)
 
