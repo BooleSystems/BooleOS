@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/user/edit.c — minimal nano-style text editor */
 #include "lib/booleos.h"
 #include "lib/messages.h"

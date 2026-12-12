@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/process.c
 #include "process.h"
 #include "hal.h"

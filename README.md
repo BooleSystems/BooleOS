@@ -48,7 +48,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **23** | Process memory release: `process_exit()` now frees a process's page directory and page tables, not only its data pages. `vmm_destroy_directory()` loads the kernel directory first if the dying process runs on the one being freed, never touches the shared kernel tables behind PDE 0/1, and drops one reference per user page so pages still shared copy-on-write stay allocated; `fork()`/`exec()` failure paths free their half-built directory too; `sys_kill()` of the caller's own pid no longer returns to user mode; `pmm_free_page()` reports a double free on the serial port; selftest expanded to 34 tests ([docs/memory.md](docs/memory.md)) | ✅ Done |
 | **24** | Networking: an Intel e1000 driver (`kernel/drivers/e1000.c`: uncached MMIO mapping, 16-descriptor RX/TX rings, polling, every wait with a timeout) and a minimal IPv4 stack in `kernel/net/` (ARP cache and responder, IPv4 receive checks, ICMP echo) that runs from the idle loop without locks; the guest answers ping and can ping 10.0.2.2 (`SYS_PING`, shell `ping <a.b.c.d>`); headless QEMU test harness `make test` with 10 cases, Safe Mode and the previous-release GRUB entry included, and CI on `nightly`; idle-loop lost-wakeup and `timer_poll_delay_ms()` fixes ([docs/network.md](docs/network.md), [docs/testing.md](docs/testing.md)) | ✅ Done |
 
-For planned Phases 25–31, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 25–34, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 
@@ -65,6 +65,7 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/security.md](docs/security.md) — userland pointer validation, Phase 14 bug history
 - [docs/pci.md](docs/pci.md) — PCI bus enumeration
 - [docs/network.md](docs/network.md) — e1000 driver, ARP, IPv4, ICMP and `ping`
+- [docs/ahci.md](docs/ahci.md) — AHCI (SATA) disk driver, the HAL's choice between IDE and AHCI
 - [docs/shell.md](docs/shell.md) — interactive shell and commands
 - [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [docs/quickstart.md](docs/quickstart.md) — just run a release in QEMU, without compiling anything
@@ -77,7 +78,7 @@ memory: non-obvious architecture decisions and known technical debt.
 ## Structure
 
 ```
-.github/workflows/test.yml   CI: `make test` on every push to `nightly`, `current` and `stable`
+.github/workflows/test.yml   CI: `make test` on `nightly` and `current`, `make test-stable` on `stable`
 boot/
   boot.asm            Multiboot2 header + _start
   linker.ld           Memory layout (kernel @ 0x100000)
@@ -112,6 +113,7 @@ kernel/
     vga.c             VGA text driver
     ata.c/h           ATA PIO driver (LBA28, IRQ14/15-driven waits + exclusion gate)
     pci.c/h           PCI config space access (ports 0xCF8/0xCFC) + bus enumeration
+    ahci.c/h          AHCI (SATA) disk driver: polling, static buffers — see docs/ahci.md
     e1000.c/h         Intel e1000 NIC: MMIO, RX/TX rings, polling — see docs/network.md
   net/
     net.c/h           addressing, checksum, net_service() (runs from the idle loop)
@@ -139,7 +141,10 @@ user/
   link.ld             user linker script (entry @ 0x01000000)
   Makefile            builds lib/booleos.o and links init.elf, spintest.elf, shell.elf, edit.elf, forktest.elf, selftest.elf, and cat.elf against it
 tools/
-  ci_test.sh          the CI steps (apt packages, then `make test`), also runnable by hand in the cross-compiler image — see docs/testing.md
+  make_release.sh     builds the release zip (ISO + clean disk + README.txt) for `make test-stable` and the GitHub Release
+  release_readme.txt  README.txt of the release zip (template)
+  verify_release.sh   checks a published tag and Release (`tools/verify_release.sh vX.Y.Z`)
+  ci_test.sh          the CI steps (apt packages, then `make test`, or `make test-stable` on `stable`), also runnable by hand in the cross-compiler image — see docs/testing.md
   prev/               snapshot of the previous release (kernel + ramfs) for the GRUB "previous release" entry, refreshed by `make snapshot`
   Makefile            Build system (i686-elf-gcc + NASM + grub2-mkrescue), `disk`, `run`, `run-net`, `run-reboot-test`, `inject`, `test` targets
   test/               headless QEMU test harness (`make test`): qemu_driver.py, netpkt.py, run.py, cases/ — see docs/testing.md
@@ -160,7 +165,8 @@ make disk     # forces creation of build/disk.img on its own
 make run      # launches in QEMU with the disk attached (-drive ...,if=ide); keeps -no-reboot (post-mortem state on a triple fault)
 make run-reboot-test   # same, but without -no-reboot, so the shell's `reboot` really restarts the guest
 make run-net    # `make run` plus an explicit e1000 on a user-mode backend and a packet dump in build/net.pcap
-make test       # headless QEMU test harness (12 cases), builds into build-test/ and never touches build/ (docs/testing.md)
+make test       # headless QEMU test harness (13 cases), builds into build-test/ and never touches build/ (docs/testing.md)
+make test-stable # the release gate: builds the release zip and tests it (BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist); docs/testing.md
 make test-fast  # same with -icount: quick iteration only, not faithful, never a "done"
 make test-elf   # host-side test of the kernel's ELF loader on every built user program
 make snapshot   # records the current build in tools/prev/ as the "previous release" GRUB entry (run by hand after tagging a release)
@@ -183,4 +189,4 @@ make clean    # cleans build/ (⚠ also deletes disk.img — persisted data is l
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+From 0.25.0 on: kernel and tools under **GPL-3.0-or-later**, with a system call exception (a program that only uses the syscalls does not have to be GPL), the libraries programs link against (`user/lib/`) under **LGPL-3.0-or-later**, and the SDK template (`sdk/`) under MIT. Up to and including 0.24.2 BooleOS was MIT, and those releases stay MIT. Overview in [LICENSE](LICENSE), full texts in `COPYING`, `COPYING.LESSER` and `LICENSES/`.

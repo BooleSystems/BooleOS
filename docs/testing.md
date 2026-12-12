@@ -148,9 +148,10 @@ needing to reproduce the bug by hand first.
     cluster) to `st_big.txt` and reads them all back; the regression
     test for the chunked-write data loss (`fat16_write_at`).
 15. **PCI: Intel 440FX host bridge** — `nos_pci_find(0x8086, 0x1237)`
-    (`SYS_PCI_FIND`). **Expected to fail once Phase 25 switches QEMU to
-    `-machine q35`** (different host bridge IDs): update the IDs then;
-    the generic "≥ 1 device" test (7) is unaffected.
+    (`SYS_PCI_FIND`). It holds on QEMU's `-machine pc`
+    (the default; Phase 25 added the AHCI controller to it instead of
+    switching machines) and fails on `-machine q35` by design (different
+    host bridge IDs); the generic "≥ 1 device" test (7) is unaffected.
 16. **Two-process pipeline** — a `fork()`ed child writes a known string
     into pipe 1, `cat` is launched with `SYS_EXEC_PIPE` (stdin ← pipe 1,
     stdout → pipe 2), and the parent reads pipe 2 to EOF and compares.
@@ -460,6 +461,7 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | `net_ping_out` | `ping 10.0.2.2` over slirp (it answers ICMP echo for its gateway address itself). On the screen: four `Reply from` lines and `Packets: 4 sent, 4 received`. In `net.pcap` (plain pcap, read by hand): 1 to 3 who-has 10.0.2.2 from 10.0.2.15, broadcast, and the gateway's reply; four echo requests with seq 1 to 4, valid IPv4 and ICMP checksums, TTL 64, no options, no fragment bits, id `0x424F`, 32 data bytes, distinct IP identifications; exactly one matching reply per request, same data. |
 | `net_ping_in` | the guest's NIC on a `dgram` socket backend, the test being the other end of the wire (slirp never delivers ICMP from outside, and tap needs root). The test injects an ARP who-has for 10.0.2.15 and checks the reply field by field, then three echo requests (seq 1 to 3, 0, 56 and 1472 data bytes) and checks each reply: MACs, IPs, both checksums, id, seq, TTL 64, total length, data. No other frame may come back, no red cell on screen. |
 | `net_malformed` | same `dgram` setup. One valid echo request first (proves the path works), then 17 bad frames: bad IPv4 checksum, bad ICMP checksum, frame cut short, total length larger than the frame, MF set, non-zero offset, foreign destination, broadcast destination, IHL 4, version 6, total length below the header, ICMP shorter than 8 bytes, echo request with code 1, ICMP type 13, IP protocol 253, ethertype 0x88b5, an unsolicited echo reply. Then a valid request (seq 100). The only frame after the valid first one must be the reply to seq 100, and `uname` must still answer. Every wait is on the frame or the prompt, never on time. |
+| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 34/34 on it, a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
 | `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATA]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case; with an explicit `RUNS=` it only reports. The probe bug it measured (about 1 boot in 100 reported no disk) was fixed in 0.24.2: 0 in 300 boots afterwards, 4 VMs in parallel. |
 | `safemode` | picks GRUB's Safe Mode entry with the arrow keys and drives Safe Mode key by key, reading the screen (Safe Mode writes nothing to the serial port): the menu gives the command-line reason; option 3 shows the boot sector (512 bytes per sector, `55 AA`); option 4 reads LBA 0 (the signature on the second page) and ESC leaves without reading; option 2 then 0 leaves the reboot submenu; option 5 mounts FAT16 and the restricted shell answers `help`, `pwd`, `ls`, `cat readme.txt`, an unknown command and `back`. Every key is checked on screen before the next is sent, so a key lost by `read_key()` fails the case. A boot where the ATA probe finds no disk fails the case. |
@@ -552,8 +554,8 @@ and parsers they share.
 
 ### CI
 
-`.github/workflows/test.yml` runs `make test` on every push to `nightly`,
-`current` and `stable`: a commit is promoted `nightly` → `current` only after its
+`.github/workflows/test.yml` runs `make test` on every push to `nightly` and
+`current`, and `make test-stable` on `stable` (see "Release gate" below): a commit is promoted `nightly` → `current` only after its
 run on `nightly` is green, and `current` → `stable` the same way (CLAUDE.md,
 "Branch strategy"). It runs
 inside the cross-compiler image of `docs/setup.md`
@@ -572,6 +574,44 @@ results as on the host, about 8 minutes with the apt install and the build.
 The workflow has run on GitHub since 0.24.0 (about 4.5 minutes a run). It is informative, not a
 required check; a failed run uploads `build-test/test/` as an artifact.
 
+### Release gate (`make test-stable`)
+
+Each branch layer has a gate (CLAUDE.md, "Branch strategy"). `nightly` has
+none. `current` needs the full `make test` plus a green CI run on `nightly`.
+`stable` needs those plus `cd tools && make test-stable`, which tests the
+release artifact and not only the build folder:
+
+1. It builds `build-test/` like `make test`, then `tools/make_release.sh`
+   packs `build-test/release/booleos-X.Y.Z.zip` (the ISO, a blank disk from
+   `tools/make_disk.sh`, and `README.txt` from `tools/release_readme.txt`).
+   It refuses a `-nightly` version. The zip is unpacked and the harness is
+   pointed at its files with `BOOLEOS_TEST_ISO` and `TEST_DISK`, so every
+   case boots the zip's ISO on the zip's disk. That zip is the file that goes
+   to the GitHub Release.
+2. Every case of `make test` runs on it (so `safemode` and `prev_release` too).
+3. The cases marked `STAGE = "stable"` run as well. They are skipped by plain
+   `make test` unless named (`make test CASE=zip_artifact` works when the
+   environment of `make test-stable` is set).
+
+| Case (stage `stable`) | What it checks |
+|---|---|
+| `zip_artifact` | the zip is named `booleos-X.Y.Z.zip` and holds exactly `README.txt`, `booleos.iso` and `disk.img`; `disk.img` is 32 MB and `mdir` lists only `readme.txt`, equal to `tools/readme.txt`; `xorriso` reports a BIOS and a UEFI El Torito entry; `README.txt` starts with `BooleOS X.Y.Z - <name>`, has one QEMU command, without `-display` or `-no-reboot`, and no template placeholder. |
+| `zip_uefi` | the ISO boots under OVMF (`qemu-system-x86_64 -machine pc`, the `q35` machine hides the IDE disk) up to the version banner, `[FAT16] Initializing... OK` and the shell. |
+| `stability` | 300 boots (`RUNS=` changes it), 4 VMs at a time, each up to the FAT16 line. Any boot without the disk or with a timeout fails the case. The ATA probe bug of 0.24.2 showed in about 1 boot in 100. |
+| `release_checklist` | the mechanical part of the Definition of Done (B): `version.h` is a clean `X.Y.Z` and `BOOLEOS_PHASE` matches MINOR; CHANGELOG has nothing under `[Unreleased]` and its newest heading is this version; the README banner, `SECURITY.md` ("Today that is `vX.Y.Z`") and `PROGRESS.md` ("Current version") match; every `#define SYS_*` of `syscall.h` is in `docs/syscalls.md`; `docs/TODO.md` has no `WIP:` stub; `tools/prev/VERSION` is older than this version; README links every `docs/*.md`; no Portuguese (accented letters) in code, docs and tools; every source file has an `SPDX-License-Identifier:` line and `LICENSE`, `COPYING`, `COPYING.LESSER` exist; no uncommitted changes. All problems are listed, not only the first. |
+
+It takes about 15 minutes. `CASE=name` runs one case on the zip. The checklist
+case was validated on a worktree of the `v0.24.2` tag: it passed every check
+except one real leftover (Portuguese comments in `boot/linker.ld`, fixed on
+`nightly`). After the release, `tools/verify_release.sh vX.Y.Z` checks what
+was published (annotated tag on `stable`, Release not a draft, title and body
+format, the zip asset and its content).
+
+CI runs `make test-stable` on pushes to `stable` (the workflow picks it by
+branch name) and installs `grub-efi-amd64-bin`, `ovmf`, `zip` and `unzip` for
+it. It cannot replace the local run before tagging: the tag has to point at a
+commit that already passed.
+
 ### Limits
 
 - QEMU's TCG is not real hardware. Timing, the IDE model, the e1000 model
@@ -583,9 +623,8 @@ required check; a failed run uploads `build-test/test/` as an artifact.
 - `-icount` changes the timing completely (see above).
 - The harness reads the screen only as text; colors are checked only for
   the crash banner's red background.
-- Not covered yet: `edit`, pipes and redirection typed in the shell, Safe
-  Mode, the crash handler and the reboot after it, the "previous release"
-  GRUB entry, and `reboot`/`shutdown`.
+- Not covered yet: `edit`, pipes and redirection typed in the shell, the
+  crash handler and the reboot after it, and `reboot`/`shutdown`.
 
 ## Relevant files
 

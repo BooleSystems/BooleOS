@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/safeshell.c — Safe Mode's restricted shell (see safeshell.h).
 //
 // Fixed-size static buffers only; no allocation of its own (the FAT16 driver

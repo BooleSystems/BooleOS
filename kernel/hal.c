@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/hal.c — x86 implementation of the HAL (see hal.h).
 //
 // Thin forwarding layer: each function calls the driver that already
@@ -7,6 +8,7 @@
 #include "hal.h"
 #include "drivers/vga.h"
 #include "drivers/ata.h"
+#include "drivers/ahci.h"
 #include "keyboard.h"
 #include "multiboot2.h"
 
@@ -34,11 +36,48 @@ void input_flush(void)    { keyboard_flush(); }
 
 // ── block device ─────────────────────────────────────────────────────
 
-int block_read_sector(uint32_t lba, void *buf)        { return ata_read_sector(lba, buf); }
-int block_write_sector(uint32_t lba, const void *buf) { return ata_write_sector(lba, buf); }
+// Two real backends since Phase 25: the legacy IDE disk (ATA PIO, IRQ-driven)
+// and an AHCI SATA disk (polling). The IDE disk wins when both exist, so a
+// machine that has always booted keeps its disk; AHCI is used when there is
+// no IDE disk.
+static enum { BLOCK_NONE, BLOCK_ATA, BLOCK_AHCI } g_block = BLOCK_NONE;
 
-int block_read_sector_polled(uint32_t lba, void *buf)        { return ata_crash_read_sector(lba, buf); }
-int block_write_sector_polled(uint32_t lba, const void *buf) { return ata_crash_write_sector(lba, buf); }
+int block_init(void) {
+    if (ata_init())  { g_block = BLOCK_ATA;  return 1; }
+    if (ahci_init()) { g_block = BLOCK_AHCI; return 1; }
+    g_block = BLOCK_NONE;
+    return 0;
+}
+
+int block_vmm_ready(void) {
+    return g_block == BLOCK_AHCI ? ahci_vmm_ready() : 0;
+}
+
+const char *block_backend_name(void) {
+    return g_block == BLOCK_ATA ? "ATA" : g_block == BLOCK_AHCI ? "AHCI" : "none";
+}
+
+int block_read_sector(uint32_t lba, void *buf) {
+    if (g_block == BLOCK_ATA)  return ata_read_sector(lba, buf);
+    if (g_block == BLOCK_AHCI) return ahci_read_sector(lba, buf);
+    return -1;
+}
+int block_write_sector(uint32_t lba, const void *buf) {
+    if (g_block == BLOCK_ATA)  return ata_write_sector(lba, buf);
+    if (g_block == BLOCK_AHCI) return ahci_write_sector(lba, buf);
+    return -1;
+}
+
+int block_read_sector_polled(uint32_t lba, void *buf) {
+    if (g_block == BLOCK_ATA)  return ata_crash_read_sector(lba, buf);
+    if (g_block == BLOCK_AHCI) return ahci_read_sector(lba, buf);
+    return -1;
+}
+int block_write_sector_polled(uint32_t lba, const void *buf) {
+    if (g_block == BLOCK_ATA)  return ata_crash_write_sector(lba, buf);
+    if (g_block == BLOCK_AHCI) return ahci_write_sector(lba, buf);
+    return -1;
+}
 
 // ── boot information ─────────────────────────────────────────────────
 

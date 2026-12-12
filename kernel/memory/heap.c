@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/memory/heap.c
 // Kernel heap — kmalloc/kfree
 // Simple implementation using a linked list of blocks

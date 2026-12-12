@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 # booleos/tools/Makefile - Phase 5
 
 CC  = i686-elf-gcc
@@ -59,6 +60,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/memory/heap.c \
             $(ROOT)/kernel/drivers/vga.c \
             $(ROOT)/kernel/drivers/ata.c \
+            $(ROOT)/kernel/drivers/ahci.c \
             $(ROOT)/kernel/drivers/pci.c \
             $(ROOT)/kernel/drivers/e1000.c \
             $(ROOT)/kernel/net/net.c \
@@ -110,7 +112,7 @@ QEMU_FLAGS = -boot d \
 # `run-reboot-test` to test a real reboot.
 QEMU_FLAGS_RUN = $(QEMU_FLAGS) -no-reboot
 
-.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test test-fast
+.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test test-fast test-stable
 
 all: dirs user $(KERNEL_ISO) $(DISK_IMG)
 	@echo ""
@@ -236,6 +238,27 @@ test-fast:
 	rm -rf $(TEST_BUILD)
 	$(MAKE) BUILD=$(TEST_BUILD) all
 	BOOLEOS_TEST_BUILD=$(TEST_BUILD) BOOLEOS_TEST_FAST=1 QEMU_EXTRA="-icount shift=auto,sleep=off $(QEMU_EXTRA)" \
+	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
+
+# make test-stable
+# The release gate (docs/testing.md, "Release gate"): everything `make test`
+# runs, plus the cases marked STAGE = "stable", all of them against the
+# release zip itself. It builds its own tree ($(TEST_BUILD)), packs the zip
+# with tools/make_release.sh, unpacks it and points the harness at the zip's
+# ISO and clean disk (BOOLEOS_TEST_ISO, TEST_DISK), so Safe Mode, the
+# previous-release entry, the selftest and the network cases boot the
+# artifact that gets published. The zip stays in $(TEST_BUILD)/release/ and
+# is the one `gh release create` uploads. Needs a version without -nightly.
+test-stable:
+	rm -rf $(TEST_BUILD)
+	$(MAKE) BUILD=$(TEST_BUILD) all
+	bash $(ROOT)/tools/make_release.sh $(TEST_BUILD) $(TEST_BUILD)/release
+	mkdir -p $(TEST_BUILD)/unzipped
+	unzip -q -o $(TEST_BUILD)/release/booleos-*.zip -d $(TEST_BUILD)/unzipped
+	BOOLEOS_TEST_BUILD=$(TEST_BUILD) BOOLEOS_TEST_STAGE=stable \
+	    BOOLEOS_TEST_ZIP=$$(ls $(TEST_BUILD)/release/booleos-*.zip) \
+	    BOOLEOS_TEST_ISO=$(TEST_BUILD)/unzipped/booleos.iso \
+	    TEST_DISK=$(TEST_BUILD)/unzipped/disk.img \
 	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
 
 # make snapshot

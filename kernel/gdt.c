@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/gdt.c
 // Global Descriptor Table
 // Defines the system's memory segments (code/data, ring 0/3)

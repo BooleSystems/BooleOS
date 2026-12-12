@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/user/selftest.c — automated regression test suite. Run with
    "run selftest" from the shell after any kernel change to get a quick
    PASS/FAIL readout instead of manually typing touch/edit/ls/fork by
@@ -286,20 +287,17 @@ void _start(void) {
        (vendor 0x8086, device 0x1237) that QEMU's default "pc" machine
        always has, and that already shows up in the boot log.
 
-       ###################################################################
-       # WARNING — THIS TEST WILL (EXPECTEDLY) BREAK IN PHASE 24 (AHCI). #
-       # Phase 25 switches QEMU to `-machine q35`, whose host bridge is  #
-       # a different chip (Intel 82G33, 8086:29c0), so 8086:1237 is no   #
-       # longer enumerated. That is NOT a kernel bug: whoever does       #
-       # Phase 25 must update the vendor/device IDs below (see also      #
-       # ROADMAP.md, Phase 25). The generic ">= 1 device" test above stays valid.#
-       ################################################################### */
+       This test only holds on QEMU's `-machine pc`. Phase 25 (AHCI) did not
+       switch the harness to q35: the AHCI controller is added to the pc
+       machine, so the check keeps passing. Under `-machine q35` the host
+       bridge is a different chip (Intel 82G33, 8086:29c0) and this check
+       fails by design; the generic ">= 1 device" test above stays valid. */
     {
         if (nos_pci_find(0x8086, 0x1237))
             st_pass("PCI: Intel 440FX host bridge (8086:1237) present [QEMU -machine pc only]");
         else
             st_fail("PCI: Intel 440FX host bridge (8086:1237) present [QEMU -machine pc only]",
-                     "not found (expected if QEMU no longer runs -machine pc, e.g. Phase 25's q35)");
+                     "not found (expected if QEMU does not run -machine pc, e.g. -machine q35)");
     }
 
     /* 8-11. Phase 15: FAT16 subdirectories. Everything below runs on

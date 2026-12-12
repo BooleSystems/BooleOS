@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/drivers/e1000.c — Intel 8254x (e1000) network driver,
 // Phase 24-A: raw Ethernet frames in and out, by polling. Protocols (ARP,
 // later IP) live in kernel/net/.

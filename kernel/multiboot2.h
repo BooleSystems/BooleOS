@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 #ifndef MULTIBOOT2_H
 #define MULTIBOOT2_H
 

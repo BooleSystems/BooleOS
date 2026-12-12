@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 # booleos/tools/setup_env.sh
 # Installs BooleOS's build dependencies on Fedora
 # Run with: bash setup_env.sh

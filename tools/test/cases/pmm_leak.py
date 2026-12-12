@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """PMM free memory is unchanged after many exec()+exit cycles through the
 shell. Then kill `selftest` with Ctrl+C mid-run: Heap and PMM must come back
 to the same values (a kill inside sys_write_file() used to leak its 44-byte

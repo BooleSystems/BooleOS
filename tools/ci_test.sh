@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 # booleos/tools/ci_test.sh
-# Runs `make test` inside the cross-compiler image of docs/setup.md
+# Runs `make test` (or, with STAGE=stable, the release gate `make test-stable`)
+# inside the cross-compiler image of docs/setup.md
 # (randomdude/gcc-cross-i686-elf, Debian 12, already has i686-elf-gcc).
 # Used by .github/workflows/test.yml; run it by hand the same way:
 #   docker run --rm -v "$PWD":/booleos:z -w /booleos \
@@ -12,8 +14,8 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
-    make nasm grub-pc-bin grub-common xorriso mtools dosfstools \
-    qemu-system-x86 python3
+    make nasm grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools dosfstools \
+    qemu-system-x86 ovmf zip unzip python3
 
 # tools/Makefile calls the Fedora name; Debian ships grub-mkrescue.
 if ! command -v grub2-mkrescue >/dev/null 2>&1; then
@@ -21,4 +23,10 @@ if ! command -v grub2-mkrescue >/dev/null 2>&1; then
 fi
 
 cd "$(dirname "$0")"
-make test ${CASE:+CASE=$CASE} ${RUNS:+RUNS=$RUNS}
+# The release gate (docs/testing.md, "Release gate") needs the BIOS+UEFI ISO,
+# OVMF, zip, and `-machine pc` under qemu-system-x86_64 for the UEFI case.
+if [ "${STAGE:-current}" = "stable" ]; then
+    make test-stable ${CASE:+CASE=$CASE} ${RUNS:+RUNS=$RUNS}
+else
+    make test ${CASE:+CASE=$CASE} ${RUNS:+RUNS=$RUNS}
+fi

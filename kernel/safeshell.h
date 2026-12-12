@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/safeshell.h — Safe Mode's restricted shell (Phase 18-B, tier 2).
 //
 // Built-in commands only (help, ls, cat, pwd, cd, back), each one calling the

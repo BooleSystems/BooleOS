@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/kernel/pipe.c — in-kernel pipe buffers (Phase 16). See
    docs/pipes.md for the full design writeup this file implements:
    fixed static pool, single-waiter-per-direction, symmetric

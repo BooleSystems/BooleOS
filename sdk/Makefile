@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # booleos/sdk/Makefile — builds BooleOS programs from outside the kernel tree.
 #
 #   make                  build every *.c in this directory to build/<name>.elf

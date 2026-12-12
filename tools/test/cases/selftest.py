@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """`run selftest` in the shell: every test passes. The shell has no bare
 `selftest` command; programs are started with `run <name>`, which does not
 wait, so the summary line is the synchronization point.

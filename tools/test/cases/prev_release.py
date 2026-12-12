@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """The GRUB "previous release" entry boots the kernel and ramfs saved in
 tools/prev/ (`make snapshot`, docs/safemode.md) to its own shell: the
 fourth menu entry is picked with the arrow keys, the serial banner must

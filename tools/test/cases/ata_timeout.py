@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """ata_wait_irq()'s safety net: with the ATA IRQ masked (IRQ14, bit 6 of the
 slave PIC's IMR, written over QEMU's HMP `o` command, so every completion
 IRQ is lost), a disk read must give up after ATA_IRQ_TIMEOUT_TICKS (5 s),

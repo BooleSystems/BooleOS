@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """BooleOS test runner. Runs tools/test/cases/*.py in order (or one case),
 one line PASS/FAIL per case with its duration, a summary, exit 1 on failure.
 
@@ -31,6 +32,10 @@ sys.path.insert(0, HERE)
 import qemu_driver  # noqa: E402
 
 FAST = os.environ.get("BOOLEOS_TEST_FAST", "") not in ("", "0")
+# Cases with `STAGE = "stable"` are the release gate (docs/testing.md,
+# "Release gate"): they run only with BOOLEOS_TEST_STAGE=stable (make
+# test-stable) or when named explicitly.
+STAGE = os.environ.get("BOOLEOS_TEST_STAGE", "current")
 
 
 class Ctx:
@@ -70,6 +75,8 @@ def main():
         spec = importlib.util.spec_from_file_location("case_" + name, f)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        if not a.case and getattr(mod, "STAGE", "current") == "stable" and STAGE != "stable":
+            continue
         mods.append((getattr(mod, "ORDER", 100), name, mod))
     mods.sort(key=lambda m: (m[0], m[1]))
 

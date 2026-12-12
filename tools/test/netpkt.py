@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Ethernet/ARP/IPv4/ICMP frames for the network cases, built and parsed by
 hand with struct (stdlib only, no scapy), plus pcap reading and a UDP
 socket backend that lets a case inject frames into the guest.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/crashdump.h — the crash path (Phase 20).
 //
 // An unhandled CPU exception used to end in a red screen and a `hlt` loop, so

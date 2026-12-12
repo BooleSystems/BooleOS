@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """The guest answers ARP and ping from outside. QEMU's user-mode network
 never delivers an echo request to the guest, so this case runs the e1000 on
 a dgram (UDP socket) backend and is the other end of the wire itself

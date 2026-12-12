@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
 /* booleos/user/lib/messages.h — central table of user-visible userland text.
  *
  * The userland counterpart of kernel/messages.h (user programs cannot call

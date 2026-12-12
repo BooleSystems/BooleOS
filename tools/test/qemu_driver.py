@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Headless QEMU driver for the BooleOS test harness (host tool, stdlib only).
 
 One VM per `with Vm(case) as vm:` block. Every wait has a hard timeout; on a
@@ -24,7 +25,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # builds into its own directory (build-test/ by default) and passes it here.
 BUILD = os.path.abspath(os.environ.get("BOOLEOS_TEST_BUILD", os.path.join(ROOT, "build-test")))
 TEST_DIR = os.path.join(BUILD, "test")
-ISO = os.path.join(BUILD, "booleos.iso")
+# BOOLEOS_TEST_ISO points the whole harness at another ISO: `make test-stable`
+# uses the one inside the release zip, so the artifact itself is what is tested.
+ISO = os.path.abspath(os.environ.get("BOOLEOS_TEST_ISO") or os.path.join(BUILD, "booleos.iso"))
 DISK_TEMPLATE = os.path.join(TEST_DIR, "disk-template.img")
 
 QEMU = os.environ.get("QEMU", "qemu-system-i386")
@@ -104,14 +107,17 @@ def make_disk_template():
 
 
 class Vm:
-    def __init__(self, case, subdir=None, keep_dir=False, netdev=None):
+    def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
         netdev: the -netdev backend of the e1000 (its id must be n0); the
         default is QEMU's user-mode network, "user,id=n0". The network cases
-        that inject frames pass a dgram backend (tools/test/netpkt.py)."""
+        that inject frames pass a dgram backend (tools/test/netpkt.py).
+        ahci: put the disk on an ICH9 AHCI controller (SATA) instead of the
+        IDE controller; the kernel then has no IDE disk (Phase 25)."""
         self.case = case
+        self.ahci = ahci
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -161,7 +167,7 @@ class Vm:
         args = [QEMU,
                 "-boot", "d",
                 "-cdrom", ISO,
-                "-drive", "file=%s,format=raw,if=ide" % self.disk_path,
+                *self.disk_args(),
                 "-m", "256M",
                 "-serial", "file:%s" % self.serial_path,
                 "-no-shutdown",
@@ -197,6 +203,22 @@ class Vm:
                 time.sleep(POLL)
         self._qmp_read()                      # greeting
         self._qmp_cmd("qmp_capabilities")
+
+    def disk_args(self):
+        if self.ahci == "both":
+            # IDE disk first (the one the kernel must pick) and a second,
+            # blank disk behind an AHCI controller.
+            second = os.path.join(self.dir, "disk2.img")
+            shutil.copyfile(make_disk_template(), second)
+            return ["-drive", "file=%s,format=raw,if=ide" % self.disk_path,
+                    "-drive", "file=%s,format=raw,if=none,id=d1" % second,
+                    "-device", "ich9-ahci,id=ahci",
+                    "-device", "ide-hd,drive=d1,bus=ahci.0"]
+        if self.ahci:
+            return ["-drive", "file=%s,format=raw,if=none,id=d0" % self.disk_path,
+                    "-device", "ich9-ahci,id=ahci",
+                    "-device", "ide-hd,drive=d0,bus=ahci.0"]
+        return ["-drive", "file=%s,format=raw,if=ide" % self.disk_path]
 
     def quit(self, timeout=3):
         if self.proc is None:

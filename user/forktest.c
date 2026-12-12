@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/user/forktest.c — exercises fork(): validates that both the
    parent and child execution paths actually happen, with correct PIDs,
    and (Phase 15) that the child inherits the parent's cwd_cluster —

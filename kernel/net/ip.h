@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/net/ip.h — IPv4, receive and send (Phase 24-C).
 // Context: the network context only (see net.h).
 //

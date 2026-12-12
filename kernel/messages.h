@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/messages.h — central table of user-visible kernel text.
 //
 // Every string the kernel prints for a human to read (boot log, errors,

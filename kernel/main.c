@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/main.c
 // kmain() - Phase 5: ramfs + ELF loader + exec()
 
@@ -194,7 +195,7 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     // path (no IRQ wait, no process to block).
     print_tag(msg(MSG_TAG_ATA));
     console_puts(msg(MSG_BOOT_DETECTING_DISK));
-    int disk_ok = ata_init();
+    int disk_ok = block_init();
     if (disk_ok) {
         print_ok();
     } else {
@@ -273,6 +274,7 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     print_tag(msg(MSG_TAG_VMM));
     console_puts(msg(MSG_BOOT_ENABLING_PAGING));
     vmm_init();
+    block_vmm_ready();
     print_tag("       ");
     print_ok();
     vmm_dump();

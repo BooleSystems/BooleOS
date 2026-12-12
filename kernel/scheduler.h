@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/scheduler.h
 #ifndef SCHEDULER_H
 #define SCHEDULER_H

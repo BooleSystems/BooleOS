@@ -90,7 +90,13 @@ All the items below, none skipped silently:
   numbers section).
 - [ ] `make test` (faithful mode, not `test-fast`) with no FAIL and no XPASS,
   and selftest 100% passing in it. If the `selftest` case is still XFAIL, the
-  user runs the selftest in QEMU and pastes the output.
+  user runs the selftest in QEMU and pastes the output. This is the
+  `current` gate; the `stable` gate is the next item.
+- [ ] The release gate `cd tools && make test-stable` passed on the closing
+  commit (see "Promotion gates" in the Branch strategy section): it builds the
+  release zip, then runs every `make test` case plus the `stable`-only ones
+  against that zip. Do not skip it, and do not treat the CI run on `stable` as
+  a substitute for running it before the tag.
 - [ ] The closing commit promoted `nightly` -> `current` (it passed `make test`
   and its CI run on `nightly` is green, see "Branch strategy"), then `current`
   -> `stable`, with `make test` and the CI run on each of them green.
@@ -110,6 +116,9 @@ All the items below, none skipped silently:
     `-no-reboot`; no text specific to one operating system — the audience is
     "people who don't want to compile"). Check with `mdir` that the zip's disk
     only has `readme.txt`.
+  - The zip is the one `make test-stable` built and tested
+    (`build-test/release/booleos-X.Y.Z.zip`, made by `tools/make_release.sh`):
+    publish THAT file, never rebuild a second one by hand.
   - Release title: `BooleOS X.Y.Z - <phase name>`. Description, in this order:
     the first line in bold `BooleOS X.Y.Z - Phase N: <phase name>`, the "Don't
     want to compile?" paragraph with the zip name and the QEMU link, the
@@ -117,11 +126,19 @@ All the items below, none skipped silently:
     from the CHANGELOG `[X.Y.Z]` entry (Added/Changed/Fixed) and the link to
     the full CHANGELOG. Follow the format of the previous version's Release
     (`gh release view vA.B.C`).
-  - Then check with `gh release view vX.Y.Z` (asset present, not a draft).
+  - Then run `tools/verify_release.sh vX.Y.Z` (tag annotated and on `stable`,
+    Release not a draft, title and body format, zip asset with exactly ISO +
+    clean disk + README, UEFI entry in the ISO) and `gh release view vX.Y.Z`.
 
-**Before declaring any phase closed, reread this checklist item by item
-against the real state of the files, not against your memory of what was
-done.**
+**Before closing ANY version (a PATCH counts, and so does a docs-only one),
+read this whole file again (CLAUDE.md, not a summary of it), do the whole
+release checklist, and verify it item by item against the real files before
+saying it is done.** Standing rule from the owner: never check a version
+without having read CLAUDE.md first and done what it prescribes for the stable
+branch. The `release_checklist` case of `make test-stable` automates the
+mechanical items (version, CHANGELOG, banner, SECURITY.md, PROGRESS.md,
+syscalls table, TODO stubs, `tools/prev`, docs links, English text), but it
+does not replace reading this section.
 
 ## Debug and temporary instrumentation
 
@@ -367,6 +384,29 @@ is `stable`.
   commit) → CI green on `stable` → tag and release from `stable`. After the
   release, merge `stable` back into `nightly` (and `current`) so the three
   share history again, then the snapshot commit below.
+- **Promotion gates (all automatic, nothing is left for the owner to run).**
+  `nightly` has no gate. Each layer up adds checks on top of the layer below:
+  - `current` = the full `cd tools && make test` (faithful mode) with no FAIL
+    and no XPASS, plus a green CI run of that commit on `nightly`.
+  - `stable` = everything `current` needs, plus `cd tools && make test-stable`
+    (docs/testing.md, "Release gate"), which builds the release zip
+    (`tools/make_release.sh`) and runs, against the zip's ISO and clean disk:
+    1. `zip_artifact`: the zip holds exactly ISO + blank disk + README.txt,
+       the disk only has the default `readme.txt`, the ISO has BIOS and UEFI
+       boot entries, README.txt has the title and a QEMU command without
+       `-display`/`-no-reboot`;
+    2. `zip_uefi`: the ISO boots under UEFI (OVMF) to the shell;
+    3. `stability`: 300 boots, any one without the disk fails the gate;
+    4. `release_checklist`: the mechanical part of the Definition of Done (B)
+       against the files (version without `-nightly`, CHANGELOG, banner,
+       SECURITY.md, PROGRESS.md, syscalls table, `tools/prev`, English text);
+    5. the previous version (`tools/prev`) still boots from GRUB
+       (`prev_release`) and Safe Mode works (`safemode`: menu and restricted
+       shell), both on the zip's ISO, as are `boot_ok`, `selftest`, `pmm_leak`,
+       `ata_kill`, `ata_timeout`, `net_*`.
+    The CI run on `stable` runs `make test-stable` (the workflow picks it by
+    branch). After the release, `tools/verify_release.sh vX.Y.Z` checks the
+    published tag and Release.
 - Every `stable` release also becomes an extra, permanent entry in the GRUB boot
   menu, as the "previous" kernel — see the Safe Mode section below for why.
 
@@ -644,6 +684,17 @@ file.)
   become an extra, permanent GRUB entry ("BooleOS vX.Y.Z (previous)") — this
   covers the scenario Safe Mode alone does not cover (a bug in the boot/
   paging/GDT/IDT code itself, which runs before any Safe Mode flag is read).
+
+## License
+
+- Since `0.25.0-nightly` the code is GPL-3.0-or-later with a system call
+  exception (kernel, tools, user programs), LGPL-3.0-or-later in `user/lib/`
+  and MIT in `sdk/`; up to 0.24.2 it was MIT (those releases stay MIT). `LICENSE`
+  is the overview, the texts are `COPYING`, `COPYING.LESSER` and `LICENSES/`.
+- Every new source file (`.c`, `.h`, `.asm`, `.py`, `.sh`, `.ld`, Makefile, `.in`)
+  starts with the `SPDX-License-Identifier:` line of its directory (copy it from
+  a neighbour). The `release_checklist` case fails a file without one. Do not
+  copy code from a project with an incompatible license into the tree.
 
 ## Writing discipline: no AI-generated look
 
