@@ -28,6 +28,7 @@ at the time.
 - `kernel/version.h` is `0.32.0-nightly`.
 - `tools/prev/` holds the v0.31.0 snapshot (kernel and ramfs built from the `v0.31.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.31.0.
 - The kernel and `user/` Makefiles track header dependencies (`-MMD -MP`): changing a header such as `kernel/abi_note.h` now rebuilds every object that includes it. Before, an incremental build kept stale objects (a kernel still on the old ABI with programs on the new one refused to start the shell); `make test` and `make test-stable` were not affected, since they build from scratch.
+- The SDK is called Anode (`docs/sdk.md`, `README.md`); `ROADMAP.md` plans its move to a repository of its own after 1.0, as a package with the cross-compiler, libnos and Balun.
 - `ROADMAP.md`: new Phase 35 between the DOOM port and 1.0: a full review of every system call and structure before the ABI is frozen (rules R1 to R13, errors, flags, sizes, 64-bit readiness, naming, documentation), fixing what DOOM showed, the freeze with the 1.0 `compat` programs as the suite every 1.x passes, a guide to writing apps, and a release candidate (`v1.0.0-rc.N`) that the owner tests with DOOM before `v1.0.0` is tagged. `docs/compatibility.md` follows.
 - `ROADMAP.md`: new sub-phase 34-A0, the C library the DOOM engine needs (stdio on files, string, ctype, stdlib, `malloc` over the 34-B reservation, a sleep), with the list taken from the engine source; the engine base is doomgeneric; the line that said the engine needs no `malloc` is corrected.
 

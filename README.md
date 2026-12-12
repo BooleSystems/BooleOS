@@ -83,7 +83,7 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/shell.md](docs/shell.md) — interactive shell and commands
 - [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [docs/quickstart.md](docs/quickstart.md) — just run a release in QEMU, without compiling anything
-- [docs/sdk.md](docs/sdk.md) — writing your own BooleOS program (template, build, run without rebuilding the ISO, libnos and printf)
+- [docs/sdk.md](docs/sdk.md) — Anode, the SDK: writing your own BooleOS program (template, build, run without rebuilding the ISO, libnos and printf)
 - [docs/setup.md](docs/setup.md) — building from source (developers): toolchain, Docker, make targets, debugging
 
 [PROGRESS.md](PROGRESS.md) (not end-user documentation) carries cross-session working

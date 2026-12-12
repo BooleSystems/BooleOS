@@ -1,5 +1,7 @@
 # Writing programs for BooleOS
 
+The SDK is called **Anode**: the other pole of Cathode in the picture-tube names the project's parts use (Cathode draws the screen, Raster is the launcher, Deflection routes input, Balun runs BooleOS programs on another system), the side that receives what a program makes. Until 1.0 it lives in this repository (`sdk/`, `user/lib/` and this guide), because the ABI still changes with each version and the SDK has to move with the kernel. After 1.0 it becomes a package of its own (see ROADMAP, "After 1.0: Anode").
+
 This guide is for **writing a BooleOS program from the outside**: you do not need to know how the kernel works, only what a program looks like, how to build it, how to get it onto a disk and run it, and what the small user library offers. (For how the system itself is built, see [kernel.md](kernel.md), [syscalls.md](syscalls.md) and the other technical documents.)
 
 ## What you need
