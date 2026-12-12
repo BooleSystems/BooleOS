@@ -498,6 +498,20 @@ void _start(void) {
 
     sh_puts(msg(UMSG_SH_WELCOME));
 
+    /* The default GRUB entry passes "gui": open Raster before the first
+       prompt. Leaving Raster (Esc, Super or the exit tile) lands here. */
+    {
+        char arg[16];
+        if (nos_getarg(arg, sizeof(arg)) > 0 && strcmp(arg, "gui") == 0) {
+            int pid = nos_exec("raster", "");
+            if (pid >= 0) {
+                foreground_pid = pid;
+                nos_wait(pid);
+                foreground_pid = 0;
+            }
+        }
+    }
+
     for (;;) {
         sh_puts(msg(UMSG_SH_PROMPT));
         int n = nos_read(0, line, 127);

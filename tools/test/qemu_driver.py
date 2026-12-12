@@ -616,13 +616,49 @@ class Vm:
 NO_DISK_MSG = "ATA probe reported no disk"
 
 
+def grub_titles(vm, timeout=30):
+    """The GRUB menu's entry titles, top to bottom, read off the screen.
+    The menu differs between builds (GUI debug is only in nightly builds,
+    the previous release only with a snapshot), so a case finds an entry by
+    its title, never by a fixed position."""
+    vm.wait_screen(r"BooleOS \(Safe Mode\)", timeout)
+    titles = []
+    for line in vm.last_screen.splitlines():
+        m = re.match(r"^\s*\*?(BooleOS\b.*?)\s*$", line)
+        if m:
+            titles.append(m.group(1))
+    return titles
+
+
+def grub_boot(vm, title_regex, timeout=30):
+    """Boot the first GRUB entry whose title matches title_regex. The first
+    key stops GRUB's 3 s countdown. Returns the entry's index."""
+    titles = grub_titles(vm, timeout)
+    for i, t in enumerate(titles):
+        if re.search(title_regex, t):
+            for _ in range(i):
+                vm.press("down")
+            vm.press("ret")
+            return i
+    raise TestFailure("no GRUB entry matches %r; the menu has %r" % (title_regex, titles))
+
+
+RASTER_AT_BOOT_RE = r"raster: entries \d+"
+
+
 def boot_to_shell(vm, timeout=60, require_disk=True):
-    """Wait for the shell prompt. With require_disk, a boot where the ATA
+    """Wait for the shell prompt. The default GRUB entry boots into Raster
+    (the shell opens it before its first prompt, Phase 28): Esc leaves it.
+    With require_disk, a boot where the ATA
     probe found no disk fails with a reason that names it (the "no disk"
     boot_flake measures; fixed in 0.24.2), instead of failing later on a
     file test with a confusing message."""
     vm.wait_serial(r"Shell started!", timeout)
-    vm.wait_prompt(10)
+    m = vm.wait_serial(PROMPT_RE + "|" + RASTER_AT_BOOT_RE, 15)
+    if m.group(0).startswith("raster"):
+        vm.press("esc")
+        vm.wait_serial(r"raster: done", 10)
+        vm.wait_prompt(10)
     if require_disk and "[FAT16] Initializing... OK" not in vm.serial():
         raise NoDisk("boot: %s; FAT16 not mounted (see boot_flake)" % NO_DISK_MSG)
 

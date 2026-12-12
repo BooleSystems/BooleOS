@@ -22,7 +22,7 @@ import os
 import re
 import sys
 
-from qemu_driver import Vm, ROOT, boot_to_shell, TestFailure
+from qemu_driver import Vm, ROOT, boot_to_shell, grub_boot, TestFailure
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import gen_font  # noqa: E402
@@ -34,7 +34,6 @@ FB_RE = (r"\[FB\]\s+Framebuffer (\d+)x(\d+)x(\d+) at 0x[0-9A-Fa-f]+, "
          r"80x25 console, font scale (\d)")
 PALETTE = [0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
            0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF]
-TEXT_ENTRY = 3   # GRUB entries: default, serial debug, Safe Mode, text mode
 
 
 def rgb(v):
@@ -133,10 +132,7 @@ def run(ctx):
             raise TestFailure("no white-on-red cell: the crash banner is not on the console")
 
     with Vm(ctx.name, subdir="text", keep_dir=True) as vm:
-        vm.wait_screen(r"BooleOS \(text mode\)", 30)
-        for _ in range(TEXT_ENTRY):
-            vm.press("down")
-        vm.press("ret")
+        grub_boot(vm, r"\(text mode\)")
         boot_to_shell(vm, require_disk=False)
         if "[FB]   VGA text mode, 80x25" not in vm.serial():
             raise TestFailure("text-mode entry: no '[FB] VGA text mode' line on serial")

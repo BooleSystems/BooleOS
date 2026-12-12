@@ -25,8 +25,8 @@ GRUB entries (`tools/grub.cfg.in`):
 
 | Entry | Screen |
 |---|---|
-| `BooleOS vX.Y.Z` (default) | framebuffer when GRUB can set one |
-| `BooleOS (serial debug mode)` | same as the default |
+| `BooleOS vX.Y.Z` (default) | framebuffer when GRUB can set one; the shell opens Raster first |
+| `BooleOS (GUI debug)` | nightly builds only: framebuffer, `debug` serial detail, the shell without Raster |
 | `BooleOS (Safe Mode)` | always VGA text mode (`gfxpayload=text`) |
 | `BooleOS (text mode)` | always VGA text mode, for a machine whose framebuffer does not work |
 | `BooleOS vX.Y.Z (previous release)` | VGA text mode, like every version before 0.28.0 |

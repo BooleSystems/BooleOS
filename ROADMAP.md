@@ -98,7 +98,7 @@ Done; see the table above and CHANGELOG `[0.17.0]`. One item carried over, not b
 
 Done; see the table above, CHANGELOG `[0.18.0]`, `docs/hal.md` and `docs/safemode.md`. Items from the original plan that were deliberately **not** done in this phase, carried over:
 
-- Safe Mode's GRUB entries **GUI debug** and **Text mode**, and "reboot into GUI debug" in its reboot submenu — they need the GUI (Phase 28); for now the menu has Default, serial debug mode, Safe Mode and the previous release.
+- Safe Mode's GRUB entries **GUI debug** and **Text mode**, and "reboot into GUI debug" in its reboot submenu: done in 0.28.0 (Phase 28, docs/safemode.md "Boot menu").
 - Safe Mode's **erase** action (can call `fat16_unlink()` directly since Phase 22; not written yet) and the **disk check with verify-only vs. verify-and-repair** submenu (an fsck-like feature; its own sub-phase, not scheduled yet). The restricted shell is read-only for now.
 
 ### Phase 19 — SDK / app-development experience (closed in 0.19.0)

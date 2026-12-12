@@ -334,9 +334,10 @@ phase. Generically, the banner looks like:
 
 ## The GRUB menu
 
-The generated menu (`tools/grub.cfg.in`) has four entries: the default boot,
-"BooleOS (serial debug mode)", "BooleOS (Safe Mode)" (boots with the `safemode`
-argument, see `docs/safemode.md`) and "BooleOS v<version> (previous release)".
+The generated menu (`tools/grub.cfg.in`) has these entries: the default boot
+(opens Raster), "BooleOS (GUI debug)" (nightly builds only), "BooleOS (text
+mode)", "BooleOS (Safe Mode)" (boots with the `safemode` argument, see
+`docs/safemode.md`) and "BooleOS v<version> (previous release)".
 Safe Mode also starts by itself after 3 boots in a row that never reached the
 shell prompt.
 
@@ -346,7 +347,7 @@ shell prompt.
 every `vga_putchar()` call already mirrors its character to serial
 automatically. `make run` passes `-serial stdio` to QEMU, so the same
 boot log VGA shows also appears in the terminal you ran `make run`
-from. The "BooleOS (serial debug mode)" entry passes a `debug` boot argument.
+from. The "BooleOS (GUI debug)" entry (nightly builds; "serial debug mode" before 0.28.0) passes a `debug` boot argument, and so does a GUI debug boot asked for in Safe Mode's Reboot submenu.
 The kernel reads it (`boot_has_flag("debug")` in `hal_boot_init()`, stored in
 the global `g_debug_boot`) and, while it is set, adds detail to the **serial
 port only** (the screen looks exactly like a normal boot). Each extra line

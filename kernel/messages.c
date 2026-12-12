@@ -51,6 +51,7 @@ static const char *const g_msgs[] = {
     [MSG_BOOT_MOUNTING_IMAGE] = "Mounting image...\n",
     [MSG_TAG_EXEC] = "[EXEC] ",
     [MSG_BOOT_LOADING_SHELL] = "Loading shell...\n",
+    [MSG_BOOT_GUIDEBUG_ONCE] = "[BOOT] GUI debug (asked for in Safe Mode)\n",
     [MSG_BOOT_ERROR_LOADING_SHELL] = "ERROR loading shell\n",
     [MSG_BOOT_SHELL_STARTED] = "\n Shell started!\n",
 
@@ -207,6 +208,7 @@ static const char *const g_msgs[] = {
     [MSG_SAFE_REBOOT_TITLE] = "Reboot\n\n",
     [MSG_SAFE_REBOOT_1] = "  1. Normal (reset boot failure counter)\n",
     [MSG_SAFE_REBOOT_2] = "  2. Safe Mode (keep boot failure counter)\n",
+    [MSG_SAFE_REBOOT_3] = "  3. GUI debug (reset boot failure counter)\n",
     [MSG_SAFE_REBOOT_BACK] = "  0. Back (or ESC)\n",
     [MSG_SAFE_REBOOT_NOTE_LOW] = "\nNote: boot_fail_count is below the limit, so the next boot will be a normal one.\n",
     [MSG_SAFE_DISK_TITLE] = "Disk info (boot sector, LBA 0)\n\n",

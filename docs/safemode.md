@@ -93,7 +93,7 @@ Not covered by this test: a crash *inside* the saving code (the re-entry guard),
 
 The kernel of the last release stays bootable from the GRUB menu, covering what Safe Mode cannot: a bug in the boot code itself (paging, GDT/IDT, early init), which runs before any Safe Mode flag is even read.
 
-- **Menu** (`tools/grub.cfg.in`): Default, serial debug mode, Safe Mode (`safemode` flag, since pass 2) and **"BooleOS v<version> (previous release)"**, booting `/boot/prev-booleos.elf` with `/boot/prev-ramfs.img`. The entry is a block between `## PREV-BEGIN` / `## PREV-END` marker lines; `tools/Makefile`'s "GEN grub.cfg" rule fills `@PREV_VERSION@` from `tools/prev/VERSION` and deletes the block (and the ISO gets no `prev-*` files) when `tools/prev/` doesn't hold a complete snapshot. The title says "previous release" (English UI text) plus the version.
+- **Menu** (`tools/grub.cfg.in`, since 0.28.0, see "Boot menu" below): Default (GUI), GUI debug (nightly builds only), text mode, Safe Mode (`safemode` flag, since pass 2) and **"BooleOS v<version> (previous release)"**, booting `/boot/prev-booleos.elf` with `/boot/prev-ramfs.img`. The entry is a block between `## PREV-BEGIN` / `## PREV-END` marker lines; `tools/Makefile`'s "GEN grub.cfg" rule fills `@PREV_VERSION@` from `tools/prev/VERSION` and deletes the block (and the ISO gets no `prev-*` files) when `tools/prev/` doesn't hold a complete snapshot. The title says "previous release" (English UI text) plus the version.
 - **`tools/prev/`** (tracked in git on purpose, not ignored): `booleos.elf`, `ramfs.img` and a one-line `VERSION`. The kernel and the ramfs are kept **together** — the old kernel needs its own userland, because the syscall ABI must match.
 - **`make snapshot`** copies the current `build/booleos.elf` and `build/ramfs.img` there and writes the version from `kernel/version.h`. It is never run by `all`, `run` or any other target. **Release routine:** after a release is tagged, on the tagged tree run `make clean && make && make snapshot` and commit `tools/prev/`; the *next* release's ISO then offers that release as its "previous release". (`make clean` only removes `build/`, so `tools/prev/` survives.)
 - **Behavior to expect:** the old kernel does not know the failure counter, so booting it neither increments nor resets `boot_fail_count`. If you got there because of repeated failures the counter is still at the limit, and the next normal boot lands in Safe Mode again — from which "Reboot normally" resets it. That is the intended behavior.
@@ -120,7 +120,7 @@ Main menu item **5. Restricted shell (initializes disk access)**. Tier 1 never t
 Runs before the PMM/VMM/heap/scheduler, so it uses only the HAL (console, input, block I/O, power) and bootcfg, with **static buffers only** (a 512-byte sector buffer, a small input buffer; no `kmalloc`). All text is in the message table (`MSG_SAFE_*`). The main menu is redrawn every time you come back to it; an invalid key is ignored. There is no "continue booting": Safe Mode is left only by rebooting, never resumed in place (that would mean trusting the subsystems that may be why we are here).
 
 1. **Reboot normally** — sets `boot_fail_count` to 0, writes it, `power_reboot()`. If the counter can't be written, it warns and reboots anyway.
-2. **Reboot...** — submenu: *1. Normal (reset counter)* (same as item 1), *2. Safe Mode (keep counter)* (`power_reboot()` without touching the counter), *0 / ESC* back. Option 2 lands in Safe Mode again only while the counter is at or above the limit; if Safe Mode was entered with the `safemode` flag and the counter is lower, the next boot is a normal one, and the submenu says so. GUI debug / Text mode join this submenu with the GUI (Phase 28).
+2. **Reboot...** — submenu: *1. Normal (reset counter)* (same as item 1), *2. Safe Mode (keep counter)* (`power_reboot()` without touching the counter), *3. GUI debug (reset counter)* (since 0.28.0: same as option 1, plus a one-shot `next_boot=guidebug` key in the config sector; the next boot reads it, removes it, prints `[BOOT] GUI debug (asked for in Safe Mode)`, turns on the `debug` detail and does not open Raster; the boot after that is normal again; it works in every build, nightly or not), *0 / ESC* back. Option 2 lands in Safe Mode again only while the counter is at or above the limit; if Safe Mode was entered with the `safemode` flag and the counter is lower, the next boot is a normal one, and the submenu says so. Text mode is not in this submenu: GRUB sets the video mode before the kernel runs, so only the GRUB entry can choose it.
 3. **Disk info** — reads LBA 0 raw (no FAT16 initialization, which would need the heap) and prints bytes/sector, sectors/cluster, reserved sectors, number of FATs, root entries, total sectors, sectors/FAT, the volume label and FS-type fields (when the extended boot record signature `0x29` is present) and whether the boot signature `55 AA` is valid; then whether the config sector is available and the current `boot_fail_count`. Any key returns.
 4. **Sector hexdump** — asks for an LBA (decimal digits only, at most 10, Enter confirms, Backspace corrects, ESC cancels; empty, non-digit and overflowing input are rejected with a message and asked again), reads it and prints 16 bytes per line as hex plus an ASCII column (`.` for non-printable). A sector is shown in **two pages** of 256 bytes because 32 lines would not fit the 25-line screen; any key advances/returns. LBAs above `0x0FFFFFFF` are refused (the ATA driver is LBA28 and would silently alias).
 
@@ -132,7 +132,7 @@ The temporary `[BOOTCFG]` serial dump was removed from `kmain`; nothing extra is
 - **Counter and entry** (`kmain`): after the disk is up, `bootcfg_read()`. If the config sector is unavailable (no disk, or a disk without the reserved layout) the whole mechanism is skipped and boot is as before — there is nowhere to record failures. Otherwise: if `boot_fail_count >= BOOTCFG_FAIL_THRESHOLD` (3, in `bootcfg.h`) **or** the `safemode` flag is on the command line, `kmain` calls `safemode_enter()` **without touching the counter**; else it writes `boot_fail_count + 1` and continues booting.
 - **Reset** (`sys_read`): on the first *keyboard* read (fd 0, after any stdin redirection is resolved) by any process — once per kernel lifetime, guarded by `g_boot_considered_up` — the counter is written back to 0. An interactive read only happens after a prompt was printed. (Reads from a redirected stdin don't count.)
 - **The entry function** (`kernel/safemode.h/.c`, `safemode_enter()`, never returns): in this pass it was a one-action stub; pass 3 replaced it with the TUI above.
-- Expected effect on the boot: the counter is 1 during boot and back to 0 once the shell asks for input. A boot that dies in between leaves it at >= 1; three in a row send the fourth boot to Safe Mode. Booting the "serial debug mode" entry does **not** enter Safe Mode (only the `safemode` word does; no GRUB entry passes it yet — pass 5).
+- Expected effect on the boot: the counter is 1 during boot and back to 0 once the shell asks for input. A boot that dies in between leaves it at >= 1; three in a row send the fourth boot to Safe Mode. Booting the "GUI debug" entry (before 0.28.0: "serial debug mode") does **not** enter Safe Mode (only the `safemode` word does; no GRUB entry passes it yet — pass 5).
 - (The temporary `[BOOTCFG]` serial dump used to verify this pass was removed in pass 3.)
 
 ## Implemented in pass 1
@@ -149,7 +149,7 @@ A tiny `key=value` store in **one raw sector, LBA 1**, outside the filesystem, a
 
 ### The boot command line (`arch/x86/multiboot2.h`, HAL)
 
-The kernel used to ignore the Multiboot2 command line (the `debug` word of the "serial debug mode" GRUB entry was never read; since 0.20.1 it turns on extra serial-only boot detail, see `docs/setup.md`, "Debug via serial"). Now `multiboot2_find_cmdline()` parses tag type 1, and the HAL gained:
+The kernel used to ignore the Multiboot2 command line (the `debug` word of the "serial debug mode" GRUB entry (since 0.28.0: "GUI debug") was never read; since 0.20.1 it turns on extra serial-only boot detail, see `docs/setup.md`, "Debug via serial"). Now `multiboot2_find_cmdline()` parses tag type 1, and the HAL gained:
 
 - `boot_get_module()` / `boot_get_info_region()` (pass 4) — the ramfs module range and the boot-info block, so tier 2 can reserve them in the PMM;
 - `boot_get_cmdline(out, max)` — the text after the kernel path in the GRUB entry (length, or -1 if none);
@@ -163,7 +163,7 @@ The kernel used to ignore the Multiboot2 command line (the `debug` word of the "
   - *Tier 1* uses only what is ready: console, keyboard, block HAL, power, PCI — menu, counter reset, reboot submenu, disk info, sector hexdump. No heap.
   - *Tier 2* (restricted shell with files) initializes the PMM, VMM, heap and FAT16 **on demand** from a menu entry (`fat16_init()` calls `kmalloc` for the FAT cache). If that crashes, the counter is still >= N, so the next boot lands in Safe Mode again.
 - **TUI.** Numbered menu with submenus; destructive actions always go through their own confirmation screen; fsck-like operations split into verify-only vs verify-and-repair. Restricted shell: built-ins only, calling FAT16/HAL functions directly (no processes, no `run`), static `help` text.
-- **GRUB** (implemented in passes 2 and 5). Entries: Default, serial debug mode, Safe Mode (`multiboot2 /boot/booleos.elf safemode`), and a permanent "previous release" entry. The GUI-debug and Text-mode entries wait for the GUI (Phase 28). The previous-release entry needs **both** the old `booleos.elf` and the old `ramfs.img` (the userland ABI must match the kernel), kept in a tracked `tools/prev/` and refreshed by a `make snapshot` step after each release tag.
+- **GRUB** (implemented in passes 2 and 5). Entries since 0.28.0: Default (`gui`), GUI debug (`debug`, nightly builds only, the GENERATE step of `tools/Makefile` deletes the block for any other version), text mode (`gfxpayload=text`), Safe Mode (`multiboot2 /boot/booleos.elf safemode`), and a permanent "previous release" entry. The previous-release entry needs **both** the old `booleos.elf` and the old `ramfs.img` (the userland ABI must match the kernel), kept in a tracked `tools/prev/` and refreshed by a `make snapshot` step after each release tag.
 
 ## Files
 
@@ -175,6 +175,20 @@ kernel/safeshell.h/.c   Safe Mode restricted shell (tier 2)
 kernel/hal.h/.c         boot_get_cmdline(), boot_has_flag()
 arch/x86/multiboot2.h   cmdline tag (type 1) parser
 tools/make_disk.sh      mkfs.vfat -R 8
-tools/grub.cfg.in       menu template (Default, serial debug, Safe Mode, previous release)
+tools/grub.cfg.in       menu template (Default, GUI debug, text mode, Safe Mode, previous release)
 tools/prev/             previous-release booleos.elf + ramfs.img + VERSION (make snapshot)
 ```
+
+## Boot menu
+
+Since 0.28.0 the menu is: the default entry (boots with `gui`: the shell opens Raster before its first prompt), "BooleOS (GUI debug)" (nightly builds only: the `debug` boot argument, the framebuffer console with the shell and no Raster), "BooleOS (text mode)" (VGA text mode, the shell), "BooleOS (Safe Mode)" and "BooleOS v<version> (previous release)". GUI debug replaced the old "serial debug mode" entry; its `[DEBUG]` serial detail is the same.
+
+- The kernel passes `gui` on to the shell (`syscall_set_boot_arg()` before
+  `exec("shell")`) only when the framebuffer is up and the boot is not a GUI
+  debug boot asked for in Safe Mode. `user/shell.c` then runs Raster in the
+  foreground before its first prompt; Esc, the Super key or the exit tile
+  bring the prompt.
+- GUI debug follows CLAUDE.md's "GUI with a universal terminal already open,
+  mirroring to serial": until Raster has windows, that terminal is the
+  framebuffer console with the shell, which already mirrors to serial.
+- Tested by `boot_menu` (docs/testing.md).

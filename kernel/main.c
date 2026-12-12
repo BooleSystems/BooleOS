@@ -23,6 +23,7 @@
 #include "scheduler.h"
 #include "ramfs.h"
 #include "exec.h"
+#include "syscall.h"
 #include "drivers/ata.h"
 #include "fs/fat16.h"
 #include "drivers/pci.h"
@@ -33,6 +34,9 @@
 // ── serial-only boot detail (the "debug" boot argument, g_debug_boot) ──────
 // These write straight to the serial port, never through console_*(): the
 // screen stays exactly as in a normal boot, and nothing gets mirrored twice.
+// Set when Safe Mode asked for one GUI debug boot: debug output on, no Raster.
+static int g_gui_debug_once = 0;
+
 static void dbg_s(const char *s) { while (*s) serial_putchar(*s++); }
 
 // 8 hex digits, no prefix.
@@ -233,6 +237,22 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         // there is nowhere to record failures, so boot as usual.
         if (disk_ok) bootcfg_read();
         if (bootcfg_is_available()) {
+            // Safe Mode asked for one GUI debug boot (Reboot submenu, option 3).
+            char next[16];
+            if (bootcfg_get(BOOTCFG_KEY_NEXT_BOOT, next, sizeof(next)) > 0) {
+                const char *want = BOOTCFG_NEXT_BOOT_GUIDEBUG;
+                int i = 0;
+                while (want[i] && next[i] == want[i]) i++;
+                if (want[i] == '\0' && next[i] == '\0') {
+                    g_debug_boot = 1;
+                    g_gui_debug_once = 1;
+                    console_puts(msg(MSG_BOOT_GUIDEBUG_ONCE));
+                }
+                bootcfg_remove(BOOTCFG_KEY_NEXT_BOOT);
+                bootcfg_write();
+            }
+        }
+        if (bootcfg_is_available()) {
             uint32_t fails = bootcfg_get_u32(BOOTCFG_KEY_FAIL_COUNT, 0);
             int requested = boot_has_flag("safemode");
             // The previous run crashed and Safe Mode has not acknowledged it yet
@@ -373,6 +393,10 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         debug_step("ramfs mounted, starting the shell");
         print_tag(msg(MSG_TAG_EXEC));
         console_puts(msg(MSG_BOOT_LOADING_SHELL));
+        // Default GRUB entry ("gui" flag): the shell opens Raster first. Not on
+        // a GUI debug boot, and not without a framebuffer (text mode).
+        if (boot_has_flag("gui") && !g_gui_debug_once && vga_framebuffer_mode())
+            syscall_set_boot_arg("gui");
         if (!exec("shell", 0, 0)) {   /* no launcher process at boot — starts at the root */
             console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
             console_puts(msg(MSG_BOOT_ERROR_LOADING_SHELL));
