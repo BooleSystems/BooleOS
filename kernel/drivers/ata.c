@@ -11,6 +11,7 @@
 #include "../idt.h"
 #include "../serial.h"
 #include "../pic.h"
+#include "../irq.h"
 #include <stdint.h>
 
 /* ── register offsets relative to the channel base ───────── */
@@ -92,10 +93,17 @@ static uint8_t  g_lba_sel   = 0;    /* 0xE0=master LBA, 0xF0=slave LBA */
    waiting for its OWN command's real completion — intermittently,
    depending on whether the drive happens to already be ready by the
    time it checks DRQ. ata_read_sector()/ata_write_sector() close this
-   by resetting g_irq_fired to 0 right after issuing EACH new command
-   (not just when a wait finishes), so no leftover value from a prior
-   command — polled or IRQ-driven — can be mistaken for the one just
-   issued. */
+   by resetting g_irq_fired to 0 for EACH new command (not just when a
+   wait finishes), so no leftover value from a prior command, polled or
+   IRQ-driven, can be mistaken for the one just issued.
+
+   The reset goes right BEFORE outb(REG_CMD), never after it: the drive
+   can raise the new command's IRQ as soon as the command is written, and
+   a reset placed after the outb would erase that IRQ, leaving
+   ata_wait_irq() blocked with nothing left to wake it. Before the outb,
+   the only IRQ that can still land is a late one from the previous
+   command, and that one is delivered as soon as interrupts are on (every
+   caller runs with IF=1), i.e. before the reset. */
 static volatile int  g_irq_fired  = 0;
 static process_t    *g_irq_waiter = 0;
 
@@ -107,10 +115,11 @@ static void ata_irq_handler(uint32_t int_no) {
     (void)inb(g_base + REG_STATUS);   /* reading Status clears the drive's IRQ line */
     g_irq_fired = 1;
     if (g_irq_waiter) {
-        /* only wake it if it's still the same blocked wait we set up —
-           if it was killed (and its slot possibly reused) while
-           waiting, process_exit() already moved it out of BLOCKED */
-        if (g_irq_waiter->state == PROCESS_BLOCKED)
+        /* only wake it if it's still in the wait we set up (SLEEPING with
+           the timeout as its wake tick, see ata_wait_irq()). If it was
+           killed (and its slot possibly reused) while waiting,
+           process_exit() already moved it out of that state. */
+        if (g_irq_waiter->state == PROCESS_SLEEPING)
             g_irq_waiter->state = PROCESS_READY;
         g_irq_waiter = 0;
     }
@@ -126,31 +135,96 @@ static void ata_irq_init(int channel) {
     pic_unmask_irq(channel == 0 ? 14 : 15);
 }
 
+/* Safety net for ata_wait_irq(): how long a command may take before the
+   wait gives up. 500 ticks = 5 s at 100 Hz. Nothing in QEMU comes near it
+   (a wait there takes 0-1 tick); a real drive spinning up can take a few
+   seconds. Reaching it means the IRQ was lost or the drive hung: the wait
+   logs it on the serial port and returns -1 instead of blocking forever. */
+#define ATA_IRQ_TIMEOUT_TICKS 500u
+
+static void ata_log_s(const char *s) { while (*s) serial_putchar(*s++); }
+static void ata_log_u(uint32_t v) {
+    char b[11];
+    int i = 10;
+    b[i] = 0;
+    do { b[--i] = (char)('0' + v % 10); v /= 10; } while (v);
+    ata_log_s(b + i);
+}
+
+static int wait_bsy_clear_after_reset(uint16_t ctrl);
+static void ata_delay(void);
+
+/* After a timed-out command the drive may still be BSY, or sitting in DRQ
+   with a sector nobody read; an ATA drive (QEMU's included) ignores every
+   new command in that state, so without this one lost IRQ would leave the
+   disk dead until reboot. Software reset of the channel (SRST, then nIEN=0
+   so the drive raises IRQs again, as probe() does), wait for BSY to clear
+   (bounded in ticks), select the drive again. Called with the gate held. */
+static void ata_recover_after_timeout(void) {
+    outb(g_ctrl, 0x04);                               /* SRST */
+    for (int i = 0; i < 8; i++) (void)inb(g_ctrl);    /* >= 5 us */
+    outb(g_ctrl, 0x00);                               /* SRST off, nIEN=0 */
+    for (int i = 0; i < 8; i++) (void)inb(g_ctrl);
+    int ok = wait_bsy_clear_after_reset(g_ctrl) == 0;
+    outb(g_base + REG_DRIVE_HEAD, g_lba_sel);
+    ata_delay();
+    g_irq_fired = 0;
+    ata_log_s(ok ? "[ATA] channel reset after the timeout\n"
+                 : "[ATA] channel reset after the timeout: still BSY\n");
+}
+
 /* Waits for the ATA IRQ that signals the current command finished.
+   Returns 0 when it arrived, -1 on timeout (ATA_IRQ_TIMEOUT_TICKS), after
+   resetting the channel (ata_recover_after_timeout()).
    Must only be called with a current process (the caller is
    responsible for falling back to polling otherwise — see the
    process_current() checks in ata_read_sector/ata_write_sector).
 
    Race-free by construction: the "did it already fire?" check and
-   the "go to sleep" transition happen in the same cli/sti section,
-   so an IRQ that arrives early (before we decided to block) is never
-   missed — we just see the flag already set and skip blocking. */
-static void ata_wait_irq(void) {
-    process_t *self = process_current();
-    if (!self) return;
+   the "go to sleep" transition happen in the same irq_save/irq_restore
+   section, so an IRQ that arrives early (before we decided to block) is
+   never missed: we just see the flag already set and skip blocking.
 
-    __asm__ volatile ("cli");
+   The process sleeps (PROCESS_SLEEPING) with the timeout as its wake
+   tick, so either the IRQ handler or the timer's process_wake_sleepers()
+   makes it READY, whichever comes first. Which one it was is decided
+   again with interrupts off: the handler clears g_irq_waiter, so if it
+   still points at us, the IRQ never came. Clearing it there also means
+   a late IRQ wakes nobody; its g_irq_fired is discarded by the next
+   command, which resets the flag before its outb(REG_CMD). */
+static int ata_wait_irq(const char *what) {
+    process_t *self = process_current();
+    if (!self) return 0;
+
+    uint32_t flags = irq_save();
     if (g_irq_fired) {
         g_irq_fired = 0;
-        __asm__ volatile ("sti");
-        return;
+        irq_restore(flags);
+        return 0;
     }
+    uint32_t start = timer_get_ticks();
     g_irq_waiter = self;
-    self->state  = PROCESS_BLOCKED;
-    __asm__ volatile ("sti");
+    process_sleep(self, start, ATA_IRQ_TIMEOUT_TICKS);
+    irq_restore(flags);
 
-    scheduler_block_current();   /* resumes once ata_irq_handler wakes us */
+    scheduler_block_current();   /* resumes on the IRQ or on the timeout */
+
+    flags = irq_save();
+    int timed_out = (g_irq_waiter == self);
+    if (timed_out) g_irq_waiter = 0;
     g_irq_fired = 0;             /* consume it for the next operation */
+    irq_restore(flags);
+
+    if (timed_out) {
+        ata_log_s("[ATA] IRQ timeout: ");
+        ata_log_s(what);
+        ata_log_s(" after ");
+        ata_log_u(timer_get_ticks() - start);
+        ata_log_s(" ticks\n");
+        ata_recover_after_timeout();
+        return -1;
+    }
+    return 0;
 }
 
 /* ── exclusion gate ───────────────────────────────────────────
@@ -353,12 +427,10 @@ int ata_read_sector(uint32_t lba, void *buf) {
     outb(g_base + REG_LBA_LO,     (uint8_t)(lba));
     outb(g_base + REG_LBA_MID,    (uint8_t)(lba >> 8));
     outb(g_base + REG_LBA_HI,     (uint8_t)(lba >> 16));
-    outb(g_base + REG_CMD,        CMD_READ);
-    /* Discard whatever g_irq_fired held from a PREVIOUS command before
-       waiting on THIS one's completion — see the comment on
-       g_irq_fired below for why this specific point, not just the end
-       of ata_wait_irq(), is what actually closes the race. */
+    /* Discard whatever g_irq_fired held from a PREVIOUS command, before
+       issuing this one (see the comment on g_irq_fired for why before). */
     g_irq_fired = 0;
+    outb(g_base + REG_CMD,        CMD_READ);
 
     /* READ SECTORS asserts an IRQ once the sector is ready (BSY=0,
        DRQ=1 on success). If we're running inside a scheduled process,
@@ -366,7 +438,7 @@ int ata_read_sector(uint32_t lba, void *buf) {
        before the scheduler runs anything) fall back to the original
        polling wait — there's no process to block/wake yet. */
     if (process_current()) {
-        ata_wait_irq();
+        if (ata_wait_irq("read") < 0) { ata_gate_release(); return -1; }
         uint8_t st = inb(g_base + REG_STATUS);
         if ((st & ATA_SR_ERR) || !(st & ATA_SR_DRQ)) { ata_gate_release(); return -1; }
     } else {
@@ -393,8 +465,8 @@ int ata_write_sector(uint32_t lba, const void *buf) {
     outb(g_base + REG_LBA_LO,     (uint8_t)(lba));
     outb(g_base + REG_LBA_MID,    (uint8_t)(lba >> 8));
     outb(g_base + REG_LBA_HI,     (uint8_t)(lba >> 16));
+    g_irq_fired = 0;   /* before the outb: see the comment on g_irq_fired */
     outb(g_base + REG_CMD,        CMD_WRITE);
-    g_irq_fired = 0;   /* see the matching comment in ata_read_sector */
     ata_delay();
 
     /* WRITE SECTORS' initial "ready for data" transition (BSY->0,
@@ -412,7 +484,7 @@ int ata_write_sector(uint32_t lba, const void *buf) {
        flush. Issuing another command (FLUSH) while BSY is still set
        would be invalid per the ATA protocol. */
     if (process_current()) {
-        ata_wait_irq();
+        if (ata_wait_irq("write") < 0) { ata_gate_release(); return -1; }
     } else {
         if (wait_not_busy() < 0) { ata_gate_release(); return -1; }
     }
@@ -424,10 +496,10 @@ int ata_write_sector(uint32_t lba, const void *buf) {
        was committed to media within the deadline — it does NOT
        mean the data is gone, so this is NOT propagated as a write
        failure. */
+    g_irq_fired = 0;   /* before the outb: see the comment on g_irq_fired */
     outb(g_base + REG_CMD, CMD_FLUSH);
-    g_irq_fired = 0;   /* see the matching comment in ata_read_sector */
     if (process_current()) {
-        ata_wait_irq();
+        (void)ata_wait_irq("flush");   /* best effort: a timeout is logged, not a write failure */
     } else {
         wait_not_busy();
     }

@@ -13,9 +13,19 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.23.0** (`kernel/version.h`). Last closed phase:
-**Phase 23** (process memory release: `process_exit()` frees the page
-directory and page tables), released as `0.23.0`, tagged `v0.23.0`.
+Current version: **0.24.0** (`kernel/version.h`). Last closed phase:
+**Phase 24** (e1000 driver, ARP, IPv4, ICMP echo, `ping`), released as
+`0.24.0`, tagged `v0.24.0`. Next: Phase 25 (AHCI). `nightly` carries
+`0.25.0-nightly` work from here on.
+
+`cd tools && make test` validates headless (docs/testing.md, 10 cases); it
+builds into `build-test/` and never touches `build/`. CI runs it on every
+push to `nightly`. Still open in docs/TODO.md: the ATA probe "no disk"
+(~3% of boots, the `boot_flake` case is XFAIL) and the selftest hangs seen
+only before the idle-loop fix. The harness covers Safe Mode's menu and
+restricted shell (`safemode`) and the GRUB previous-release entry
+(`prev_release`); it does not cover the editor or a crash and reboot
+(QEMU runs with `-no-reboot`).
 
 ### Closed phases (one line each; detail in CHANGELOG.md / README.md)
 
@@ -47,8 +57,11 @@ directory and page tables), released as `0.23.0`, tagged `v0.23.0`.
 - Phase 23 — Process memory release (23-B): `vmm_destroy_directory()`,
   `process_exit()` frees the PD and page tables, selftest expanded to 34
   tests — `0.23.0`. 23-A/23-C had landed in Phase 21.
+- Phase 24 — `e1000` driver + minimal TCP/IP: raw driver (24-A), ARP
+  (24-B), IPv4 + ICMP echo, `SYS_PING`, shell `ping` (24-C); headless QEMU
+  harness `make test` and CI; idle-loop lost-wakeup fix — `0.24.0`.
 
-### Next: Phase 24 — `e1000` driver + minimal TCP/IP
+### Next: Phase 25 — AHCI driver
 
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
@@ -60,11 +73,26 @@ before the DOOM port (Phase 31).
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 24–31, v1.0.0 closes right after Phase 31, the DOOM port). A
+(Phases 25–31, v1.0.0 closes right after Phase 31, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
 
+- **Every process directory copies all kernel PDEs present at creation
+  (24-A), and kernel PDEs never have `VMM_USER`.** That is how a boot-time
+  kernel mapping above 8 MB (the e1000 MMIO window) reaches every process.
+  Code walking a process directory must skip non-`VMM_USER` PDEs
+  (`process_fork()`, `vmm_destroy_directory()`), and kernel mappings above
+  8 MB must be made before the first `exec()`. See `docs/memory.md`,
+  `docs/network.md`.
+- **The network stack runs only in the kmain idle loop (24-C), so it has no
+  locks.** `net_service()` runs after `scheduler_run_once()`, where the timer
+  never preempts into a process. Nothing in `kernel/net/` or the e1000
+  send/receive path may be called from a process or an IRQ handler; a
+  process (`SYS_PING`) only touches the ping state block under
+  `irq_save()`/`irq_restore()` and sleeps a tick between reads. A new
+  network user (UDP, TCP) or turning on the e1000 IRQ has to keep that rule
+  or add a hand-off. See `docs/network.md`, "Concurrency (24-C)".
 - **`vga_putchar()`/`vga_clear()`/`vga_set_cursor()` run with interrupts off
   for their whole body (0.22.1).** Any process can reach them through
   `SYS_WRITE`/`SYS_CLEAR`/`SYS_GOTOXY` (echo included, since `SYS_READ`'s
@@ -232,11 +260,6 @@ package manager phase was deliberately decided against — don't add one.
   processes**; `SYS_GETARG` can read an arg clobbered by another exec.
   `sys_exec_pipe()` clears it (17-C). Needs per-process argument storage;
   `SYS_EXEC_PIPE` also has no argument register left. 
-- **`pt_next` in `kernel/memory/vmm.c` starts at `PAGE_TABLE_START`, but
-  `vmm_init()` writes two page tables there without advancing it.** The
-  first `map_page_early()` creating a NEW page table would overwrite the
-  0–4 MB identity map. Harmless today (heap 4–8 MB is inside the present
-  PDE 1). Fix: init `pt_next` to `PAGE_TABLE_START + 2 * PAGE_SIZE`.
 - **No exit-code syscall:** `SYS_EXIT` ignores its code and `SYS_WAIT`
   returns nothing but 0 (the selftest passes child results through pipes).
 - **`dir_buf`/`sector_buf` in `fat16.c` are global buffers held across

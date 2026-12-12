@@ -17,7 +17,8 @@ only) whenever a version is closed.
 
 Known, intermittent, NOT blocking any phase:
 
-- TODO later: `probe()` in `kernel/drivers/ata.c` occasionally reports "no disk"
+- TODO later (now measured, see "Measured by the headless harness" below):
+  `probe()` in `kernel/drivers/ata.c` occasionally reports "no disk"
   at boot (seen in 17-B, in a Phase 20 test session, never reproduced on demand:
   9 cycles in 17-C and a 6-boot crash/reboot session in Phase 20 all showed
   `bsy cleared` in 1-2 ticks and status `0x58` after IDENTIFY). The temporary
@@ -26,6 +27,36 @@ Known, intermittent, NOT blocking any phase:
   the next occurrence: when it happens, keep the serial log of that boot and of the
   one before it, look at `altstatus BEFORE soft reset` and the step that failed,
   fix the cause, then REMOVE the trace. Related files: kernel/drivers/ata.c.
+
+Measured by the headless harness (`make test`, docs/testing.md), 2026-11-20:
+
+- TODO: unexplained selftest hangs, seen BEFORE the idle-loop fix (0.24.0,
+  docs/scheduler.md "Idle loop"): about 1 run in 3 never finished within
+  240 s headless, stopping at a different test each time (3, 7, 27, 28, 30).
+  The idle-loop lost wakeup only cost a tick per wait (the PIT always runs),
+  so it does not explain a run that stops for good. After the fix: 0 hangs in
+  20 runs without the trace, then 0 in 200 and 0 in 60 more (`make test
+  CASE=selftest RUNS=N`, 2026-11-20), every run finished. Not proven gone.
+  The ~15 s runs seen meanwhile (13 of 200, 5 of 60; median 6.07 s) are host
+  disk latency, not the guest: the timeline shows every disk test ~2x slower
+  instead of one stall, no `[ATA] IRQ timeout` appears, and with the disk
+  image on tmpfs instead of btrfs the selftest takes 1.30-1.56 s with 0 slow
+  runs in 60 (each guest FLUSH is an fdatasync on the host). If it shows
+  again: the `selftest` case keeps serial.log and screen.txt; also dump
+  `info registers`, `info pic` and `process_table` over QMP at that moment.
+  `ata_wait_irq()` now times out instead of blocking forever, so a lost ATA
+  IRQ would show as `[ATA] IRQ timeout` on the serial port.
+  Related files: kernel/main.c, kernel/scheduler.c, kernel/drivers/ata.c.
+- TODO: `probe()` "no disk" now reproduces headless: 10 of 100 boots in
+  total. 2/10, 2/10 and 2/10 on fresh disks from make_disk.sh and 2/10 on a
+  used disk, each set run with two VMs in parallel; 1/30 and 1/30 in two
+  boot_flake runs with one VM. So ~3% alone and ~20% with the host busier,
+  which looks like a timing race. Also on v0.23.0. The disk content is not
+  the cause. Then 0/30 twice after the idle-loop fix, which does not touch
+  probe() (it runs before the scheduler): chance (~16%) until shown otherwise. Signature, every time: `altstatus BEFORE soft reset
+  0x00000000` on 0x1F0 (master and slave), then status 0x00 after IDENTIFY.
+  `make test CASE=boot_flake RUNS=50` collects the logs. The `boot_flake`
+  case is XFAIL until this is fixed. Related files: kernel/drivers/ata.c.
 
 Found during Phase 23-B, outside its scope (not memory release):
 
@@ -44,7 +75,8 @@ Found during Phase 23-B, outside its scope (not memory release):
   PT_LOAD segment; two segments sharing a page would map it twice and leak
   the first frame. The current linker script page-aligns the segments, so
   no program in the tree hits it. Related files: kernel/elf.c.
-- TODO later: after killing `selftest` with Ctrl+C during the "file create"
+- TODO later (reproduced every run by `make test CASE=pmm_leak`, same
+  229344 -> 229300 B, PMM unchanged): after killing `selftest` with Ctrl+C during the "file create"
   test, the kernel heap (the "Heap" field of `fetch`) went from 229344 B to
   229300 B, 44 bytes less, and did not change after a full selftest. Not
   investigated, not blocking. Unconfirmed guesses: a kernel structure of a

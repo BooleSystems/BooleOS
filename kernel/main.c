@@ -25,6 +25,8 @@
 #include "drivers/ata.h"
 #include "fs/fat16.h"
 #include "drivers/pci.h"
+#include "drivers/e1000.h"
+#include "net/net.h"
 
 // ── serial-only boot detail (the "debug" boot argument, g_debug_boot) ──────
 // These write straight to the serial port, never through console_*(): the
@@ -315,6 +317,14 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     debug_step("PCI scan done");
     pci_print_list();
 
+    // Network card (Phase 24-A). After PCI (it looks the card up in the scan
+    // table) and before the first exec(): its registers are mapped into the
+    // kernel directory, and only PDEs present when a process directory is
+    // created get copied into it. Never fails the boot.
+    if (e1000_init())
+        net_init();   /* the stack runs from the idle loop below (net_service()) */
+    debug_step("network init done");
+
     print_separator();
 
     // ramfs + exec("init") — only if GRUB passed a module
@@ -342,9 +352,31 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     console_puts(msg(MSG_BOOT_SHELL_STARTED));
     console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
 
+    /* Idle loop. Halt only when nothing is READY, and decide that with
+       interrupts OFF: an IRQ that wakes a process (the ATA completion, the
+       keyboard, a timer sleeper) can land at any point while interrupts are
+       on, including right after a process blocked and switched back here.
+       Checked with interrupts on, such a wakeup was missed and the CPU sat
+       in hlt until the next PIT tick (10 ms per disk wait, ~120 s per
+       headless selftest; docs/scheduler.md, "Idle loop"). "sti; hlt" must
+       stay one asm statement with nothing in between: sti only lets
+       interrupts in after the NEXT instruction, so an IRQ pending from the
+       check on is taken by the hlt itself and wakes it, never lost. */
     for (;;) {
         scheduler_run_once();
-        __asm__ volatile ("sti; hlt");
+        /* Network step (Phase 24-C): receive, answer, move the pending ping
+           along. Here, with no current process, it can never be preempted
+           into a process; that is what keeps the stack unlocked
+           (docs/network.md, "Concurrency"). It wakes no process itself: a
+           process in SYS_PING sleeps one tick at a time and reads the
+           result when the timer wakes it. With nothing READY the hlt below
+           lasts until the next IRQ, so a frame waits at most one tick. */
+        net_service();
+        __asm__ volatile ("cli" ::: "memory");
+        if (scheduler_has_ready())
+            __asm__ volatile ("sti" ::: "memory");
+        else
+            __asm__ volatile ("sti; hlt" ::: "memory");
     }
 
 hang:

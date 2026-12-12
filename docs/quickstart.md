@@ -68,7 +68,7 @@ A window shows the GRUB menu, then the boot log and a shell prompt (`> `). The t
 
 ## 4. Things to try
 
-At the prompt type `help`. Useful commands: `ls`, `cd`, `pwd`, `cat <file>`, `mkdir`, `touch`, `edit <file>` (Ctrl+S saves, Ctrl+Q quits), `mem`, `ps`, `lspci`, `fetch`, `run selftest` (the automated regression suite, see [testing.md](testing.md)), `reboot`, `shutdown`. See [shell.md](shell.md) for the full list.
+At the prompt type `help`. Useful commands: `ls`, `cd`, `pwd`, `cat <file>`, `mkdir`, `touch`, `edit <file>` (Ctrl+S saves, Ctrl+Q quits), `mem`, `ps`, `lspci`, `ping 10.0.2.2` (IPv4 ping, see [network.md](network.md)), `fetch`, `run selftest` (the automated regression suite, see [testing.md](testing.md)), `reboot`, `shutdown`. See [shell.md](shell.md) for the full list.
 
 You do not need the mouse. If QEMU captures your keyboard or mouse, press `Ctrl+Alt+G` to release it.
 

@@ -1,8 +1,8 @@
 # BooleOS — Future roadmap
 
 The table below is the granular phase table: one row per phase AND per
-sub-phase, for both completed work (Phases 0–23, detailed in `README.md`,
-`CHANGELOG.md` and `docs/`) and planned work (Phases 24–31, ending at the
+sub-phase, for both completed work (Phases 0–24, detailed in `README.md`,
+`CHANGELOG.md` and `docs/`) and planned work (Phases 25–31, ending at the
 v1.0.0 milestone, detailed in the section further down). Planned
 sub-phases become completed rows as they land.
 
@@ -53,10 +53,10 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **23-A** | Free the process's physical data pages | ✅ Done | CHANGELOG `[0.21.0]` (done inside Phase 21), `docs/memory.md` |
 | **23-B** | Free the page directory (CR3) and page tables | ✅ Done | CHANGELOG `[0.23.0]`, `docs/memory.md` |
 | **23-C** | Page sharing via fork/COW (needs PMM refcount) | ✅ Done | CHANGELOG `[0.21.0]` (done inside Phase 21), `docs/memory.md` |
-| **24** | `e1000` driver + minimal TCP/IP (ping) | 🔜 Planned | below |
-| **24-A** | Raw driver: BAR mapping, RX/TX rings, one Ethernet frame | 🔜 Planned | below |
-| **24-B** | ARP | 🔜 Planned | below |
-| **24-C** | IP + ICMP (answer ping) | 🔜 Planned | below |
+| **24** | `e1000` driver + minimal TCP/IP (ping) | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
+| **24-A** | Raw driver: BAR mapping, RX/TX rings, one Ethernet frame | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
+| **24-B** | ARP | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
+| **24-C** | IP + ICMP (answer ping) | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
 | **25** | AHCI driver | 🔜 Planned | below |
 | **26** | USB HID via xHCI | 🔜 Planned | below |
 | **26-A** | Enumerate the xHCI controller | 🔜 Planned | below |
@@ -124,16 +124,13 @@ Done; see the table above, CHANGELOG `[0.23.0]` and `docs/memory.md`. 23-A and 2
 - The fixed 256 KB kernel heap and the identity-map design (the heap lives in the 4–8 MB range the PMM also hands to processes, and the kernel reaches physical frames only through the 0–8 MB identity map) were not touched. The 192 KB limit on FAT16 programs follows from them. This work has no phase scheduled and is a prerequisite of the DOOM port (Phase 31).
 - Three older problems found on the way are recorded in `docs/TODO.md` and not fixed: a stale ATA waiter pointer after a process is killed mid-command, a reserved child that stays blocked if its parent dies before making it ready, and `elf_load()` leaking a frame if two segments share a page.
 
-### Phase 24 — `e1000` driver + minimal TCP/IP
+### Phase 24 — `e1000` driver + minimal TCP/IP (closed in 0.24.0)
 
-- **Goal:** a modest starting point — respond to `ping` (ICMP echo request).
-- **Approach:** the `e1000` device was already detected via PCI enumeration in Phase 11. Steps: (a) use `pci.c` to find the device's memory BAR and map it via the VMM (it's memory-mapped I/O, unlike port I/O as used by ATA); (b) initialize RX/TX descriptor rings (the Intel datasheet is well documented publicly); (c) parse Ethernet frames; (d) implement ARP; (e) implement enough of IP+ICMP to answer a ping.
-- **Main risk:** the largest scope in the roadmap — split into sub-phases rather than attempting it all at once.
-- **Depends on:** Phase 11 (PCI) — already done. Independent of the other planned phases.
+Done; see the table above, CHANGELOG `[0.24.0]` and `docs/network.md`. 24-A is the raw driver (`kernel/drivers/e1000.c`: BAR mapped uncached, 16-descriptor RX/TX rings, polling), 24-B is ARP and 24-C is IPv4 plus ICMP echo: the guest answers ping and can ping (`SYS_PING`, shell `ping`). The stack runs from the idle loop, needs no lock, and keeps the e1000 IRQ masked. Validated in QEMU by the headless harness (`make test`), which this phase also added. Carried over, not done in this phase (`docs/network.md`, "Limits"):
 
-- 24-A: raw driver — map the memory BAR via the VMM, initialize the RX/TX descriptor rings, send/receive one Ethernet frame
-- 24-B: ARP (resolve MAC from IP)
-- 24-C: minimal IP + ICMP (answer ping)
+- One ping at a time, no ICMP errors, no fragment reassembly, no IPv4 options. A second network user (UDP, TCP) needs a request queue first.
+- Turning on the e1000 IRQ would cut the receive latency below one tick; it needs an IRQ-to-network hand-off that does not exist yet.
+- A kernel mapping made after the first process exists reaches no live process directory (`docs/memory.md`). Every driver maps at boot today.
 
 ### Phase 25 — AHCI driver (modern SATA)
 
@@ -219,7 +216,7 @@ Done; see the table above, CHANGELOG `[0.23.0]` and `docs/memory.md`. 23-A and 2
 
 ## Recommended priority order
 
-**Phase 23 → 24 → 25 → 26 → 27 → 28 → 29 → 30 → 31 → v1.0.0.**
+**Phase 24 → 25 → 26 → 27 → 28 → 29 → 30 → 31 → v1.0.0.**
 
 Dependency notes:
 

@@ -16,6 +16,7 @@
 #include "ramfs.h"
 #include "drivers/pci.h"
 #include "pipe.h"
+#include "net/icmp.h"
 #include <stdint.h>
 
 /* ── file descriptor table ─────────────────────────────────── */
@@ -1004,6 +1005,7 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_PAGEREF:      return sys_pageref(arg1);
         case SYS_UNLINK:       return sys_unlink_rmdir((const char *)arg1, 0);
         case SYS_RMDIR:        return sys_unlink_rmdir((const char *)arg1, 1);
+        case SYS_PING:         return (uint32_t)icmp_ping(arg1, (uint16_t)arg2, arg3);
         default:
             console_set_color(CONSOLE_YELLOW, CONSOLE_BLACK);
             console_puts(msg(MSG_SYS_UNKNOWN_SYSCALL));

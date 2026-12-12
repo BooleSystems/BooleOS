@@ -99,6 +99,13 @@ int nos_pageref(const void *addr);
 int nos_unlink(const char *path);
 int nos_rmdir(const char *path);
 
+/* SYS_PING (Phase 24-C) — one ICMP echo request to ip (host order: 10.0.2.2
+   is 0x0A000202) with sequence number seq; waits up to timeout_ticks for
+   the reply (0 = 100 ticks, 1 s). Returns the round trip in ticks (10 ms
+   each; 0 = under one tick), or -1 no network card, -2 the next hop did not
+   answer ARP, -3 timeout, -4 another ping in flight, -5 send failed. */
+int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks);
+
 /* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
    had no effect (the kernel prints why). */
 int nos_reboot(void);

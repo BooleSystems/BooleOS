@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.23.0 - Phase 23: process memory release
+ BooleOS v0.24.0 - Phase 24: e1000 network driver and ping
 ```
 
 ## Overview
@@ -46,8 +46,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **21** | Copy-on-write `fork()`: the parent's pages are shared read-only with the child (new `VMM_COW` PTE bit, a reference count per physical page in the PMM) and the first write copies the page, from the page-fault handler or from a kernel write into user memory (`vmm_cow_break()`); `CR0.WP` set; `process_exit()` now releases a process's data pages through the refcount; `SYS_PAGEREF`; selftest expanded to 24 tests ([docs/memory.md](docs/memory.md)) | ✅ Done |
 | **22** | `unlink()`/`rmdir()`: `fat16_unlink()`/`fat16_rmdir()` mark the dirent `0xE5` and free the cluster chain in every FAT copy, dirent first so a crash never leaves a live entry on freed clusters; refuse a file open in any process, a non-empty directory, the root, `.`/`..`, and a directory that is any process's cwd; `SYS_UNLINK`/`SYS_RMDIR` (35/36), libnos `nos_unlink()`/`nos_rmdir()`; `sys_kill()` now closes the killed process's fds too; selftest expanded to 31 tests ([docs/filesystem.md](docs/filesystem.md)) | ✅ Done |
 | **23** | Process memory release: `process_exit()` now frees a process's page directory and page tables, not only its data pages. `vmm_destroy_directory()` loads the kernel directory first if the dying process runs on the one being freed, never touches the shared kernel tables behind PDE 0/1, and drops one reference per user page so pages still shared copy-on-write stay allocated; `fork()`/`exec()` failure paths free their half-built directory too; `sys_kill()` of the caller's own pid no longer returns to user mode; `pmm_free_page()` reports a double free on the serial port; selftest expanded to 34 tests ([docs/memory.md](docs/memory.md)) | ✅ Done |
+| **24** | Networking: an Intel e1000 driver (`kernel/drivers/e1000.c`: uncached MMIO mapping, 16-descriptor RX/TX rings, polling, every wait with a timeout) and a minimal IPv4 stack in `kernel/net/` (ARP cache and responder, IPv4 receive checks, ICMP echo) that runs from the idle loop without locks; the guest answers ping and can ping 10.0.2.2 (`SYS_PING`, shell `ping <a.b.c.d>`); headless QEMU test harness `make test` with 10 cases, Safe Mode and the previous-release GRUB entry included, and CI on `nightly`; idle-loop lost-wakeup and `timer_poll_delay_ms()` fixes ([docs/network.md](docs/network.md), [docs/testing.md](docs/testing.md)) | ✅ Done |
 
-For planned Phases 24–31, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 25–31, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 
@@ -63,8 +64,9 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/safemode.md](docs/safemode.md) — Safe Mode: boot failure counter, config sector, text UI, restricted shell, previous-release entry, and the crash handler
 - [docs/security.md](docs/security.md) — userland pointer validation, Phase 14 bug history
 - [docs/pci.md](docs/pci.md) — PCI bus enumeration
+- [docs/network.md](docs/network.md) — e1000 driver, ARP, IPv4, ICMP and `ping`
 - [docs/shell.md](docs/shell.md) — interactive shell and commands
-- [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite
+- [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [docs/quickstart.md](docs/quickstart.md) — just run a release in QEMU, without compiling anything
 - [docs/sdk.md](docs/sdk.md) — writing your own BooleOS program (template, build, run without rebuilding the ISO, libnos and printf)
 - [docs/setup.md](docs/setup.md) — building from source (developers): toolchain, Docker, make targets, debugging
@@ -109,6 +111,12 @@ kernel/
     vga.c             VGA text driver
     ata.c/h           ATA PIO driver (LBA28, IRQ14/15-driven waits + exclusion gate)
     pci.c/h           PCI config space access (ports 0xCF8/0xCFC) + bus enumeration
+    e1000.c/h         Intel e1000 NIC: MMIO, RX/TX rings, polling — see docs/network.md
+  net/
+    net.c/h           addressing, checksum, net_service() (runs from the idle loop)
+    arp.c/h           ARP cache, who-has, responder
+    ip.c/h            IPv4 receive checks, next hop, send
+    icmp.c/h          echo reply, the ping state machine (SYS_PING)
   fs/
     fat16.c/h         FAT16 read/write over ATA
     vfs.c/h           ramfs + FAT16 dispatcher
@@ -122,7 +130,7 @@ user/
   lib/booleos.c/h      Syscall wrapper library (libnos, "nos_*") — one thin wrapper per syscall, see docs/kernel.md
   init.c              simple user process: nos_write + nos_exit
   spintest.c          process without yield: validates IRQ0 preemption
-  shell.c             interactive shell: help/uname/fetch/ps/mem/ls/touch/mkdir/cd/pwd/echo/kill/run/edit/cat/redirects/reboot/shutdown/clear/exit
+  shell.c             interactive shell: help/uname/fetch/ps/mem/ls/touch/mkdir/cd/pwd/echo/kill/run/edit/cat/ping/redirects/reboot/shutdown/clear/exit
   edit.c              text editor: opens/creates/saves files on FAT16
   cat.c               prints a file, or copies stdin to stdout (pipe sink)
   forktest.c          calls fork(), prints the parent/child paths and PIDs
@@ -130,7 +138,8 @@ user/
   link.ld             user linker script (entry @ 0x01000000)
   Makefile            builds lib/booleos.o and links init.elf, spintest.elf, shell.elf, edit.elf, forktest.elf, selftest.elf, and cat.elf against it
 tools/
-  Makefile            Build system (i686-elf-gcc + NASM + grub2-mkrescue), `disk`, `run`, `run-reboot-test`, `inject` targets
+  Makefile            Build system (i686-elf-gcc + NASM + grub2-mkrescue), `disk`, `run`, `run-net`, `run-reboot-test`, `inject`, `test` targets
+  test/               headless QEMU test harness (`make test`): qemu_driver.py, netpkt.py, run.py, cases/ — see docs/testing.md
   grub.cfg.in         GRUB configuration template (version substituted at build time from kernel/version.h → build/grub.cfg)
   make_disk.sh        generates build/disk.img (FAT16, 32 MB) if it doesn't already exist
   test_elf_load.c     host-side test of kernel/elf.c (make test-elf) — see docs/testing.md

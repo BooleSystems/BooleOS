@@ -19,11 +19,18 @@ static uint32_t g_cwd = 0;            // current directory cluster (0 = root)
 
 // ── helpers ──────────────────────────────────────────────────────────
 
+// Same pattern as safemode.c's read_key(): check with interrupts off, then
+// "sti; hlt" as one statement, so a key landing in between is not left
+// waiting for the next timer tick.
 static int read_key(void) {
     for (;;) {
+        __asm__ volatile ("cli" ::: "memory");
         int c = input_poll_key();
-        if (c != -1) return c;
-        __asm__ volatile ("hlt");     // interrupts are on: the keyboard IRQ wakes us
+        if (c != -1) {
+            __asm__ volatile ("sti" ::: "memory");
+            return c;
+        }
+        __asm__ volatile ("sti; hlt" ::: "memory");   // the keyboard IRQ wakes us
     }
 }
 

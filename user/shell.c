@@ -121,6 +121,83 @@ static void cmd_crash(const char *arg) {
     }
 }
 
+/* "a.b.c.d" -> host-order IPv4 address. Four decimal parts, 0..255 each,
+   nothing else on the line. Returns 0 on success, -1 otherwise. */
+static int parse_ipv4(const char *s, uint32_t *out) {
+    uint32_t ip = 0;
+    for (int part = 0; part < 4; part++) {
+        if (*s < '0' || *s > '9') return -1;
+        uint32_t v = 0;
+        int digits = 0;
+        while (*s >= '0' && *s <= '9') {
+            v = v * 10 + (uint32_t)(*s++ - '0');
+            if (++digits > 3 || v > 255) return -1;
+        }
+        ip = (ip << 8) | v;
+        if (part < 3 && *s++ != '.') return -1;
+    }
+    if (*s) return -1;
+    *out = ip;
+    return 0;
+}
+
+static void sh_put_ip(uint32_t ip) {
+    char nbuf[4];
+    for (int i = 3; i >= 0; i--) {
+        sh_puts(nos_uitoa((ip >> (8 * i)) & 0xFF, nbuf, sizeof(nbuf)));
+        if (i) sh_puts(".");
+    }
+}
+
+/* `ping <a.b.c.d>`: 4 echo requests, one after the other (the next goes
+   out as soon as the previous one is answered or times out; there is no
+   sleep syscall for a 1 s interval). Stops early on an error that a retry
+   would hit again (no card, no ARP answer, send failure). */
+static void cmd_ping(const char *arg) {
+    uint32_t ip;
+    if (!arg || parse_ipv4(arg, &ip) != 0) { sh_puts(msg(UMSG_SH_USAGE_PING)); return; }
+
+    char nbuf[12];
+    unsigned sent = 0, received = 0;
+    sh_puts(msg(UMSG_SH_PING_HEADER));
+    sh_put_ip(ip);
+    sh_puts(msg(UMSG_SH_PING_HEADER_END));
+
+    for (unsigned seq = 1; seq <= 4; seq++) {
+        int r = nos_ping(ip, seq, 0);
+        if (r >= 0) {
+            sent++;
+            received++;
+            sh_puts(msg(UMSG_SH_PING_REPLY_FROM));
+            sh_put_ip(ip);
+            sh_puts(msg(UMSG_SH_PING_SEQ));
+            sh_puts(nos_uitoa(seq, nbuf, sizeof(nbuf)));
+            sh_puts(msg(UMSG_SH_PING_TIME));
+            if (r == 0) {
+                sh_puts(msg(UMSG_SH_PING_UNDER_ONE_TICK_NL));
+            } else {
+                sh_puts(nos_uitoa((uint32_t)r * 10, nbuf, sizeof(nbuf)));
+                sh_puts(msg(UMSG_SH_PING_MS_NL));
+            }
+        } else if (r == -3) {
+            sent++;
+            sh_puts(msg(UMSG_SH_PING_TIMED_OUT));
+            sh_puts(nos_uitoa(seq, nbuf, sizeof(nbuf)));
+            sh_puts("\n");
+        } else {
+            sh_puts(msg(r == -1 ? UMSG_SH_PING_NO_CARD :
+                        r == -2 ? UMSG_SH_PING_NO_ARP :
+                        r == -4 ? UMSG_SH_PING_BUSY : UMSG_SH_PING_SEND_FAILED));
+            break;
+        }
+    }
+    sh_puts(msg(UMSG_SH_PING_STATS));
+    sh_puts(nos_uitoa(sent, nbuf, sizeof(nbuf)));
+    sh_puts(msg(UMSG_SH_PING_SENT));
+    sh_puts(nos_uitoa(received, nbuf, sizeof(nbuf)));
+    sh_puts(msg(UMSG_SH_PING_RECEIVED_NL));
+}
+
 static void cmd_kill(const char *arg) {
     if (!arg || !*arg) { sh_puts(msg(UMSG_SH_USAGE_KILL_PID)); return; }
 
@@ -383,6 +460,8 @@ static void run_command(char *line, int len) {
         cmd_cd(line[2] == ' ' ? line + 3 : "");
     } else if (strncmp(line, "echo", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
         cmd_echo(line);
+    } else if (strncmp(line, "ping", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
+        cmd_ping(sh_trim(line[4] == ' ' ? line + 5 : line + 4));
     } else if (strncmp(line, "kill", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
         cmd_kill(line[4] == ' ' ? line + 5 : "");
     } else if (strncmp(line, "crash", 5) == 0 && (line[5] == ' ' || line[5] == '\0')) {

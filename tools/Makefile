@@ -60,6 +60,11 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/drivers/vga.c \
             $(ROOT)/kernel/drivers/ata.c \
             $(ROOT)/kernel/drivers/pci.c \
+            $(ROOT)/kernel/drivers/e1000.c \
+            $(ROOT)/kernel/net/net.c \
+            $(ROOT)/kernel/net/ip.c \
+            $(ROOT)/kernel/net/icmp.c \
+            $(ROOT)/kernel/net/arp.c \
             $(ROOT)/kernel/fs/fat16.c \
             $(ROOT)/kernel/fs/vfs.c
 
@@ -105,7 +110,7 @@ QEMU_FLAGS = -boot d \
 # `run-reboot-test` to test a real reboot.
 QEMU_FLAGS_RUN = $(QEMU_FLAGS) -no-reboot
 
-.PHONY: all clean run run-reboot-test debug dirs user disk inject snapshot test-elf
+.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test test-fast
 
 all: dirs user $(KERNEL_ISO) $(DISK_IMG)
 	@echo ""
@@ -118,11 +123,12 @@ dirs:
 	@mkdir -p $(BUILD)/kernel/drivers
 	@mkdir -p $(BUILD)/kernel/memory
 	@mkdir -p $(BUILD)/kernel/fs
+	@mkdir -p $(BUILD)/kernel/net
 	@mkdir -p $(BUILD)/user
 
 user:
 	@echo "  USER user/init.c"
-	$(MAKE) -C $(ROOT)/user
+	$(MAKE) -C $(ROOT)/user BUILD=$(abspath $(BUILD))/user
 
 $(BUILD)/%.o: $(ROOT)/%.asm
 	@echo "  ASM  $<"
@@ -204,6 +210,34 @@ test-elf: user
 	    -o $(BUILD)/test_elf_load $(ROOT)/tools/test_elf_load.c $(ROOT)/kernel/elf.c
 	$(BUILD)/test_elf_load $(wildcard $(BUILD)/user/*.elf)
 
+# make test [CASE=name] [RUNS=n]
+# Headless QEMU test harness (docs/testing.md): runs every
+# tools/test/cases/*.py (or only CASE) in its own VM, one PASS/FAIL/XFAIL/
+# XPASS line per case, non-zero exit on FAIL or XPASS. RUNS sets the repetition
+# count of the cases that repeat (boot_flake boots, pmm_leak exec cycles).
+#
+# It NEVER touches the developer's build/ (no `make clean` there, no writes):
+# it wipes and rebuilds its own tree, $(TEST_BUILD), with a recursive
+# `make BUILD=...`, and keeps its artifacts in $(TEST_BUILD)/test/<case>/.
+# Faithful by default (plain TCG, the `make run` machine with -display none).
+#
+# make test-fast: same, with -icount shift=auto,sleep=off. Fast but NOT
+# faithful: guest time jumps over every idle wait, which hides timing bugs
+# (it hides the ATA lost-wakeup stall of docs/TODO.md completely). For quick
+# iteration only, never as the "done" check.
+TEST_BUILD = $(abspath $(ROOT)/build-test)
+
+test:
+	rm -rf $(TEST_BUILD)
+	$(MAKE) BUILD=$(TEST_BUILD) all
+	BOOLEOS_TEST_BUILD=$(TEST_BUILD) python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
+
+test-fast:
+	rm -rf $(TEST_BUILD)
+	$(MAKE) BUILD=$(TEST_BUILD) all
+	BOOLEOS_TEST_BUILD=$(TEST_BUILD) BOOLEOS_TEST_FAST=1 QEMU_EXTRA="-icount shift=auto,sleep=off $(QEMU_EXTRA)" \
+	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
+
 # make snapshot
 # Records the CURRENT build as the "previous release" for the GRUB menu:
 # copies build/booleos.elf and build/ramfs.img to tools/prev/ and writes the
@@ -239,6 +273,15 @@ inject: $(DISK_IMG)
 
 run: $(KERNEL_ISO) $(DISK_IMG)
 	qemu-system-x86_64 $(QEMU_FLAGS_RUN)
+
+# Same as `run`, with the e1000 NIC and its user-mode (slirp) backend given
+# explicitly, and every frame dumped to build/net.pcap (read it with
+# `tcpdump -nn -e -r ../build/net.pcap`). A -netdev option turns QEMU's
+# default NIC off, so there is still exactly one e1000, at 00:03.0.
+run-net: $(KERNEL_ISO) $(DISK_IMG)
+	qemu-system-x86_64 $(QEMU_FLAGS_RUN) \
+	    -netdev user,id=n0 -device e1000,netdev=n0 \
+	    -object filter-dump,id=f0,netdev=n0,file=$(BUILD)/net.pcap
 
 run-reboot-test: $(KERNEL_ISO) $(DISK_IMG)
 	qemu-system-x86_64 $(QEMU_FLAGS)
