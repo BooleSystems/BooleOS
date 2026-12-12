@@ -2,7 +2,7 @@
 // booleos/kernel/bootcfg.h — the boot configuration sector.
 //
 // A tiny key=value store that lives in ONE raw sector outside the
-// filesystem (LBA 1, inside FAT16's reserved region), read and written only
+// filesystem (LBA 1 inside FAT16's reserved region, LBA 2 on FAT32; bootcfg_lba()), read and written only
 // through the HAL's block I/O. It must not depend on FAT16, the VFS or the
 // heap: Safe Mode relies on it exactly when those may be broken. One sector
 // is also what makes a write atomic (it lands whole or not at all), which is
@@ -18,7 +18,8 @@
 //
 // Availability guard: the sector is used only if the disk's boot sector says
 // FAT16's reserved region is at least 2 sectors (sector 1 belongs to no
-// filesystem structure). Otherwise the store is "unavailable": gets return
+// filesystem structure); on FAT32 sector 1 is FSInfo and the store uses
+// sector 2 when it is free (bootcfg.c, guard_ok()). Otherwise the store is "unavailable": gets return
 // defaults and writes fail, so a foreign or unformatted disk is never
 // scribbled on.
 
@@ -27,7 +28,9 @@
 
 #include <stdint.h>
 
-#define BOOTCFG_LBA 1
+// LBA of the config sector on the disk found by bootcfg_read(): 1 on FAT16,
+// 2 on FAT32 (Phase 32), 0 when the disk has no safe place for it.
+uint32_t bootcfg_lba(void);
 
 // The boot failure counter (see docs/safemode.md): incremented early in every
 // boot, reset once the system is considered up. At BOOTCFG_FAIL_THRESHOLD

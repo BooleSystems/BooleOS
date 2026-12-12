@@ -38,6 +38,11 @@ uint32_t fat16_bytes_per_cluster(void);
 
 /* 1 if the driver initialized successfully. */
 int fat16_available(void);
+/* 16 or 32 once mounted (Phase 32), 0 if no volume is mounted. */
+int fat16_type(void);
+/* The msg() id of why the last fat16_init() failed, -1 if it did not fail
+   for a reason it can name (no disk, a read error). */
+int fat16_init_error(void);
 
 /* Creates an empty entry (size=0) for path, if it doesn't exist yet, in
    the directory it names (same dir_cluster/path convention as

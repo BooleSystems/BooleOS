@@ -39,7 +39,7 @@ def run(ctx):
             try:
                 with Vm(ctx.name, subdir="w%d" % w, keep_dir=False, usb=(idx % 2 == 0)) as vm:
                     try:
-                        m = vm.wait_serial(r"\[FAT16\] Initializing\.\.\. (OK|no FAT16 disk)", 60)
+                        m = vm.wait_serial(r"\[FAT(?:16|32)\] Initializing\.\.\. (OK|.*no FAT16 or FAT32 disk)", 60)
                         ok, why = m.group(1) == "OK", "no disk"
                         if ok:
                             vm.wait_serial(r"Shell started!", 30)

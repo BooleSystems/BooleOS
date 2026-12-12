@@ -4,7 +4,7 @@
 // An unhandled CPU exception used to end in a red screen and a `hlt` loop, so
 // the machine needed a manual reset and the context of the error was lost.
 // Now the exception handler (idt.c) saves a small record into the boot config
-// sector (the same LBA 1 as boot_fail_count) and resets the machine; the next
+// sector (the same sector as boot_fail_count, bootcfg_lba()) and resets the machine; the next
 // boot lands in Safe Mode showing the crash.
 //
 // The save runs inside an exception handler, so it must not depend on anything

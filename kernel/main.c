@@ -358,18 +358,20 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     print_ok();
     debug_step("scheduler ready");
 
-    // FAT16
-    print_tag(msg(MSG_TAG_FAT16));
-    console_puts(msg(MSG_BOOT_FAT16_INITIALIZING));
+    // FAT16 or FAT32 (Phase 32): mounted first, then reported, so the tag
+    // can name the type the volume turned out to be.
     int fat_ok = fat16_init();
+    print_tag(msg(fat16_type() == 32 ? MSG_TAG_FAT32 : MSG_TAG_FAT16));
+    console_puts(msg(MSG_BOOT_FAT16_INITIALIZING));
     if (fat_ok) {
         print_ok();
     } else {
         console_set_color(CONSOLE_DARK_GREY, CONSOLE_BLACK);
+        if (fat16_init_error() >= 0) console_puts(msg((msg_id_t)fat16_init_error()));
         console_puts(msg(MSG_BOOT_NO_FAT16_DISK));
         console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
     }
-    debug_step(fat_ok ? "FAT16 mounted" : "FAT16: not mounted");
+    debug_step(fat_ok ? "FAT mounted" : "FAT: not mounted");
 
     // PCI (after ATA/FAT16: bus enumeration is independent hardware
     // discovery for future drivers, not on the disk-mount critical path)

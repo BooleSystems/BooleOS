@@ -808,7 +808,7 @@ def boot_to_shell(vm, timeout=60, require_disk=True):
         vm.press("esc")
         vm.wait_serial(r"raster: done", 10)
         vm.wait_prompt(10)
-    if require_disk and "[FAT16] Initializing... OK" not in vm.serial():
+    if require_disk and not re.search(r"\[FAT(16|32)\] Initializing\.\.\. OK", vm.serial()):
         raise NoDisk("boot: %s; FAT16 not mounted (see boot_flake)" % NO_DISK_MSG)
 
 

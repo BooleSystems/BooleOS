@@ -73,15 +73,45 @@ static int cfg_used(const char *cfg) {
 
 // ── availability guard ───────────────────────────────────────────────
 
-// The disk's boot sector (LBA 0) must describe a reserved region of at least
-// 2 sectors, so that LBA 1 is not part of the FAT. Field offsets (BPB):
-// bytes/sector at 11, reserved sectors at 14.
+// The config sector's LBA for the disk found at boot (0 when there is none).
+static uint32_t g_lba = 0;
+
+uint32_t bootcfg_lba(void) { return g_lba; }
+
+// The disk's boot sector (LBA 0) must describe a reserved region that holds a
+// sector no filesystem structure uses. Field offsets (BPB): bytes/sector at
+// 11, reserved sectors at 14, the 16-bit FAT size at 22 (0 on FAT32), and on
+// FAT32 the FSInfo sector at 48 and the backup boot sector at 50.
+//  - FAT16: LBA 1, which belongs to nothing (tools/make_disk.sh uses -R 8).
+//  - FAT32 (Phase 32): LBA 1 is the FSInfo sector, so the config moves to
+//    LBA 2, if it is reserved, is neither FSInfo nor the backup boot sector
+//    or the sector after it, and is all zero or already a config. Some
+//    formatters keep boot code there (Windows' FAT32 boot record spans
+//    sectors 0 to 2); such a disk gets no config store rather than losing
+//    its boot code.
 static int guard_ok(void) {
     uint8_t s0[SECTOR_SIZE];
+    g_lba = 0;
     if (block_read_sector(0, s0) < 0) return 0;
     uint32_t bps      = (uint32_t)s0[11] | ((uint32_t)s0[12] << 8);
     uint32_t reserved = (uint32_t)s0[14] | ((uint32_t)s0[15] << 8);
-    return bps == SECTOR_SIZE && reserved > BOOTCFG_LBA;
+    uint32_t fatsz16  = (uint32_t)s0[22] | ((uint32_t)s0[23] << 8);
+    if (bps != SECTOR_SIZE) return 0;
+    if (fatsz16 != 0) {
+        if (reserved <= 1) return 0;
+        g_lba = 1;
+        return 1;
+    }
+    uint32_t fsinfo = (uint32_t)s0[48] | ((uint32_t)s0[49] << 8);
+    uint32_t backup = (uint32_t)s0[50] | ((uint32_t)s0[51] << 8);
+    uint32_t lba = 2;
+    if (reserved <= lba || fsinfo == lba || backup == lba || backup + 1 == lba) return 0;
+    if (block_read_sector(lba, s0) < 0) return 0;
+    if (!has_magic((const char *)s0)) {
+        for (int i = 0; i < SECTOR_SIZE; i++) if (s0[i]) return 0;
+    }
+    g_lba = lba;
+    return 1;
 }
 
 // ── the text store on an explicit buffer ─────────────────────────────
@@ -210,7 +240,7 @@ int bootcfg_read(void) {
     g_available = 1;
 
     char raw[SECTOR_SIZE];
-    if (block_read_sector(BOOTCFG_LBA, raw) < 0) { g_available = 0; return -1; }
+    if (block_read_sector(g_lba, raw) < 0) { g_available = 0; return -1; }
 
     if (!has_magic(raw)) return 0;     // never written, or garbage: empty config
 
@@ -224,7 +254,7 @@ int bootcfg_is_available(void) { return g_available; }
 int bootcfg_write(void) {
     if (!g_available) return -1;
     g_cfg[SECTOR_SIZE - 1] = '\0';
-    return block_write_sector(BOOTCFG_LBA, g_cfg) < 0 ? -1 : 0;
+    return block_write_sector(g_lba, g_cfg) < 0 ? -1 : 0;
 }
 
 int bootcfg_get(const char *key, char *out, int max)       { return bootcfg_buf_get(g_cfg, key, out, max); }

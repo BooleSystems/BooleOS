@@ -179,7 +179,13 @@ static void screen_disk_info(void) {
     }
 
     console_puts(msg(MSG_SAFE_DISK_CFG));
-    console_puts(msg(bootcfg_is_available() ? MSG_SAFE_DISK_CFG_YES : MSG_SAFE_DISK_CFG_NO));
+    if (bootcfg_is_available()) {
+        console_puts(msg(MSG_SAFE_DISK_CFG_YES));
+        console_put_dec(bootcfg_lba());
+        console_puts(msg(MSG_SAFE_DISK_CFG_LBA_END));
+    } else {
+        console_puts(msg(MSG_SAFE_DISK_CFG_NO));
+    }
     put_label(MSG_SAFE_DISK_COUNT, bootcfg_get_u32(BOOTCFG_KEY_FAIL_COUNT, 0));
 
     wait_any_key();
