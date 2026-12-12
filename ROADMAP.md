@@ -80,6 +80,7 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **32-B** | Installer: copy the system to a disk and boot from it | 🔜 Planned | below |
 | **33** | Run the test suite outside QEMU (Bochs, VirtualBox), headless | 🔜 Planned | below |
 | **34** | DOOM engine port (v1.0.0 milestone) | 🔜 Planned | below |
+| **34-A0** | Minimal C library in libnos for the engine: stdio on files, string/ctype/stdlib, `malloc`, a sleep | 🔜 Planned | below |
 | **34-A** | Portability layer (`i_video`/`i_system`/`i_input`) | 🔜 Planned | below |
 | **34-B** | Single-block memory reservation syscall integration for the engine's allocator | 🔜 Planned | below |
 | **34-C** | Full engine build/link, first menu screen | 🔜 Planned | below |
@@ -238,11 +239,21 @@ Done in 0.31.0, except the Windows test of `docs/setup.md` (last item), which is
 ### Phase 34 — DOOM engine port (v1.0.0 milestone)
 
 - **Goal:** the first proof that BooleOS runs real, complex third-party software, closing out pre-1.0. Scope explicitly cut: no audio, no performance target, just actually running.
+- **Engine source:** doomgeneric (a Chocolate Doom fork made for porting: GPL-2.0-or-later, so it can be used in a GPL-3.0-or-later tree). Its machine layer is six functions (`DG_Init`, `DG_DrawFrame`, `DG_SleepMs`, `DG_GetTicksMs`, `DG_GetKey`, `DG_SetWindowTitle`) that 34-A writes against libnos and Cathode. Chosen as the conservative option: the original 1997 release needs more rewriting of its Linux-specific `i_*` files, and doomgeneric is what most hobby OS ports use.
 - **Licensing:** the engine (GPL since 1997) can go in the repo; the WAD NEVER goes in the repo — the user injects `doom1.wad` (shareware) or Freedoom on their own.
 - **Depends on:** Phase 28 (framebuffer/GUI). Also uses `lseek` from Phase 31 (general polish). It comes after Phases 32 (FAT32, installer) and 33 (tests outside QEMU) so the game's disk and the emulators it will be run on are already covered.
 
+- 34-A0: the C library the engine calls, in libnos (MIT), each part with selftests and an `abicheck`-style compat check. Nothing in the roadmap planned it until the owner approved it on 2026-12-12. The list comes from the engine source itself, not from memory: building doomgeneric's engine files (the ones its own Makefile lists, without a platform file) leaves these symbols undefined:
+  - files: `fopen`, `fclose`, `fread`, `fwrite`, `fseek`, `ftell`, `fflush`, `remove`, `rename`, `mkdir`, with `FILE` on the file system calls and `SYS_SEEK`;
+  - output: `printf`, `fprintf`, `vfprintf`, `snprintf`, `vsnprintf`, `puts`, `putchar`, `stdout`, `stderr`;
+  - strings: `strcpy`/`strncpy`, `strcasecmp`/`strncasecmp`, `strdup`, `strchr`, `strrchr`, `strstr` (next to the `mem*`, `strlen`, `strcmp`, `strncmp` libnos has);
+  - ctype: `isspace`, `isalpha`, `isprint`, `toupper`, `tolower`;
+  - stdlib: `malloc`, `calloc`, `realloc`, `free`, `atoi`, `atof`, `abs`, `fabs`, `exit`, `errno`, and `sscanf` with `%d`, `%i`, `%x`, `%o` (the config file);
+  - `system` is only called to show an error box with zenity and can fail, so it is a stub that returns -1;
+  - a sleep in milliseconds for the frame loop (`DG_SleepMs`): a small system call that puts the process to sleep is preferred to a busy loop on `SYS_CLOCK` and `yield`, so DOOM does not burn the CPU while it waits.
+  `malloc` is a small allocator over the block of 34-B: the engine's zone takes one big block from it at startup, and other code calls `malloc` and `free` directly.
 - 34-A: portability layer (`i_video`/`i_system`/`i_input` in the original code) using BooleOS's framebuffer, input and timer — reuse 100% of the original game logic (physics, AI, software rendering) untouched
-- 34-B: integrate the single-block memory reservation syscall (a one-shot "reserve N MB contiguous" call, `sbrk`-style but called once — DOOM's Z_Zone allocator requests one large block at startup and manages it itself, so no userland `malloc`/`free` is needed); `lseek` for WAD reading already comes from Phase 31
+- 34-B: integrate the single-block memory reservation syscall (a one-shot "reserve N MB contiguous" call, `sbrk`-style but called once — DOOM's Z_Zone allocator requests one large block at startup and manages it itself; the rest of the engine still calls `malloc`, `calloc`, `realloc` and `free`, which 34-A0's allocator serves from the same reservation); `lseek` for WAD reading already comes from Phase 31
 - 34-C: build/link of the full engine running on BooleOS, first menu screen appearing
 - 34-D: actually playing without crashing (functional level, no audio)
 - **DOOM is also the model of a portable program.** Its code touches the machine only through `i_video`/`i_system`/`i_input`, and those are written against libnos and Cathode alone (no assembly, no x86 assumption), so the same port builds for x86-64 in `portable_build` and later runs on every architecture BooleOS supports without changes. Third-party software ported later follows the same pattern ([compatibility.md](docs/compatibility.md)).
@@ -260,7 +271,7 @@ Dependency notes:
 - Phase 27 depends on Phase 18 (HAL).
 - Phase 30 depends on Phase 18 (HAL).
 - Phase 32 depends on Phase 25 (AHCI) and Phase 30 (FAT lock); Phase 33 on Phase 25 and the release gate.
-- Phase 34 depends on Phase 27 (heap), on Phase 28 (framebuffer) and on `lseek` from Phase 31.
+- Phase 34 depends on Phase 27 (heap), on Phase 28 (framebuffer), on `lseek` and floating point from Phase 31, and 34-A depends on the C library of 34-A0.
 
 Rationale: first close accumulated debt and build the safety/portability foundation, then improve the app-development flow, then the process/filesystem/memory work, then the drivers (lowest environment-change risk first, the largest complexity jump — xHCI — last), then the GUI, and finally the second audit pass, polish and the DOOM port that closes pre-1.0.
 
