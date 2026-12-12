@@ -1,10 +1,11 @@
-"""Boot RUNS times (default 30), looking for the intermittent "no disk" of
-the ATA probe (docs/TODO.md). Each boot only runs until the FAT16 init line.
-On a failure, the serial log of that boot and of the boot before it go to
-build/test/boot_flake/fail_<n>/ (with the [ATADBG] lines pulled out).
+"""Boot RUNS times (default 30) and count the boots where the ATA probe found
+no disk. It used to happen on ~1 boot in 100 (the probe sent IDENTIFY to a
+drive still coming out of its soft reset; fixed in 0.24.2). Each boot only
+runs until the FAT16 init line. On a failure, the serial log of that boot and
+of the boot before it go to build/test/boot_flake/fail_<n>/.
 
-Informative with an explicit RUNS=; with the default count, any failure
-fails the case."""
+With the default count, any failure fails the case. With an explicit RUNS=
+it only reports (use it to measure a rate, e.g. RUNS=300)."""
 
 import os
 import shutil
@@ -13,17 +14,10 @@ from qemu_driver import Vm, TestFailure, Timeout, TEST_DIR
 
 ORDER = 9
 DEFAULT_RUNS = 30
-XFAIL = ("docs/TODO.md: ATA probe() reports no disk in ~3-20% of headless "
-         "boots (altstatus 0x00 before the soft reset)")
-# Intermittent: 0 failures in 30 boots happens by chance at a ~3% rate, so a
-# clean run reports PASS with a note, never XPASS (see run.py).
-XFAIL_STRICT = False
 
 
 def run(ctx):
     runs = ctx.runs or DEFAULT_RUNS
-    if ctx.runs:
-        ctx.xfail = None   # explicit RUNS=: informative, never fails
     base = os.path.join(TEST_DIR, ctx.name)
     shutil.rmtree(base, ignore_errors=True)
     prev_log = ""
@@ -43,8 +37,8 @@ def run(ctx):
                 f.write(log)
             with open(os.path.join(d, "serial.prev.log"), "w") as f:
                 f.write(prev_log)
-            with open(os.path.join(d, "atadbg.txt"), "w") as f:
-                f.write("\n".join(l for l in log.splitlines() if "ATADBG" in l) + "\n")
+            with open(os.path.join(d, "ata.txt"), "w") as f:
+                f.write("\n".join(l for l in log.splitlines() if "[ATA]" in l) + "\n")
             fails.append((n, why))
         prev_log = log
     ctx.note("%d failure(s) in %d boots%s" % (len(fails), runs,

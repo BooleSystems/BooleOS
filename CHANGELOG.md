@@ -24,6 +24,26 @@ at the time.
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-12 - Patch: known bugs of 0.24.0 fixed
+
+The bugs left open in `docs/TODO.md` by 0.24.0, each reproduced or traced first, fixed at the cause, and covered by a `make test` case where a test can reach it.
+
+### Fixed
+- **ATA `probe()` reported "no disk" on about 1 boot in 100** (`kernel/drivers/ata.c`). The failing boot's trace showed the cause: after the soft reset BSY clears at once, but the master still reads status `0x00` (good boots read `0x50`), and the IDENTIFY sent then is ignored, so all four slots came back empty. `probe()` now holds SRST for a real delay, waits 2 ms (one tick) after it, and polls the status for DRDY (up to 300 ms) before IDENTIFY; `ata_init()` scans again, up to 3 passes, if nothing answered. Measured: 1 failure in 120 boots before, 0 in 300 boots after (4 VMs in parallel). The `TEMP-DEBUG(ata-probe)` trace is removed, the `boot_flake` case no longer carries XFAIL, and `booted_vm()` and the `safemode` case no longer retry a boot without a disk. Details in `docs/filesystem.md`, "Disk detection".
+- **A process killed inside an ATA command left the disk dead or woke the wrong process** (`kernel/drivers/ata.c`, `kernel/process.c`). `process_exit()` now calls `ata_process_exited()`: it drops the process from the IRQ-waiter and gate-waiter bookkeeping, and if the process owned the gate it resets the channel and releases the gate. Before, the gate stayed held and every later disk access blocked for good, and a reused slot could be woken by an IRQ that was not for it. The new `ata_kill` case kills `selftest` 12 times, each inside a disk operation, and requires `ls` to work after every kill: it fails on the old kernel (the `ls` after the kill never returns) and passes now.
+- **Kernel heap lost 44 bytes when `selftest` was killed during "file create"** (`kernel/syscall.c`, `kernel/exec.c`, `kernel/process.c`). The 44 bytes were `sys_write_file()`'s copy of the user data (27 bytes plus the allocator header), held while the process blocks on the disk; a killed process never frees it. `sys_write_file()` and `exec()` now register their buffer with `process_track_kbuf()` and `process_exit()` frees what is still registered. `pmm_leak` now requires Heap and PMM to be the same after the kill (it failed with `Heap -44 B` on the old kernel). `exec()` also leaked its program copy when `vmm_create_directory()` failed; fixed.
+- **A child reserved by `SYS_EXEC_PIPE` stayed blocked for ever if its parent died first** (`kernel/syscall.c`, `kernel/process.c`). `process_t.reserved_by` records the parent while the child is reserved; `reap_reserved_children()` reaps such children when the parent exits or is killed. The window is a few instructions long, so no harness case reaches it; this one is fixed by reading the code, not proven by a test (`docs/scheduler.md`).
+- **`elf_load()` leaked a frame when two `PT_LOAD` segments shared a page** (`kernel/elf.c`): it allocated a new frame for every page of every segment and mapped it over the first one. A page already mapped is now reused. The host test (`tools/test_elf_load.c`) has a hand-built image with two segments on one page and counts live frames; it fails on the old loader and passes now. No program in the tree had such segments.
+
+### Added
+- Harness cases `ata_kill` and `elf_load` (12 cases in all). `elf_load` runs `make test-elf` into the harness's own build directory.
+
+### Changed
+- `kernel/version.h` is `0.24.2`; the phase stays 24. The README banner and `SECURITY.md` follow.
+- `tools/prev/` still holds the v0.24.1 snapshot, so the "previous release" GRUB entry of this version is v0.24.1.
+- `docs/TODO.md` keeps only the selftest hangs, which do not reproduce (0 in 280 runs since the idle-loop fix, and none in the `make test` runs after it), with the reason it was not fixed.
+- `PROGRESS.md`: the ATA probe debt is gone, and two architecture notes were added (state held across a blocking syscall has to be released by `process_exit()`; `probe()` waits for readiness).
+
 ### Changed
 - `kernel/version.h` is `0.25.0-nightly`.
 - `tools/prev/` now holds the v0.24.1 snapshot (kernel + ramfs built from the `v0.24.1` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.24.1.

@@ -26,13 +26,16 @@
 #define MAXMAP 4096
 static uint32_t g_va[MAXMAP], g_pa[MAXMAP];
 static int g_nmap, g_pages_left;
+static int g_live;   /* pages allocated and not freed: must equal the pages mapped after a load */
 
 uint32_t pmm_alloc_page(void) {
     if (g_pages_left-- <= 0) return 0;
     void *p = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
-    return p == MAP_FAILED ? 0 : (uint32_t)(uintptr_t)p;
+    if (p == MAP_FAILED) return 0;
+    g_live++;
+    return (uint32_t)(uintptr_t)p;
 }
-void pmm_free_page(uint32_t a) { munmap((void *)(uintptr_t)a, 4096); }
+void pmm_free_page(uint32_t a) { g_live--; munmap((void *)(uintptr_t)a, 4096); }
 int vmm_map_user_page(uint32_t cr3, uint32_t v, uint32_t p) {
     (void)cr3;
     if (v < 0x800000) return -2;
@@ -64,6 +67,7 @@ static size_t g_img_len;
 static void release_last_load(void) {
     for (int i = 0; i < g_nmap; i++) munmap((void *)(uintptr_t)g_pa[i], 4096);
     g_nmap = 0;
+    g_live = 0;
     if (g_img_base) munmap(g_img_base, g_img_len);
     g_img_base = 0;
 }
@@ -127,6 +131,29 @@ int main(int argc, char **argv) {
     }
 
     /* Hand-built images */
+    {
+        /* two PT_LOAD segments sharing one page (vaddr 0x01000000 and 0x01000800):
+           the page must be allocated once, and both segments' bytes must survive */
+        unsigned char s[0x100 + 32];
+        memset(s, 0, sizeof(s));
+        elf32_ehdr_t *e = (void *)s;
+        e->e_ident[0] = 0x7F; e->e_ident[1] = 'E'; e->e_ident[2] = 'L'; e->e_ident[3] = 'F';
+        e->e_ident[4] = 1; e->e_ident[5] = 1; e->e_type = 2; e->e_machine = 3;
+        e->e_entry = 0x01000000; e->e_phoff = 52; e->e_phentsize = 32; e->e_phnum = 2;
+        elf32_phdr_t *p = (void *)(s + 52);
+        p[0].p_type = 1; p[0].p_offset = 0x100; p[0].p_vaddr = 0x01000000; p[0].p_filesz = 16; p[0].p_memsz = 16;
+        p[1].p_type = 1; p[1].p_offset = 0x110; p[1].p_vaddr = 0x01000800; p[1].p_filesz = 16; p[1].p_memsz = 16;
+        for (int i = 0; i < 16; i++) { s[0x100 + i] = 0xA0 + i; s[0x110 + i] = 0xB0 + i; }
+        int r = try_load(s, sizeof(s), &entry);
+        EXPECT(r == 0, "two segments sharing a page were rejected");
+        EXPECT(g_nmap == 1, "shared page mapped %d times, want 1", g_nmap);
+        EXPECT(g_live == g_nmap, "frames leaked: %d allocated, %d mapped", g_live, g_nmap);
+        if (r == 0) {
+            const unsigned char *pg = (const unsigned char *)(uintptr_t)vmm_get_phys_from_dir(1, 0x01000000);
+            EXPECT(pg && pg[0] == 0xA0 && pg[0x800] == 0xB0 && pg[0x80F] == 0xBF, "a segment's bytes were lost when the page was shared");
+        }
+        printf("hand-built: two segments sharing a page -> %s\n", fails ? "see above" : "no leak, both kept");
+    }
     {
         /* one code segment (file data) + one pure .bss segment whose p_offset is PAST the end of the file */
         unsigned char f[0x80 + 16];

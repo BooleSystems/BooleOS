@@ -63,10 +63,14 @@ process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
             exec_fail(MSG_EXEC_OUT_OF_MEMORY_FILE, name);
             return 0;
         }
+        /* vfs_read() blocks on the disk: if the caller is killed there,
+           process_exit() frees what is registered here. */
+        process_track_kbuf(PROCESS_KBUF_EXEC, disk_copy);
         uint32_t got = 0;
         while (got < elf_size) {
             int r = vfs_read(&file, (char *)disk_copy + got, elf_size - got);
             if (r <= 0) {                 /* error, or the file ended early */
+                process_track_kbuf(PROCESS_KBUF_EXEC, 0);
                 kfree(disk_copy);
                 vfs_close(&file);
                 exec_fail(MSG_EXEC_READ_FAILED, name);
@@ -76,10 +80,12 @@ process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
         }
         elf_data = (const uint8_t *)disk_copy;
     }
+    process_track_kbuf(PROCESS_KBUF_EXEC, 0);   /* the read is done; freed below */
     vfs_close(&file);
 
     uint32_t cr3 = vmm_create_directory();
     if (!cr3) {
+        if (disk_copy) kfree(disk_copy);        /* it leaked here before */
         console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
         console_puts(msg(MSG_EXEC_FAILED_TO_CREATE_PAGE));
         console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);

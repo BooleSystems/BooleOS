@@ -455,25 +455,24 @@ NO_DISK_MSG = "ATA probe reported no disk"
 
 def boot_to_shell(vm, timeout=60, require_disk=True):
     """Wait for the shell prompt. With require_disk, a boot where the ATA
-    probe found no disk fails with a reason that names it (the known
-    intermittent "no disk", docs/TODO.md), instead of failing later on a
+    probe found no disk fails with a reason that names it (the "no disk"
+    boot_flake measures; fixed in 0.24.2), instead of failing later on a
     file test with a confusing message."""
     vm.wait_serial(r"Shell started!", timeout)
     vm.wait_prompt(10)
     if require_disk and "[FAT16] Initializing... OK" not in vm.serial():
-        raise NoDisk("boot: %s (known intermittent, docs/TODO.md); FAT16 not "
-                     "mounted" % NO_DISK_MSG)
+        raise NoDisk("boot: %s; FAT16 not mounted (see boot_flake)" % NO_DISK_MSG)
 
 
 class NoDisk(TestFailure):
     pass
 
 
-def booted_vm(ctx, attempts=3, **kw):
-    """Start a VM and boot it to the shell with the disk mounted. A boot hit
-    by the known intermittent ATA "no disk" (docs/TODO.md; boot_flake is the
-    case that measures it) is retried, up to `attempts` boots, and every
-    retry is reported with ctx.note(). Returns a started Vm; the caller
+def booted_vm(ctx, attempts=1, **kw):
+    """Start a VM and boot it to the shell with the disk mounted. A boot where
+    the ATA probe found no disk (boot_flake measures that) is retried, up to
+    `attempts` boots (1 by default: no retry, since 0.24.2 it is a failure),
+    and every retry is reported with ctx.note(). Returns a started Vm; the caller
     must use it as a context manager: `with booted_vm(ctx) as vm:`."""
     for n in range(1, attempts + 1):
         vm = Vm(ctx.name, **kw)

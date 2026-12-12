@@ -253,10 +253,26 @@ static void close_all_fds(int slot) {
             vfs_close(&fd_table[slot][j]);
 }
 
+/* A child reserved by SYS_EXEC_PIPE (spawned PROCESS_BLOCKED, made ready only
+   after its fds are set up) stays blocked forever, with its slot and address
+   space, if the parent dies in that window. Called before a process exits:
+   reaps every child it still has reserved. */
+static void reap_reserved_children(uint32_t parent_pid) {
+    if (!parent_pid) return;
+    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
+        process_t *c = process_at(i);
+        if (c && c->state == PROCESS_BLOCKED && c->reserved_by == parent_pid) {
+            close_all_fds((int)i);
+            process_exit(c);
+        }
+    }
+}
+
 static uint32_t sys_exit(uint32_t code) {
     (void)code;
     close_all_fds(proc_slot());
     process_t *p = process_current();
+    if (p) reap_reserved_children(p->pid);
     if (p) process_exit(p);
     scheduler_yield();
     for (;;) __asm__ volatile ("hlt");
@@ -897,6 +913,7 @@ static uint32_t sys_kill(uint32_t pid) {
         process_t *p = process_at(i);
         if (p && p->pid == pid && p->state != PROCESS_UNUSED) {
             close_all_fds((int)i);   /* else its files stay "open" and pipe ends never close */
+            reap_reserved_children(p->pid);
             process_exit(p);
             /* Killing itself: process_exit() just freed the address space
                this syscall would return into (and loaded the kernel
@@ -945,7 +962,11 @@ static uint32_t sys_write_file(uint32_t fd, uint32_t user_buf, uint32_t len) {
         return (uint32_t)-1;
     }
 
+    /* vfs_write_all() blocks on the disk; if this process is killed there
+       it never gets to kfree(): process_exit() frees what is registered. */
+    process_track_kbuf(PROCESS_KBUF_WRITE, kbuf);
     int r = vfs_write_all(f, kbuf, len);
+    process_track_kbuf(PROCESS_KBUF_WRITE, 0);
     kfree(kbuf);
     return (r < 0) ? (uint32_t)-1 : 0;
 }

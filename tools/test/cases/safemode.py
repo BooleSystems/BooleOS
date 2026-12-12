@@ -9,9 +9,9 @@ being covered by the next one (the check-then-hlt change of 0.24.0,
 docs/scheduler.md "Idle loop"). Safe Mode writes only to the screen, so
 everything is read from VGA memory, not the serial port.
 
-The restricted shell mounts FAT16 itself; a boot hit by the known
-intermittent ATA "no disk" (docs/TODO.md) shows up there as "no usable
-FAT16 disk" and is retried, up to three boots, with a note."""
+The restricted shell mounts FAT16 itself; a boot where the ATA probe finds
+no disk (boot_flake measures that; fixed in 0.24.2) shows up there as "no
+usable FAT16 disk" and fails the case."""
 
 from qemu_driver import Vm, TestFailure
 
@@ -110,13 +110,5 @@ def _one_boot(vm):
 
 
 def run(ctx):
-    for n in range(1, 4):
-        vm = Vm(ctx.name)
-        try:
-            with vm:
-                _one_boot(vm)
-            return
-        except _NoDisk as e:
-            ctx.note("boot %d: %s (known ATA \"no disk\", docs/TODO.md), rebooting" % (n, e))
-            if n == 3:
-                raise
+    with Vm(ctx.name) as vm:
+        _one_boot(vm)

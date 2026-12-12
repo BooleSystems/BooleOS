@@ -48,6 +48,12 @@ typedef struct process {
                                table it duplicates. */
     int stdout_redirect;    /* same as stdin_redirect, for fd 1 (and 2) —
                                SYS_WRITE uses this instead of VGA when set. */
+    void *kbuf[2];          /* heap buffers a syscall of this process holds while it can block (0: sys_write_file's
+                               copy of the user data, 1: exec()'s copy of a FAT16 program). A process killed
+                               mid-syscall never runs again to free them, so process_exit() does. */
+    uint32_t reserved_by;   /* pid of the process that spawned this one with start_blocked=1 and has not
+                               called process_make_ready() yet; 0 otherwise. If that process dies first,
+                               the syscall layer reaps this one (reap_reserved_children()). */
     uint32_t waiting_for_pid;  /* 0 = not waiting; set by sys_wait() right
                                before blocking, cleared by process_exit()
                                (or by the waiter itself right after waking)
@@ -89,6 +95,14 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry, uint32_t us
    never resurrect or corrupt an unrelated later occupant of the same
    slot). */
 void process_make_ready(process_t *p);
+
+/* Registers (or, with 0, forgets) a heap buffer the CURRENT process holds across
+   a call that can block, so process_exit() frees it if the process is killed
+   there. slot is PROCESS_KBUF_WRITE or PROCESS_KBUF_EXEC. No current process
+   (early boot): does nothing. */
+#define PROCESS_KBUF_WRITE 0
+#define PROCESS_KBUF_EXEC  1
+void process_track_kbuf(int slot, void *buf);
 process_t *process_at(uint32_t index);
 process_t *process_current(void);
 void process_set_current(process_t *process);

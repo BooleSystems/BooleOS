@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.24.1 - Phase 24: e1000 network driver and ping
+ BooleOS v0.24.2 - Phase 24: e1000 network driver and ping
 ```
 
 ## Overview
@@ -160,7 +160,7 @@ make disk     # forces creation of build/disk.img on its own
 make run      # launches in QEMU with the disk attached (-drive ...,if=ide); keeps -no-reboot (post-mortem state on a triple fault)
 make run-reboot-test   # same, but without -no-reboot, so the shell's `reboot` really restarts the guest
 make run-net    # `make run` plus an explicit e1000 on a user-mode backend and a packet dump in build/net.pcap
-make test       # headless QEMU test harness (10 cases), builds into build-test/ and never touches build/ (docs/testing.md)
+make test       # headless QEMU test harness (12 cases), builds into build-test/ and never touches build/ (docs/testing.md)
 make test-fast  # same with -icount: quick iteration only, not faithful, never a "done"
 make test-elf   # host-side test of the kernel's ELF loader on every built user program
 make snapshot   # records the current build in tools/prev/ as the "previous release" GRUB entry (run by hand after tagging a release)
