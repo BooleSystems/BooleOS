@@ -1,8 +1,8 @@
 # BooleOS — Future roadmap
 
 The table below is the granular phase table: one row per phase AND per
-sub-phase, for both completed work (Phases 0–24, detailed in `README.md`,
-`CHANGELOG.md` and `docs/`) and planned work (Phases 26–34, ending at the
+sub-phase, for both completed work (Phases 0–26, detailed in `README.md`,
+`CHANGELOG.md` and `docs/`) and planned work (Phases 27–34, ending at the
 v1.0.0 milestone, detailed in the section further down). Planned
 sub-phases become completed rows as they land.
 
@@ -58,13 +58,13 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **24-B** | ARP | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
 | **24-C** | IP + ICMP (answer ping) | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
 | **25** | AHCI driver | ✅ Done | CHANGELOG `[0.25.0]`, `docs/ahci.md` |
-| **26** | USB HID via xHCI | 🔜 Planned | below |
-| **26-A** | Enumerate the xHCI controller | 🔜 Planned | below |
-| **26-B** | Port reset | 🔜 Planned | below |
-| **26-C** | Enumerate the connected device | 🔜 Planned | below |
-| **26-D** | Parse HID reports | 🔜 Planned | below |
-| **26-E** | USB HID keyboard driver | 🔜 Planned | below |
-| **26-F** | Deflection — canonical input event (unifies PS/2 + USB HID) | 🔜 Planned | below |
+| **26** | USB HID via xHCI | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md`, `docs/input.md` |
+| **26-A** | Enumerate the xHCI controller | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md` |
+| **26-B** | Port reset | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md` |
+| **26-C** | Enumerate the connected device | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md` |
+| **26-D** | Parse HID reports | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md` |
+| **26-E** | USB HID keyboard driver | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md` |
+| **26-F** | Deflection — canonical input event (unifies PS/2 + USB HID) | ✅ Done | CHANGELOG `[0.26.0]`, `docs/input.md` |
 | **27** | Heap and identity-map redesign + architecture separation (`arch/x86`) | 🔜 Planned | below |
 | **27-A** | Heap and identity map: a heap that does not share the 4–8 MB pool, access to frames above 8 MB | 🔜 Planned | below |
 | **27-B** | Move the x86-specific code into `arch/x86` behind the HAL | 🔜 Planned | below |
@@ -143,25 +143,13 @@ Done; see the table above, CHANGELOG `[0.24.0]` and `docs/network.md`. 24-A is t
 
 Done; see the table above, CHANGELOG `[0.25.0]` and `docs/ahci.md`. A polling driver for one SATA port (LBA48 DMA, one sector per command, static buffers), chosen by the HAL when there is no IDE disk. QEMU's default `pc` machine stays, with an `ich9-ahci` controller added, so the selftest's 440FX check still holds; the same kernel also boots on `-machine q35`. Not done on purpose: NCQ, interrupts, hot-plug, a write-cache flush, more than one disk.
 
-### Phase 26 — USB HID via the xHCI controller
+### Phase 26 — USB HID via the xHCI controller (closed in 0.26.0)
 
-- **Goal:** keyboard/mouse working over USB — essential for running on modern hardware without a physical PS/2 port.
-- **Approach:** xHCI has its own descriptor structures and considerably more state than AHCI, with a full USB protocol stack on top (device enumeration, descriptors, endpoints, control and interrupt transfers).
-- **Main risk:** by far the largest scope/complexity jump in the entire roadmap — treated as its own sub-roadmap rather than one monolithic phase.
-- **Depends on:** Phase 11 (PCI). Technically independent of Phases 24–25, but recommended to come last among the driver phases since it's the largest complexity jump.
+Done; see the table above, CHANGELOG `[0.26.0]`, `docs/usb.md` and `docs/input.md`. 26-A to 26-C are the xHCI driver (controller bring-up, port reset, enumeration of each device on a root hub port), 26-D and 26-E turn the reports of a HID boot keyboard or mouse into input events, and 26-F is Deflection: one `input_event_t` with BooleOS key codes and a device id, one kernel queue fed by the PS/2 and USB drivers, read by `SYS_READ`, `SYS_READ_RAW`, `SYS_INPUT_EVENT`, the crash screen and Safe Mode. The event ring is drained from the timer interrupt. Not done on purpose, carried over (`docs/usb.md`, "Not supported yet"):
 
-- 26-A: enumerate the xHCI controller
-- 26-B: port reset
-- 26-C: enumerate the connected device
-- 26-D: parse HID reports (a real keyboard/mouse)
-- 26-E: USB HID keyboard driver (takes the parsed HID reports of 26-D and turns them into key events; the mouse side stays with 26-D)
-- 26-F: **Deflection**, the canonical input event (unifies PS/2 + USB HID)
-  - **Why:** the PS/2 driver and the new USB HID driver each deliver data in their own raw format (PS/2 scancode vs. parsed HID report). This sub-phase unifies them before any app reads input, so no app needs to know whether the keyboard is PS/2 or USB.
-  - Define a single `input_event_t`: event type (key down / key up) + a BooleOS-own standardized keycode enum (neither raw PS/2 scancodes nor USB usage codes) + source `device_id`.
-  - The PS/2 driver and the USB HID driver (built in 26-A–26-E) translate their raw format into `input_event_t` and push it onto one kernel-wide queue.
-  - Apps read only from that single queue, never from a device driver directly.
-  - `device_id` will later allow telling apart several keyboards plugged in at once (e.g. per-device local multiplayer); no extra implementation now — the field just has to exist and be filled in correctly from the start.
-  - **Why here and not later:** every GUI app built from Phase 28 on (launcher, settings, DOOM) reads input through the standard queue from day one, avoiding rewrites when more input backends (Bluetooth, etc.) appear.
+- Hotplug: devices are enumerated once at boot.
+- Hubs, interrupts or MSI, the report protocol (scroll wheel), and every class other than HID boot devices.
+- Safe Mode starts before USB, so it reads the PS/2 keyboard only (firmware PS/2 emulation covers most real machines).
 
 ### Phase 27 — Heap and identity-map redesign + architecture separation
 

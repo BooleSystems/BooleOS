@@ -29,6 +29,10 @@ typedef struct {
 #define INPUT_EV_BUTTON_DOWN 4
 #define INPUT_EV_BUTTON_UP   5
 
+/* flags of SYS_INPUT_EVENT */
+#define INPUT_EV_BLOCK 1u
+#define INPUT_EV_FLUSH 2u
+
 #define INPUT_MOD_SHIFT  0x01u
 #define INPUT_MOD_CTRL   0x02u
 #define INPUT_MOD_ALT    0x04u

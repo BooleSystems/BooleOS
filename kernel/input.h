@@ -26,6 +26,8 @@ int  input_read_char(void);              /* next character (ASCII, 0x03 = Ctrl+C
 int  input_read_legacy_raw(void);        /* PS/2 set-1 make code | bit 8 Ctrl | bit 9 Shift */
 int  input_read_event(input_event_t *ev);/* 1 and *ev filled, or 0 */
 void input_flush_all(void);              /* drops everything buffered */
+void input_flush_text(void);             /* drops the character and legacy raw queues */
+void input_flush_events(void);           /* drops the event queue */
 uint32_t input_event_count(void);        /* events pushed since boot (diagnostics) */
 
 #endif

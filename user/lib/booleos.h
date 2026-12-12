@@ -22,6 +22,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "input_event.h"
 
 /* SYS_EXIT — never returns. */
 void nos_exit(int code);
@@ -106,6 +107,18 @@ int nos_rmdir(const char *path);
    each; 0 = under one tick), or -1 no network card, -2 the next hop did not
    answer ARP, -3 timeout, -4 another ping in flight, -5 send failed. */
 int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks);
+
+/* SYS_USB_LIST (Phase 26) — prints the USB devices found at boot on the
+   console. Returns the device count, or -1 if there is no running xHCI
+   controller. */
+int nos_usb_list(void);
+
+/* SYS_INPUT_EVENT (Phase 26) — the next input event (kernel/input_event.h)
+   into *ev. flags: INPUT_EV_BLOCK waits for one; INPUT_EV_FLUSH first drops
+   the events queued before the call. Reading an event also drops the typed
+   characters queued for nos_read(). Returns 1, 0 if none and not blocking,
+   -1 if ev is not a valid pointer. See docs/input.md. */
+int nos_input_event(input_event_t *ev, unsigned flags);
 
 /* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
    had no effect (the kernel prints why). */

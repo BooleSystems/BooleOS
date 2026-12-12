@@ -58,7 +58,7 @@ static const char *const g_umsgs[] = {
     [UMSG_SH_USAGE_CAT_FILE] = "usage: cat <file>\n",
     [UMSG_SH_ERROR_CAT_NOT_FOUND] = "error: cat not found\n",
     [UMSG_SH_ERROR_EDIT_NOT_FOUND] = "error: edit not found\n",
-    [UMSG_SH_HELP_TEXT] = "commands:\n  help           this message\n  uname          system version\n  fetch          system info\n  ps             process table\n  mem            memory usage\n  ls [dir]       list files (cwd, or a given path)\n  lspci          list PCI devices\n  ping <ip>      send 4 ICMP echo requests (IPv4, a.b.c.d)\n  touch <name>   create an empty file (path allowed, e.g. docs/a.txt)\n  mkdir <dir>    create a directory (path allowed)\n  cd [dir]       change the current directory (no arg = root)\n  pwd            print the current directory\n  echo <text>    print text\n  kill <pid>     terminate a process\n  run <prog>     run a program in the background\n  edit <file>    open the text editor\n  cat <file>     print a file\n  cmd < in       run a program with stdin read from a file\n  cmd > out      run a program with stdout written to a file (truncates;\n                 program name only, no arguments, no builtins)\n  reboot         restart the machine\n  shutdown       power the machine off\n  crash <de|pf|gpf>  DEBUG tool: fault on purpose (tests the crash handler)\n  cmd1 | cmd2    pipe cmd1's stdout into cmd2's stdin (both must\n                 be programs, not builtins — e.g. \"forktest | cat\")\n  clear          clear the screen\n  exit           exit the shell\n",
+    [UMSG_SH_HELP_TEXT] = "commands:\n  help           this message\n  uname          system version\n  fetch          system info\n  ps             process table\n  mem            memory usage\n  ls [dir]       list files (cwd, or a given path)\n  lspci          list PCI devices\n  lsusb          list USB devices\n  inputmon       print keyboard and mouse events (Esc quits)\n  ping <ip>      send 4 ICMP echo requests (IPv4, a.b.c.d)\n  touch <name>   create an empty file (path allowed, e.g. docs/a.txt)\n  mkdir <dir>    create a directory (path allowed)\n  cd [dir]       change the current directory (no arg = root)\n  pwd            print the current directory\n  echo <text>    print text\n  kill <pid>     terminate a process\n  run <prog>     run a program in the background\n  edit <file>    open the text editor\n  cat <file>     print a file\n  cmd < in       run a program with stdin read from a file\n  cmd > out      run a program with stdout written to a file (truncates;\n                 program name only, no arguments, no builtins)\n  reboot         restart the machine\n  shutdown       power the machine off\n  crash <de|pf|gpf>  DEBUG tool: fault on purpose (tests the crash handler)\n  cmd1 | cmd2    pipe cmd1's stdout into cmd2's stdin (both must\n                 be programs, not builtins — e.g. \"forktest | cat\")\n  clear          clear the screen\n  exit           exit the shell\n",
     [UMSG_SH_CRASH_USAGE] = "usage: crash <de|pf|gpf>   (debug tool: makes this program fault on purpose;\nthe machine crashes, saves the crash and restarts into Safe Mode)\n",
     [UMSG_SH_CRASH_DE] = "crash: dividing by zero (#DE) on purpose...\n",
     [UMSG_SH_CRASH_PF] = "crash: reading the invalid address 0xDEADBEEF (#PF) on purpose...\n",
@@ -89,6 +89,17 @@ static const char *const g_umsgs[] = {
     /* cat (cat.c) */
     [UMSG_CAT_CANNOT_OPEN] = "cat: cannot open ",
 
+    /* inputmon */
+    [UMSG_IM_BANNER] = "inputmon: printing input events, Esc quits\n",
+    [UMSG_IM_KEY_DOWN] = "ev key_down code=",
+    [UMSG_IM_KEY_UP] = "ev key_up code=",
+    [UMSG_IM_MOVE] = "ev move dx=",
+    [UMSG_IM_BUTTON_DOWN] = "ev button_down code=",
+    [UMSG_IM_BUTTON_UP] = "ev button_up code=",
+    [UMSG_IM_UNKNOWN] = "ev type=",
+    [UMSG_IM_DEV] = " dev=",
+    [UMSG_IM_MODS] = " mods=",
+    [UMSG_IM_BYE] = "inputmon: done\n",
 };
 
 /* Compile-time check: the table must reach exactly UMSG_COUNT entries (its

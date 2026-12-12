@@ -520,6 +520,13 @@ class Vm:
         m = self.wait_prompt(timeout)
         return self.serial()[start:m.start()]
 
+    def command_on(self, device, text, timeout=30):
+        """command(), typed on the keyboard bound to `device` (USB)."""
+        self.type_line(text, device=device)
+        start = self.cursor
+        m = self.wait_prompt(timeout)
+        return self.serial()[start:m.start()]
+
 
 NO_DISK_MSG = "ATA probe reported no disk"
 

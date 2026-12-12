@@ -447,6 +447,8 @@ static void run_command(char *line, int len) {
         nos_readdir(line + 3);
     } else if (strcmp(line, "lspci") == 0) {
         nos_pci_list();
+    } else if (strcmp(line, "lsusb") == 0) {
+        nos_usb_list();
     } else if (strcmp(line, "pwd") == 0) {
         cmd_pwd();
     } else if (strcmp(line, "reboot") == 0) {
@@ -564,6 +566,14 @@ void _start(void) {
             } else {
                 foreground_pid = pid;
                 nos_wait(pid);   /* blocks until the editor exits */
+                foreground_pid = 0;
+            }
+        } else if (strcmp(line, "inputmon") == 0) {
+            /* foreground: the shell must not read the keyboard meanwhile */
+            int pid = nos_exec("inputmon", "");
+            if (pid >= 0) {
+                foreground_pid = pid;
+                nos_wait(pid);
                 foreground_pid = 0;
             }
         } else if (strncmp(line, "run", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {

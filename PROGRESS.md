@@ -13,11 +13,11 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.25.0** (`kernel/version.h`). Last closed phase:
-**Phase 25** (AHCI disk driver, the `make test-stable` release gate, the
-three-branch model, the GPL license), released as `0.25.0`, tagged `v0.25.0`.
-Next: Phase 26 (USB HID via xHCI). `nightly` carries `0.26.0-nightly` work
-from here on. 0.24.1 and 0.24.2 were patches (docs, then the known bugs).
+Current version: **0.26.0** (`kernel/version.h`). Last closed phase:
+**Phase 26** (USB keyboard and mouse through xHCI, Deflection input queue,
+`lsusb`/`inputmon`), released as `0.26.0`, tagged `v0.26.0`.
+Next: Phase 27 (heap and identity-map redesign, `arch/x86`). `nightly`
+carries `0.27.0-nightly` work from here on.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 LGPL-3.0-or-later for `user/lib/`, MIT for `sdk/`, from 0.25.0-nightly; releases
@@ -27,7 +27,7 @@ up to 0.24.2 stay MIT. See `LICENSE`; new files need the SPDX line (CLAUDE.md,
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 13 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 14 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
@@ -74,13 +74,18 @@ restricted shell (`safemode`) and the GRUB previous-release entry
 - Phase 25 — AHCI disk driver (`kernel/drivers/ahci.c`, polling, static
   buffers, HAL backend choice), release gate `make test-stable`, branches
   nightly/current/stable, GPL license — `0.25.0`.
+- Phase 26 — USB HID via xHCI: polled xHCI driver, HID boot keyboard and
+  mouse, Deflection input queue, `SYS_USB_LIST`/`lsusb`,
+  `SYS_INPUT_EVENT`/`inputmon`, test case `usb_hid` — `0.26.0`.
 
-### Next: Phase 26 — USB HID via xHCI
+### Next: Phase 27 — heap and identity-map redesign, `arch/x86`
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
-(0.26, 0.27, ... up to 1.0.0), with no input from the owner, and tell the owner
-when 1.0.0 is out. The 0.25.0 work ran on the owner's PC; from 0.26.0 on it runs
+(0.26, 0.27, ...), with no input from the owner. Stop at a pre-1.0 release
+candidate with DOOM running at the latest: no `v1.0.0` tag and no 1.0 on
+`stable` until the owner has tested DOOM. Tell the owner when that candidate
+is out. The 0.25.0 work ran on the owner's PC; from 0.26.0 on it runs
 in a cloud session. Per version: read CLAUDE.md in full, work on `nightly`,
 `make test` green, push, CI green, promote to `current` (fast-forward), close the
 version with the whole release checklist verified against the files, `make
@@ -115,10 +120,14 @@ before the DOOM port (Phase 34).
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 26–34, v1.0.0 closes right after Phase 34, the DOOM port). A
+(Phases 27–34, v1.0.0 closes right after Phase 34, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
+
+- **The xHCI driver is polled, from the timer interrupt (docs/usb.md).** Boot enumeration runs with interrupts on, waiting on timer ticks; after it `xhci_poll()` drains the event ring at 100 Hz from `timer_callback()`, before `scheduler_tick()`. No MSI, no IRQ line, no hotplug, no hubs. All rings and contexts are static memory below 8 MB; the MMIO window is mapped before the first `exec()`. Safe Mode starts before USB and reads PS/2 only.
+- **Deflection: one input queue for every device (docs/input.md).** Drivers push `input_event_t`s with BooleOS key codes; the queue keeps three views: text (for `SYS_READ`), raw key events (`SYS_READ_RAW`) and full events (`SYS_INPUT_EVENT`). Reading a full event drops the matching text, so a program that reads events (like `inputmon`) does not leave its keys at the next prompt.
+- **Test harness USB input.** QEMU 8.2 aborts on `input-send-event` with a device when a text console exists, and `usb-mouse` has no `display` property. The harness runs `-vga none -device VGA,id=vga0 -monitor none -parallel none` and binds `usb-kbd` to `vga0`: `input-send-event device=vga0` then reaches only the USB keyboard, `send-key` only PS/2, and unbound mouse events the USB mouse. Build user programs and the ramfs with a plain `make`: `make -j` can pack an old ramfs image.
 
 - **The AHCI driver runs with interrupts off per command and polls (docs/ahci.md).** It is the HAL's second block backend (`block_init()`: IDE first, AHCI if no IDE disk). Static buffers and the controller's physical address before paging are what let Safe Mode and the boot config use it; `block_vmm_ready()` must follow every `vmm_init()` (kmain and Safe Mode's own init), before the first `exec()`. No NCQ, no IRQ, no write-cache flush.
 - **Three branches, code only moves up (since 0.24.2): `nightly` (everything,
@@ -237,8 +246,9 @@ package manager phase was deliberately decided against — don't add one.
 - **`vfs_write` = stream write (`fd->pos`); `vfs_write_all` = whole-file
   replace** (`SYS_WRITE_FILE`). `fat16_write_at` re-looks-up the dirent
   every call, so stale cached `fd->first`/`fd->size` is harmless.
-- **Keyboard Shift:** `keyboard.c` tracks Shift and uses an index-matched
-  `scancode_map_shift`. The raw path (`SYS_READ_RAW`, `edit.c` only) packs
+- **Keyboard Shift:** since Phase 26 the input queue (`kernel/input.c`)
+  tracks Shift/Ctrl/Caps Lock for every keyboard and builds characters from
+  two key-code-indexed tables (`docs/input.md`). The raw path (`SYS_READ_RAW`, `edit.c` only) packs
   a Shift bit (bit 9, next to Ctrl's bit 8) because the kernel swallows
   Shift scancodes; `edit.c` keeps its own deliberate copy of the shifted
   table. See `docs/kernel.md`.

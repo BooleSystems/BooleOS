@@ -43,7 +43,7 @@ process READY behind a halted CPU, and the loop also halted after running
 one process while others were READY. Every disk wait cost 1-2 ticks: ~11 000
 waits made the selftest take ~120 s headless. With the check it takes ~6 s
 (measured with `make test`, docs/testing.md). The same check-then-`hlt`
-window was closed in the Safe Mode `read_key()`s, `keyboard_getchar()` and
+window was closed in the Safe Mode `read_key()`s, the keyboard read (then `keyboard_getchar()`, gone since Phase 26) and
 `timer_sleep()`.
 
 ## Program execution and foreground control

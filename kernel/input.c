@@ -187,6 +187,15 @@ void input_flush_all(void) {
     g_ev_tail = g_ev_head;
 }
 
+void input_flush_text(void) {
+    g_chars_tail = g_chars_head;
+    g_raw_tail = g_raw_head;
+}
+
+void input_flush_events(void) {
+    g_ev_tail = g_ev_head;
+}
+
 uint32_t input_event_count(void) {
     return g_ev_total;
 }

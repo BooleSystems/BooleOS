@@ -53,6 +53,14 @@
                                   capped at 1000) → round trip in ticks (>= 0), or -1 no card,
                                   -2 next hop did not answer ARP, -3 timeout, -4 another ping in
                                   flight, -5 send failed (kernel/net/icmp.h) */
+#define SYS_USB_LIST      38  /* usb_list() — prints the USB devices found at boot via VGA → device
+                                  count, or -1 if there is no running xHCI controller */
+#define SYS_INPUT_EVENT   39  /* input_event(ev, flags) — next Deflection event (input_event_t,
+                                  kernel/input_event.h) copied to ev. flags: INPUT_EV_BLOCK waits
+                                  for one, INPUT_EV_FLUSH first drops the events queued before
+                                  the call. Reading an event also drops the typed characters,
+                                  so they do not reach the shell later → 1, 0 if none and not
+                                  blocking, -1 bad pointer */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 
