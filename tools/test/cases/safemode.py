@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-"""Safe Mode from the GRUB menu, driven key by key: the third GRUB entry
-boots with `safemode`, the menu says why it was entered, and every screen
+"""Safe Mode from the GRUB menu, driven key by key: the Safe Mode GRUB entry
+boots with `safemode` (picked by title), the menu says why it was entered, and every screen
 answers its keys: disk info (option 3), the sector hexdump (option 4, LBA 0
 and the ESC way back), the reboot submenu (option 2, then 0 back without
 rebooting) and the restricted shell (option 5: help, pwd, ls, cat, an
@@ -14,9 +14,10 @@ The restricted shell mounts FAT16 itself; a boot where the ATA probe finds
 no disk (boot_flake measures that; fixed in 0.24.2) shows up there as "no
 usable FAT16 disk" and fails the case."""
 
-from qemu_driver import Vm, TestFailure
+from qemu_driver import Vm, TestFailure, grub_boot
 
 ORDER = 70
+COST = 10   # seconds on CI, for run.py --shard
 
 MENU = r"Select an option \(1-6\):"
 KEY_WAIT = 10   # seconds for a screen to answer a key
@@ -26,13 +27,6 @@ class _NoDisk(TestFailure):
     pass
 
 
-def _grub_pick(vm, downs):
-    """Wait for the GRUB menu, move `downs` entries down, boot that entry.
-    The first key stops GRUB's 3 s countdown."""
-    vm.wait_screen(r"BooleOS \(Safe Mode\)", 30)
-    for _ in range(downs):
-        vm.press("down")
-    vm.press("ret")
 
 
 def _key(vm, ch, expect, timeout=KEY_WAIT):
@@ -52,7 +46,7 @@ def _shell_cmd(vm, text, expect):
 
 
 def _one_boot(vm):
-    _grub_pick(vm, 2)
+    grub_boot(vm, r"\(Safe Mode\)")
     vm.wait_screen(r"\*\*\* BooleOS SAFE MODE \*\*\*", 30)
     vm.wait_screen(MENU, 30)
     if "Safe Mode was requested on the boot command line" not in vm.last_screen:

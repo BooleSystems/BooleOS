@@ -143,12 +143,9 @@ static void st_fail_pages(const char *name, uint32_t before, uint32_t after) {
 /* ── Phase 27 additions ───────────────────────────────────────────── */
 
 /* A system call by number, for the bad-syscall tests: libnos has a wrapper
-   per valid number only. Same registers as libnos (eax, ebx, ecx, edx). */
-static int st_raw_syscall(uint32_t num, uint32_t a, uint32_t b, uint32_t c) {
-    int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(num), "b"(a), "c"(b), "d"(c) : "memory");
-    return ret;
+   per valid number only, and nos_syscall() for the rest. */
+static int st_raw_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+    return nos_syscall(num, a, b, c);
 }
 
 /* Parses the decimal number that starts at s (0 if none). */
@@ -1613,10 +1610,10 @@ void _start(void) {
            check were broken the write would not hit anything live. */
         const char *tname = "kernel addresses (direct map, heap, MMIO) refused as buffers (27)";
         const char *why = 0;
-        static const uint32_t addrs[] = { 0xC0000000u, 0xC0001000u, 0xE0000000u, 0xE4000000u, 0xFFFFF000u };
+        static const uintptr_t addrs[] = { 0xC0000000u, 0xC0001000u, 0xE0000000u, 0xE4000000u, 0xFFFFF000u };
         for (unsigned i = 0; i < sizeof(addrs) / sizeof(addrs[0]) && !why; i++) {
-            if (nos_write(1, (const char *)addrs[i], 16) != -1)  why = "write() from a kernel address did not fail";
-            if (!why && nos_getcwd((char *)addrs[i], 16) != -1)  why = "getcwd() into a kernel address did not fail";
+            if (nos_write(1, (const char *)(uintptr_t)addrs[i], 16) != -1)  why = "write() from a kernel address did not fail";
+            if (!why && nos_getcwd((char *)(uintptr_t)addrs[i], 16) != -1)  why = "getcwd() into a kernel address did not fail";
         }
         if (!why && nos_write(1, (const char *)0xBFFFFFF8u, 64) != -1)
             why = "a buffer that runs from user space into the kernel was accepted";
@@ -1738,6 +1735,35 @@ void _start(void) {
             at = st_append(m, at, "/");
             st_append(m, at, nos_uitoa((uint32_t)s2, nb, sizeof(nb)));
             why = m;
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 42. Unknown flag bits (Phase 28, docs/compatibility.md R5): a call
+       must refuse flags it does not know instead of ignoring them, or the
+       bits could never be given a meaning later. The flush bit with a bad
+       bit next to it must fail too, without blocking. */
+    {
+        const char *tname = "unknown flag bits and reserved fields rejected";
+        input_event_t ev;
+        const char *why = 0;
+        if (nos_input_event(&ev, 4u) != -1)                        why = "flag bit 2 was accepted";
+        else if (nos_input_event(&ev, 0x80000000u) != -1)          why = "flag bit 31 was accepted";
+        else if (nos_input_event(&ev, INPUT_EV_FLUSH | 8u) != -1)  why = "FLUSH with an unknown bit was accepted";
+        else if (nos_input_event(&ev, INPUT_EV_FLUSH) == -1)       why = "FLUSH alone was refused";
+        /* On a framebuffer: a blit whose reserved field is not 0 fails, the
+           same blit with 0 works. The screen is taken for two calls and
+           given back at once. In text mode there is nothing to blit. */
+        fb_info_t fi;
+        if (!why && nos_fb_info(&fi) == 0 && fi.owner_pid == 0 && nos_fb_take(1) == 0) {
+            static const uint32_t px = 0;
+            fb_rect_t r = { 0, 0, 1, 1, 0, 1 };
+            if (nos_fb_blit(&r, &px) != -1) why = "fb_blit with a nonzero reserved field was accepted";
+            r.reserved = 0;
+            if (!why && nos_fb_blit(&r, &px) != 0) why = "fb_blit with reserved 0 failed";
+            if (!why && nos_fb_take(2) != -1) why = "fb_take(2) was accepted";
+            nos_fb_take(0);
         }
         if (why) st_fail(tname, why);
         else     st_pass(tname);

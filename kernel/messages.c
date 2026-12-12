@@ -16,8 +16,8 @@ static const char *const g_msgs[] = {
     [MSG_BOOT_INVALID_MULTIBOOT2_MAGIC] = "Invalid Multiboot2 magic!\n",
     [MSG_BOOT_MULTIBOOT2_OK_PREFIX] = "Multiboot2: ",
     [MSG_TAG_BOOT] = "[BOOT] ",
-    [MSG_BOOT_RAMFS_MODULE_0X] = "ramfs module: 0x",
-    [MSG_BOOT_RAMFS_RANGE_SEP] = " - 0x",
+    [MSG_BOOT_RAMFS_MODULE_0X] = "ramfs module: ",
+    [MSG_BOOT_RAMFS_RANGE_SEP] = " - ",
     [MSG_BOOT_RAMFS_SIZE_OPEN] = " (",
     [MSG_BOOT_RAMFS_SIZE_CLOSE] = " bytes)\n",
     [MSG_BOOT_NO_RAMFS_MODULE] = "no module, running without ramfs\n",
@@ -51,6 +51,7 @@ static const char *const g_msgs[] = {
     [MSG_BOOT_MOUNTING_IMAGE] = "Mounting image...\n",
     [MSG_TAG_EXEC] = "[EXEC] ",
     [MSG_BOOT_LOADING_SHELL] = "Loading shell...\n",
+    [MSG_BOOT_GUIDEBUG_ONCE] = "[BOOT] GUI debug (asked for in Safe Mode)\n",
     [MSG_BOOT_ERROR_LOADING_SHELL] = "ERROR loading shell\n",
     [MSG_BOOT_SHELL_STARTED] = "\n Shell started!\n",
 
@@ -144,8 +145,8 @@ static const char *const g_msgs[] = {
     [MSG_EXEC_FAILED_TO_MAP_USER] = "[EXEC] failed to map user stack\n",
     [MSG_EXEC_SCHEDULER_SPAWN_USER_FAILED] = "[EXEC] scheduler_spawn_user failed\n",
     [MSG_EXEC_SPAWNED] = "[EXEC] spawned: ",
-    [MSG_EXEC_ENTRY_0X] = " entry=0x",
-    [MSG_EXEC_ESP_0X] = " esp=0x",
+    [MSG_EXEC_ENTRY_0X] = " entry=",
+    [MSG_EXEC_ESP_0X] = " esp=",
 
     // scheduler
     [MSG_SCHED_TAG] = "[SCHED] ",
@@ -207,6 +208,7 @@ static const char *const g_msgs[] = {
     [MSG_SAFE_REBOOT_TITLE] = "Reboot\n\n",
     [MSG_SAFE_REBOOT_1] = "  1. Normal (reset boot failure counter)\n",
     [MSG_SAFE_REBOOT_2] = "  2. Safe Mode (keep boot failure counter)\n",
+    [MSG_SAFE_REBOOT_3] = "  3. GUI debug (reset boot failure counter)\n",
     [MSG_SAFE_REBOOT_BACK] = "  0. Back (or ESC)\n",
     [MSG_SAFE_REBOOT_NOTE_LOW] = "\nNote: boot_fail_count is below the limit, so the next boot will be a normal one.\n",
     [MSG_SAFE_DISK_TITLE] = "Disk info (boot sector, LBA 0)\n\n",
@@ -270,6 +272,12 @@ static const char *const g_msgs[] = {
     [MSG_EXEC_BAD_SIZE] = "[EXEC] program file is empty or too large: ",
     [MSG_EXEC_OUT_OF_MEMORY_FILE] = "[EXEC] out of memory to load the program file: ",
     [MSG_EXEC_READ_FAILED] = "[EXEC] could not read the program from disk: ",
+    [MSG_EXEC_ABI_TOO_NEW] = "[EXEC] this program needs BooleOS ",
+    [MSG_EXEC_ABI_TOO_NEW_2] = " or later: ",
+    [MSG_EXEC_ABI_TOO_OLD] = "[EXEC] this program is from an old version of BooleOS, recompile it: ",
+    [MSG_EXEC_ABI_BAD] = "[EXEC] the program's BooleOS ABI note is damaged: ",
+    [MSG_EXEC_ABI_WARN_NO_NOTE] = "[EXEC] warning: no BooleOS ABI note (built before 0.28?): ",
+    [MSG_EXEC_ABI_WARN_OLDER] = "[EXEC] warning: built for an older BooleOS ABI: ",
 
     // Crash path and its Safe Mode screens (idt.c, safemode.c)
     [MSG_CRASH_SAVED] = "  Crash information saved.\n",
@@ -324,6 +332,13 @@ static const char *const g_msgs[] = {
     [MSG_USB_KIND_MOUSE] = " mouse",
     [MSG_USB_KIND_OTHER] = " (no driver)",
     [MSG_USB_NO_DEVICES] = "no USB devices\n",
+    [MSG_TAG_FB] = "[FB]   ",
+    [MSG_FB_TEXT_MODE] = "VGA text mode, 80x25\n",
+    [MSG_FB_FRAMEBUFFER] = "Framebuffer ",
+    [MSG_FB_X] = "x",
+    [MSG_FB_AT] = " at ",
+    [MSG_FB_MAP_FAILED] = "could not map the framebuffer; the screen stays as it is, output continues on serial\n",
+    [MSG_FB_SCALE] = ", 80x25 console, font scale ",
 };
 
 // Compile-time check: the table must reach exactly MSG_COUNT entries (its

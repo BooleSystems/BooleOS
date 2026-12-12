@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "input_event.h"
+#include "fb_info.h"
 
 /* SYS_EXIT — never returns. */
 void nos_exit(int code);
@@ -120,10 +121,41 @@ int nos_usb_list(void);
    -1 if ev is not a valid pointer. See docs/input.md. */
 int nos_input_event(input_event_t *ev, unsigned flags);
 
+/* SYS_FB_INFO / SYS_FB_TAKE / SYS_FB_BLIT (Phase 28-B) — drawing on the
+   framebuffer, see docs/graphics.md. nos_fb_info() fills *info and returns 0,
+   or -1 in VGA text mode (no framebuffer). nos_fb_take(1) gives this process
+   the screen (the console stops drawing, it keeps its text); nos_fb_take(0)
+   gives it back and the console repaints. Exiting gives it back too. Returns
+   0, or -1 in text mode or when another process has the screen.
+   nos_fb_blit() copies a block of 0x00RRGGBB pixels (fb_rect_t: x, y, w, h,
+   pitch in pixels; pitch 0 repeats the first row, a fill), clipped to the
+   screen. Only while this process has the screen. 0, or -1. */
+int nos_fb_info(fb_info_t *info);
+int nos_fb_take(int on);
+int nos_fb_blit(const fb_rect_t *rect, const uint32_t *pixels);
+
 /* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
    had no effect (the kernel prints why). */
 int nos_reboot(void);
 int nos_shutdown(void);
+
+/* ── portability helpers (Phase 28, docs/compatibility.md) ────────
+   A program never makes a system call or runs machine code of its own:
+   everything goes through libnos, and the only machine code of libnos is
+   user/lib/arch/<arch>/nos_arch.h. These two are for the tests that need
+   a raw call or a CPU fault on purpose.
+   nos_syscall() makes system call `num` with three register-width
+   arguments and returns what the kernel returned (selftest's bad-number
+   and bad-pointer cases; programs use the named wrappers above).
+   nos_debug_fault() raises a CPU fault on purpose: NOS_FAULT_DIVIDE (#DE),
+   NOS_FAULT_BAD_ADDRESS (#PF on an unmapped address) or NOS_FAULT_PROTECTION
+   (#GP on x86). Does not return when the fault is taken. The shell's
+   `crash` debug command. */
+#define NOS_FAULT_DIVIDE       0
+#define NOS_FAULT_BAD_ADDRESS  1
+#define NOS_FAULT_PROTECTION   2
+int  nos_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c);
+void nos_debug_fault(int kind);
 
 /* ── string / memory helpers ──────────────────────────────────────
    Standard libc names and signatures on purpose (not "nos_"-prefixed):

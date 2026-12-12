@@ -84,6 +84,7 @@ typedef enum {
     UMSG_SH_CRASH_DE,
     UMSG_SH_CRASH_PF,
     UMSG_SH_CRASH_GP,
+    UMSG_SH_CRASH_FB,
     UMSG_SH_USAGE_PING,
     UMSG_SH_PING_HEADER,
     UMSG_SH_PING_HEADER_END,
@@ -121,6 +122,25 @@ typedef enum {
     UMSG_IM_DEV,
     UMSG_IM_MODS,
     UMSG_IM_BYE,
+
+    /* raster (raster.c) */
+    UMSG_RA_NO_FB,
+    UMSG_RA_TOO_BIG,
+    UMSG_RA_BUSY,
+    UMSG_RA_TITLE,
+    UMSG_RA_HINT,
+    UMSG_RA_RUNNING,
+    UMSG_RA_EXEC_FAILED,
+    UMSG_RA_PRESS_KEY,
+    UMSG_RA_BYE,
+    UMSG_RA_SUPER,
+    UMSG_RA_HINT_PAGES,
+    UMSG_RA_EXIT_LABEL,
+    UMSG_RA_EXIT_DESC,
+    UMSG_RA_LIST,
+    UMSG_RA_PAGE,
+    UMSG_RA_OF,
+    UMSG_RA_FULL,
 
     UMSG_COUNT
 } umsg_id_t;

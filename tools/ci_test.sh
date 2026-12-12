@@ -28,5 +28,5 @@ cd "$(dirname "$0")"
 if [ "${STAGE:-current}" = "stable" ]; then
     make test-stable ${CASE:+CASE=$CASE} ${RUNS:+RUNS=$RUNS}
 else
-    make test ${CASE:+CASE=$CASE} ${RUNS:+RUNS=$RUNS}
+    make test ${CASE:+CASE=$CASE} ${RUNS:+RUNS=$RUNS} ${SHARD:+SHARD=$SHARD}
 fi

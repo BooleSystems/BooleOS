@@ -22,7 +22,8 @@ import time
 from qemu_driver import booted_vm, full_marker_file, TestFailure, Timeout, TEST_DIR
 
 ORDER = 2
-EXPECTED_TOTAL = 41   # docs/testing.md; bump when a selftest is added
+COST = 16   # seconds on CI, for run.py --shard
+EXPECTED_TOTAL = 42   # docs/testing.md; bump when a selftest is added
 # Test 40 waits 50 ticks (500 ms at 100 Hz) between these two lines; the host
 # clock must see 0.3 to 3 s between them. Loose on purpose (TCG, a busy host,
 # 50 ms polling): it catches a timer programmed at the wrong rate, not jitter.

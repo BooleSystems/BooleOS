@@ -19,6 +19,14 @@ SECTIONS
         *(.rodata.*)
     }
 
+    /* The ABI note libnos puts in every program (kernel/abi_note.h). Kept
+       here, before the /DISCARD/ rule below drops every other note; the
+       linker gives it a PT_NOTE segment, which exec() reads. */
+    .note.booleos ALIGN(4) :
+    {
+        KEEP(*(.note.booleos))
+    }
+
     .data ALIGN(4K) :
     {
         *(.data)

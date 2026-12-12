@@ -143,4 +143,36 @@ static inline int multiboot2_find_module(void *mbi,
     return 0;
 }
 
+/* Tag type 8 — framebuffer info (Phase 28-A). Present when GRUB set a video
+   mode; framebuffer_type 0 = indexed, 1 = direct RGB, 2 = EGA text. */
+#define MB2_TAG_FRAMEBUFFER 8
+
+typedef struct {
+    uint32_t type;      /* = 8 */
+    uint32_t size;
+    uint64_t addr;      /* physical address of the first pixel */
+    uint32_t pitch;     /* bytes per row */
+    uint32_t width;     /* pixels (characters for EGA text) */
+    uint32_t height;
+    uint8_t  bpp;
+    uint8_t  fb_type;
+    uint16_t reserved;
+    /* for fb_type 1: */
+    uint8_t  red_pos, red_size, green_pos, green_size, blue_pos, blue_size;
+} __attribute__((packed)) mb2_tag_framebuffer_t;
+
+static inline mb2_tag_framebuffer_t *multiboot2_find_framebuffer(void *mbi) {
+    uint8_t *p   = (uint8_t *)mbi + sizeof(mb2_header_t);
+    uint8_t *end = (uint8_t *)mbi + ((mb2_header_t *)mbi)->total_size;
+    while (p < end) {
+        mb2_tag_t *tag = (mb2_tag_t *)p;
+        if (tag->type == MB2_TAG_END) break;
+        if (tag->type == MB2_TAG_FRAMEBUFFER && tag->size >= sizeof(mb2_tag_framebuffer_t) - 6)
+            return (mb2_tag_framebuffer_t *)p;
+        uint32_t aligned = (tag->size + 7) & ~7u;
+        p += aligned ? aligned : 8;
+    }
+    return 0;
+}
+
 #endif /* MULTIBOOT2_H */

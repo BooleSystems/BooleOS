@@ -59,8 +59,9 @@ A window shows the GRUB menu, then the boot log and a shell prompt (`> `). The t
 
 | Entry | What it does |
 |---|---|
-| `BooleOS vX.Y.Z` | normal boot (the default, after 3 seconds) |
-| `BooleOS (serial debug mode)` | the same boot, with the `debug` boot argument: extra `[DEBUG]` detail on the serial port (the terminal you launched QEMU from) |
+| `BooleOS vX.Y.Z` | normal boot (the default, after 3 seconds): opens Raster, the app launcher; Esc or its exit tile gives the shell |
+| `BooleOS (GUI debug)` | nightly builds only: the shell without Raster, with the `debug` boot argument: extra `[DEBUG]` detail on the serial port (the terminal you launched QEMU from) |
+| `BooleOS (text mode)` | VGA text mode and the shell, for a machine whose graphics do not work |
 | `BooleOS (Safe Mode)` | the recovery environment: menu, disk info, sector hexdump and a read-only shell (see [safemode.md](safemode.md)) |
 | `BooleOS vA.B.C (previous release)` | the previous release's kernel |
 

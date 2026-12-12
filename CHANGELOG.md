@@ -22,6 +22,45 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.28.0] - 2026-12-12 - Phase 28: Framebuffer and the Raster GUI
+
+BooleOS boots into a graphical launcher by default. The console draws on the framebuffer with BooleOS's own font, Raster shows the programs as tiles you open with the keyboard or the mouse, and the Windows key opens Raster from anywhere. Programs now carry the ABI version they were built for, and the source follows rules that keep it portable to the architectures planned after 1.0.
+
+### Changed
+- `kernel/version.h` is `0.28.0`, phase 28.
+- `tools/prev/` holds the v0.27.0 snapshot (kernel and ramfs built from the `v0.27.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.27.0.
+- **System calls refuse what they do not know** (`docs/compatibility.md` R5): `SYS_INPUT_EVENT` returns -1 on an unknown flag bit, `SYS_FB_TAKE` takes only 0 or 1, and `SYS_FB_BLIT` checks the new `reserved` field of `fb_rect_t` (24 bytes now). An unknown syscall number is logged on the serial port only; it also printed a line on the screen before, so any program could write there through it.
+- The kernel, the programs and the SDK build with `-mno-sse -mno-mmx -mno-80387`: the kernel does not save the FPU registers between processes yet (Phase 31), so floating point is a build error instead of silent corruption.
+- `portable_build` also builds with `-funsigned-char`, `-Wcast-align=strict` and the pointer-size cast warnings as errors.
+- The test cases pick GRUB entries by title (`grub_boot()` in `tools/test/qemu_driver.py`), never by position, since the menu differs between nightly, stable and snapshot builds.
+- `sdk/Makefile` and `user/Makefile` take `ARCH` (`x86`) and add `user/lib/arch/$(ARCH)` to the include path.
+- CI on `nightly` and `current` runs the test cases as three parallel jobs (`make test SHARD=k/3`, groups balanced by each case's `COST`), about 3.5 minutes instead of 7; every case still runs once. The release gate on `stable` is unchanged.
+- `run` says "could not start the program (reason above)" instead of "program not found" when `exec()` fails, since the kernel line above it already names the reason.
+- Boot and `exec` lines printed addresses as `0x0x...` (the message and `console_put_hex()` both added `0x`); now `0x...` once.
+
+### Added
+- `docs/compatibility.md`: the long-term compatibility plan. What the ABI promises from 1.0 (the kernel syscall interface, since libnos is linked statically), thirteen rules that apply now with the check that enforces each (fixed-layout structures, 64-bit time and offsets, unknown flags rejected, calls only through libnos, a second-architecture CI build), the work each phase up to 1.0 does, the post-1.0 port plan, what other systems ran into and what will not be supported. Linked from `README.md` and Phase 29 in `ROADMAP.md`.
+- **Cathode, a framebuffer console (Phase 28-A).** GRUB now sets a 1024x768x32 linear framebuffer (an optional Multiboot2 tag, so a machine without one boots in text mode as before) and `kernel/drivers/cathode.c` draws on it: pixels, rectangles and glyphs of BooleOS's own 5x8 font (`tools/font/booleos-5x8.txt`, turned into `kernel/drivers/font_data.c` by `tools/gen_font.py`). The 80x25 console is drawn on it at scale 2 with the VGA palette, centered, so everything that printed before looks the same. The framebuffer is mapped in the kernel's MMIO window after paging. New GRUB entry `BooleOS (text mode)`; Safe Mode and the previous-release entry stay in text mode. Details in `docs/graphics.md`.
+- **Raster, the graphical launcher (Phase 28-B).** `raster` in the shell: a grid of tiles chosen with the arrow keys and Enter or with the USB mouse. A tile runs its program on the console and comes back after a key. The tiles come from `raster.apps` in the ramfs and from `/apps.txt` on the disk (`program|label|description`, up to 64), so a new program shows up by adding a line; the grid fits the screen and goes on pages with PgUp/PgDn, Home/End and `<` `>` buttons when there are more tiles than fit.
+- `SYS_FB_INFO` (40), `SYS_FB_TAKE` (41) and `SYS_FB_BLIT` (42): a program reads the screen size, takes the screen from the console and copies pixels to it. A process that exits gives the screen back. libnos wrappers `nos_fb_info()`, `nos_fb_take()`, `nos_fb_blit()`.
+- The crash handler takes the screen back before it prints, so the crash text shows over a program's picture. `crash fb` in the shell tests it.
+- **Portability rules for programs (Phase 28-C, `docs/compatibility.md`).** Programs reach the kernel only through libnos; the instruction that enters the kernel and the other machine code libnos needs live in `user/lib/arch/x86/nos_arch.h`. `nos_syscall()` and `nos_debug_fault()` replace the inline assembly that `selftest` and the shell's `crash` command had. ABI structures (`input_event_t`, `fb_info_t`, `fb_rect_t`) have their sizes and offsets checked at compile time (`kernel/abi.h`). `CLAUDE.md` has the rules.
+- Test cases `framebuffer` (every console cell compared with the screen's pixels, `crash fb`, the text-mode entry), `raster` (keys and the USB mouse in Raster, checked on the pixels, plus 27 tiles on three pages from an `/apps.txt`) and `portable_build` (libnos, every program and the SDK examples compiled for x86-64 with `-Werror`, no QEMU). `source_rules` also fails on assembly in `user/` or `sdk/` outside `user/lib/arch/`, and on a `font_data.c` that does not match the font file.
+- The test driver reads the screen from the framebuffer as well as from text mode.
+- Selftest 42: unknown flag bits and a nonzero reserved field are refused (42 tests in total).
+- **BooleOS ABI note in every program** (docs/compatibility.md R10): libnos adds a 28-byte ELF note (`PT_NOTE`, owner `BooleOS`) with the ABI version the program was built for (`kernel/abi_note.h`, 0.28). `exec()` reads it before loading: a program built for a newer ABI is refused with "this program needs BooleOS X.Y or later"; one with no note or an older note still runs, with a warning on the serial log only. From 1.0 the note is required and programs built before 1.0 are refused with "recompile it".
+- Test case `abi_note` (a copy marked 255.0 is refused, a copy with no note runs); `elf_load` checks that every built program carries the current note and runs the policy on hand-built notes.
+- **The Super (Windows) key** opens Raster from anywhere: at the shell prompt, over a program started from the shell, or over a program started from Raster. The program underneath waits and keeps its place (the shell keeps a half typed line), and gets none of the keys typed into Raster. Super inside Raster closes it. New `kernel/launcher.c`, docs/input.md "Super key", test case `super_key`.
+- Text a program writes to the console while it owns the framebuffer goes to the serial log only, so it no longer shows up in the console when the console comes back.
+- ROADMAP: windows and Alt+Tab move to "After 1.0: windows".
+- **Boot menu:** the default entry boots with `gui` and the shell opens Raster before its first prompt (Esc, Super or the exit tile give the prompt). "BooleOS (GUI debug)" (nightly builds only) replaces "serial debug mode": `debug` serial detail, the shell, no Raster. "BooleOS (text mode)" is the VGA text shell.
+- Safe Mode's Reboot submenu: "3. GUI debug (reset boot failure counter)" writes a one-shot `next_boot=guidebug` key; the next boot is a GUI debug boot (`[BOOT] GUI debug (asked for in Safe Mode)`), the one after it is normal. docs/safemode.md "Boot menu", test case `boot_menu`.
+
+### Fixed
+- The boot failure counter went back to 0 only on the first keyboard read on fd 0. With the default entry opening Raster, which reads input events, a boot that stayed in Raster counted as a failed boot, and three of them would have sent the next boot to Safe Mode. The first input event read now counts too (`boot_menu` checks the counter with Raster up).
+- The test driver could read GRUB's menu while GRUB was still drawing it (an entry cut at "(previous rel"); it now waits for the countdown line, which is drawn last.
+- The `BooleOS (text mode)` and Safe Mode boot entries came up on the framebuffer: GRUB's multiboot2 loader set the graphics mode from the kernel's framebuffer request after `gfxpayload=text`. `gfxpayload=text` now comes after the `multiboot2` and `module2` lines.
+
 ## [0.27.0] - 2026-12-12 - Phase 27: Kernel memory and arch/x86
 
 The kernel can now use memory above 8 MB and run programs up to 16 MB, and the code that is specific to x86 lives in its own directory, ready for other architectures after 1.0.

@@ -103,12 +103,20 @@ static void reboot_keep_counter(void) {
     wait_any_key();
 }
 
+// One GUI debug boot: same as "Normal" (counter reset, crash acknowledged),
+// plus a one-shot next_boot key that kmain reads and removes. Text mode is not
+// offered here: GRUB picks the video mode before the kernel runs.
+static void reboot_gui_debug(void) {
+    bootcfg_set(BOOTCFG_KEY_NEXT_BOOT, BOOTCFG_NEXT_BOOT_GUIDEBUG);
+    reboot_normally();
+}
+
 static void screen_reboot(void) {
     for (;;) {
         put_title(MSG_SAFE_REBOOT_TITLE);
         console_puts(msg(MSG_SAFE_REBOOT_1));
         console_puts(msg(MSG_SAFE_REBOOT_2));
-        // GUI debug / Text mode entries join this submenu when the GUI exists (Phase 28).
+        console_puts(msg(MSG_SAFE_REBOOT_3));
         console_puts(msg(MSG_SAFE_REBOOT_BACK));
         if (bootcfg_get_u32(BOOTCFG_KEY_FAIL_COUNT, 0) < BOOTCFG_FAIL_THRESHOLD)
             console_puts(msg(MSG_SAFE_REBOOT_NOTE_LOW));
@@ -116,6 +124,7 @@ static void screen_reboot(void) {
         int c = read_key();
         if (c == '1') reboot_normally();
         else if (c == '2') reboot_keep_counter();
+        else if (c == '3') reboot_gui_debug();
         else if (c == '0' || c == KEY_ESC) return;
         // anything else: ignored, redraw
     }

@@ -66,6 +66,7 @@ typedef enum {
     MSG_BOOT_MOUNTING_IMAGE,
     MSG_TAG_EXEC,
     MSG_BOOT_LOADING_SHELL,
+    MSG_BOOT_GUIDEBUG_ONCE,
     MSG_BOOT_ERROR_LOADING_SHELL,
     MSG_BOOT_SHELL_STARTED,
 
@@ -222,6 +223,7 @@ typedef enum {
     MSG_SAFE_REBOOT_TITLE,
     MSG_SAFE_REBOOT_1,
     MSG_SAFE_REBOOT_2,
+    MSG_SAFE_REBOOT_3,
     MSG_SAFE_REBOOT_BACK,
     MSG_SAFE_REBOOT_NOTE_LOW,
     MSG_SAFE_DISK_TITLE,
@@ -285,6 +287,14 @@ typedef enum {
     MSG_EXEC_OUT_OF_MEMORY_FILE,
     MSG_EXEC_READ_FAILED,
 
+    // ABI note check in exec() (Phase 28, kernel/abi_note.h)
+    MSG_EXEC_ABI_TOO_NEW,
+    MSG_EXEC_ABI_TOO_NEW_2,
+    MSG_EXEC_ABI_TOO_OLD,
+    MSG_EXEC_ABI_BAD,
+    MSG_EXEC_ABI_WARN_NO_NOTE,
+    MSG_EXEC_ABI_WARN_OLDER,
+
     // Crash path and its Safe Mode screens (idt.c, safemode.c)
     MSG_CRASH_SAVED,
     MSG_CRASH_NOT_SAVED,
@@ -340,6 +350,15 @@ typedef enum {
     MSG_USB_KIND_MOUSE,
     MSG_USB_KIND_OTHER,
     MSG_USB_NO_DEVICES,
+
+    // Framebuffer console (Phase 28-A)
+    MSG_TAG_FB,
+    MSG_FB_TEXT_MODE,
+    MSG_FB_FRAMEBUFFER,
+    MSG_FB_X,
+    MSG_FB_AT,
+    MSG_FB_MAP_FAILED,
+    MSG_FB_SCALE,
 
     MSG_COUNT
 } msg_id_t;

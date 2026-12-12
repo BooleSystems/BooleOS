@@ -43,6 +43,7 @@ typedef struct {
 #define ET_EXEC       2
 #define EM_386        3
 #define PT_LOAD       1
+#define PT_NOTE       4
 
 /* Program headers and segments must lie in [0x00800000, ELF_USER_LIMIT): below
    is the kernel's shared identity map (vmm_map_user_page() refuses it), and
@@ -72,5 +73,33 @@ typedef struct {
  * `process_exit()` leak).
  */
 int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_point);
+
+/*
+ * elf_abi_check - read the BooleOS ABI note of a program (kernel/abi_note.h,
+ * docs/compatibility.md R10) and apply a policy to it. Reads only; maps
+ * nothing. Every offset is checked against size, like elf_load().
+ *
+ * The header must already look like an ELF32 file with a program header
+ * table inside the file; otherwise the result is ELF_ABI_BAD (elf_load()
+ * refuses such a file anyway).
+ *
+ * major/minor (out, may be 0): the ABI the note names, 0.0 without a note.
+ */
+typedef struct {
+    uint32_t kernel_major, kernel_minor;   /* the ABI this kernel implements */
+    uint32_t oldest_major, oldest_minor;   /* the oldest ABI it still runs */
+    int      note_required;                /* a program without a note is refused */
+} elf_abi_policy_t;
+
+#define ELF_ABI_OK          0   /* note present, ABI from oldest to kernel's */
+#define ELF_ABI_OK_OLDER    1   /* loads, but built for an older ABI than the kernel's */
+#define ELF_ABI_NO_NOTE     2   /* no note, policy lets it load (before 1.0) */
+#define ELF_ABI_TOO_NEW     -1  /* built for a newer ABI: refused */
+#define ELF_ABI_TOO_OLD     -2  /* older than the oldest accepted ABI: refused */
+#define ELF_ABI_MISSING     -3  /* no note, and the policy requires one: refused */
+#define ELF_ABI_BAD         -4  /* malformed header or note: refused */
+
+int elf_abi_check(const void *elf_data, uint32_t size, const elf_abi_policy_t *pol,
+                  uint32_t *major, uint32_t *minor);
 
 #endif

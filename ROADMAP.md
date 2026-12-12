@@ -68,9 +68,10 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **27** | Heap and identity-map redesign + architecture separation (`arch/x86`) | ✅ Done | CHANGELOG `[0.27.0]`, `docs/memory.md`, `docs/arch.md` |
 | **27-A** | Heap and identity map: a heap that does not share the 4–8 MB pool, access to frames above 8 MB | ✅ Done | CHANGELOG `[0.27.0]`, `docs/memory.md` |
 | **27-B** | Move the x86-specific code into `arch/x86` behind the HAL | ✅ Done | CHANGELOG `[0.27.0]`, `docs/arch.md` |
-| **28** | Linear framebuffer + simple GUI | 🔜 Planned | below |
-| **28-A** | Cathode — graphics API / framebuffer driver | 🔜 Planned | below |
-| **28-B** | Raster — launcher/grid, the GUI delivered in this phase (on top of Cathode) | 🔜 Planned | below |
+| **28** | Linear framebuffer + simple GUI | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
+| **28-A** | Cathode — graphics API / framebuffer driver | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
+| **28-B** | Raster — launcher/grid, the GUI delivered in this phase (on top of Cathode) | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
+| **28-C** | Portability groundwork for programs, the ABI note, the Super key and the boot menu | ✅ Done | CHANGELOG `[0.28.0]`, `docs/compatibility.md`, `docs/input.md`, `docs/safemode.md` |
 | **29** | Syscall deprecation/compatibility strategy | 🔜 Planned | below |
 | **30** | Second pass of audit fixes | 🔜 Planned | below |
 | **31** | General polish | 🔜 Planned | below |
@@ -98,7 +99,7 @@ Done; see the table above and CHANGELOG `[0.17.0]`. One item carried over, not b
 
 Done; see the table above, CHANGELOG `[0.18.0]`, `docs/hal.md` and `docs/safemode.md`. Items from the original plan that were deliberately **not** done in this phase, carried over:
 
-- Safe Mode's GRUB entries **GUI debug** and **Text mode**, and "reboot into GUI debug" in its reboot submenu — they need the GUI (Phase 28); for now the menu has Default, serial debug mode, Safe Mode and the previous release.
+- Safe Mode's GRUB entries **GUI debug** and **Text mode**, and "reboot into GUI debug" in its reboot submenu: done in 0.28.0 (Phase 28, docs/safemode.md "Boot menu").
 - Safe Mode's **erase** action (can call `fat16_unlink()` directly since Phase 22; not written yet) and the **disk check with verify-only vs. verify-and-repair** submenu (an fsck-like feature; its own sub-phase, not scheduled yet). The restricted shell is read-only for now.
 
 ### Phase 19 — SDK / app-development experience (closed in 0.19.0)
@@ -167,6 +168,9 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 
 - 28-A: **Cathode**, the graphics API / framebuffer driver (the linear framebuffer from the Multiboot2 tag and the drawing primitives on top of it)
 - 28-B: **Raster**, the launcher/grid: the GUI this phase delivers, built on top of Cathode
+- 28-C: **portability groundwork for programs** ([compatibility.md](docs/compatibility.md)): programs reach the kernel only through libnos, and the instruction that enters the kernel lives in `user/lib/arch/<arch>/`; ABI structures use fixed-size fields with their size and offsets checked at compile time; machine code only in `arch/` and `user/lib/arch/`, enforced by `source_rules`; CI compiles libnos and every program for a second architecture (x86-64, host compiler, `portable_build`) so a 32-bit assumption fails the build long before a port exists.
+- 28-C: **the Super (Windows) key** opens Raster from anywhere, also with another program open (Raster on top, the program waits and keeps its place), and closes it from inside Raster (`kernel/launcher.c`, docs/input.md)
+- Windows are not part of this phase: several programs on screen at once and **Alt+Tab** to switch between them go to "After 1.0: windows" below. Raster runs one program at a time.
 
 ### Phase 29 — Syscall deprecation and compatibility strategy
 
@@ -177,6 +181,9 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
   - Before v1.0.0, syscall changes remain free (as already documented — major version 0 allows any change), so this phase's compatibility discipline only actually takes effect once the project reaches v1.0.0.
 - **Make the syscall ABI independent of the architecture, before it is frozen at 1.0.** Fixed-size types only in every syscall argument and result (`uint32_t`, `uint64_t`, never `int`, `long` or a pointer-sized integer where the width matters), pointers passed as explicit 64-bit-safe values, structure layouts with fixed sizes and explicit padding, and nothing in the documented interface that depends on `int 0x80` (the instruction that enters the kernel becomes an implementation detail of the architecture, listed in `docs/syscalls.md` as "x86 32-bit: `int 0x80`"). Once 1.0 freezes the ABI, a port to another architecture then needs a new entry mechanism and not a new ABI.
 - **Binary compatibility test, the thing that backs the 1.0 promise.** Keep the compiled programs of every released version (the user ELF files and, for each, a small script of what it must print) in the repository, and run all of them on the current kernel in CI on every change (`make test` case `compat`): an old program that stops running, or prints something else, fails the build. Starts with the programs of the first release made after the ABI freeze and is extended at every release (`make snapshot` already stores the previous kernel; this stores its programs too).
+- **Detailed rules:** [docs/compatibility.md](docs/compatibility.md) lists the rules this phase turns into code and tests (R1-R13) and the lessons from Linux, Windows, macOS and Android behind them.
+- **The compatibility rules of [compatibility.md](docs/compatibility.md) that are still open:** 64-bit time in nanoseconds with no tick rate exposed, replacing the 32-bit `SYS_UPTIME` (R4), unknown flags and reserved fields refused in every call and a size field in structures that may grow (R5), named error codes (R6), 64-bit pointers in any structure that holds one (R3), and *since*/*status* columns in `docs/syscalls.md` (R12).
+- **An application format that can carry more than one architecture.** Today a program is one i686 ELF file. Before the ABI freezes, decide the package layout that lets one download hold a build per architecture (for example a directory or archive with `x86/prog.elf`, `x86_64/prog.elf` and a small manifest with the name, the ABI version and the architectures), and teach `exec` and the installer of Phase 32 to pick the right one. Decided and documented in this phase, built as far as 32-bit x86 needs it; the other entries fill in as ports arrive. See [compatibility.md](docs/compatibility.md).
 - **Main risk / note:** this is more an architecture/process discipline decision than a single isolated code feature — it may not require one-off "implementation," but rather be applied gradually as each future syscall is added/changed after v1.0.0.
 - **Depends on:** none technically, but only makes sense to actively apply starting at the v1.0.0 milestone (real semver).
 
@@ -187,6 +194,7 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 
 - Per-process fault isolation in `idt.c` — today any exception (including a user process's page fault) hangs the whole kernel; it should kill only the offending process
 - Whole-operation lock in FAT16 — today only the individual sector is protected by the ATA gate, not the complete `fat16_write_file`/`fat16_create` operation against two processes writing at the same time
+- Machine assumptions in the kernel ([compatibility.md](docs/compatibility.md) R8): the page size from one `arch/` constant, memory barrier helpers (`cpu_wmb()`/`cpu_rmb()`/`cpu_mb()`) on the AHCI, xHCI and e1000 rings, a `uaddr_t` type for user addresses in the syscall handlers, byte-wise helpers for unaligned data in packets and disk structures; then the portable kernel files join the x86-64 build of `portable_build` (R9)
 
 ### Phase 31 — General polish
 
@@ -194,6 +202,7 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 - **Depends on:** makes the most sense with the command/error surface already mature (hence it sits near the end).
 
 - `mv`/`cp` (once `unlink` — Phase 22 — exists)
+- Process start state and FPU ([compatibility.md](docs/compatibility.md) R11): a program starts with every general register zero except the stack and instruction pointers and EFLAGS with only the interrupt flag (today it gets what the kernel left), `argc`/`argv` on the stack in a documented layout, and the x87/SSE registers saved per process on a context switch (`fxsave`), so two programs using floating point no longer corrupt each other. Only then do the Makefiles drop `-mno-sse -mno-mmx -mno-80387`. DOOM needs this.
 - `lseek` (positional file access; a generic filesystem capability like `mv`/`cp` — the DOOM port's WAD reading (`W_wad.c`) needs it as a hard requirement, so it must land before Phase 34)
 - Standardize shell error messages (today each command has its own style)
 - Stress test with a huge command line / many spaces
@@ -232,6 +241,7 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 - 34-B: integrate the single-block memory reservation syscall (a one-shot "reserve N MB contiguous" call, `sbrk`-style but called once — DOOM's Z_Zone allocator requests one large block at startup and manages it itself, so no userland `malloc`/`free` is needed); `lseek` for WAD reading already comes from Phase 31
 - 34-C: build/link of the full engine running on BooleOS, first menu screen appearing
 - 34-D: actually playing without crashing (functional level, no audio)
+- **DOOM is also the model of a portable program.** Its code touches the machine only through `i_video`/`i_system`/`i_input`, and those are written against libnos and Cathode alone (no assembly, no x86 assumption), so the same port builds for x86-64 in `portable_build` and later runs on every architecture BooleOS supports without changes. Third-party software ported later follows the same pattern ([compatibility.md](docs/compatibility.md)).
 
 **v1.0.0** closes right after Phase 34.
 
@@ -250,6 +260,14 @@ Dependency notes:
 
 Rationale: first close accumulated debt and build the safety/portability foundation, then improve the app-development flow, then the process/filesystem/memory work, then the drivers (lowest environment-change risk first, the largest complexity jump — xHCI — last), then the GUI, and finally the second audit pass, polish and the DOOM port that closes pre-1.0.
 
+## After 1.0: windows
+
+Moved out of Phase 28, which delivers a full-screen launcher (Raster) and the Super key. A window system is new API on top of the frozen ABI, so it is MINOR work, not a new MAJOR.
+
+- Windows: several programs on screen at once, each drawing into its own rectangle; Cathode composes them.
+- **Alt+Tab** switches between the open programs (the keyboard goes to the one in front, the others wait, as the Super key's Raster already does with the program underneath).
+- The Super key keeps opening and closing Raster on top of the windows.
+
 ## After 1.0: other architectures
 
 A short plan, not a commitment to dates. The order matters more than the list.
@@ -257,4 +275,6 @@ A short plan, not a commitment to dates. The order matters more than the list.
 - **1.0 = the ABI frozen**, with compatibility for old programs: a program built for 1.0 keeps running on every 1.x release (Phase 29 sets the rules, including an ABI that does not depend on the architecture).
 - **Ports come after that:** x86-64, ARM, LoongArch and RISC-V, each as a new directory next to `arch/x86` (Phase 27) behind the same interfaces. A port is MINOR work (additive), not a new MAJOR, as long as the syscall ABI does not change.
 - **Near the end of 0.x, a minimal x86-64 that only boots in QEMU** (long mode, paging, serial output, the HAL answering) to prove that the separation of Phase 27 and the architecture-independent ABI of Phase 29 hold up before 1.0 freezes them. It is a test of the design, not a supported port.
+- **A portable program format, in the spirit of WebAssembly.** One binary that runs on every architecture, compiled or interpreted by the system on first run, so a program does not need one build per architecture. Researched after 1.0; the multi-architecture package of Phase 29 covers the gap until then.
+- **An x86-32 translator for the other ports**, so programs built for 32-bit x86 1.x keep running on x86-64, ARM, LoongArch and RISC-V (like Rosetta or FEX). x86-64 can run them natively in a compatibility mode first; the translator is for the rest.
 - **The 32-bit x86 system becomes a frozen LTS** (security and bug fixes only) in the 1.x release in which the other ports are ready.

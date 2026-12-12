@@ -97,7 +97,7 @@ static void cmd_echo(const char *line) {
     }
 }
 
-/* DEBUG TOOL — `crash <de|pf|gpf>` makes this (user-mode) process raise a known
+/* DEBUG TOOL — `crash <de|pf|gpf|fb>` makes this (user-mode) process raise a known
    CPU exception on purpose, so the crash pipeline (the exception handler saving
    the dump, the reset, Safe Mode showing it) can be tested repeatably without
    waiting for a real bug. BooleOS has no per-process fault isolation yet, so a
@@ -106,17 +106,24 @@ static void cmd_echo(const char *line) {
 static void cmd_crash(const char *arg) {
     if (strcmp(arg, "de") == 0) {
         sh_puts(msg(UMSG_SH_CRASH_DE));
-        /* 1 / 0 with a real `div`, so the compiler cannot fold or drop it */
-        __asm__ volatile ("xor %%edx, %%edx\n\tmov $1, %%eax\n\txor %%ecx, %%ecx\n\tdiv %%ecx"
-                          : : : "eax", "ecx", "edx", "cc");
+        nos_debug_fault(NOS_FAULT_DIVIDE);
     } else if (strcmp(arg, "pf") == 0) {
         sh_puts(msg(UMSG_SH_CRASH_PF));
-        volatile uint32_t v = *(volatile uint32_t *)0xDEADBEEFu;   /* not mapped for anyone */
-        (void)v;
+        nos_debug_fault(NOS_FAULT_BAD_ADDRESS);
+    } else if (strcmp(arg, "fb") == 0) {
+        /* #DE while this program has the framebuffer (Phase 28-B) and has
+           painted it white: the crash text must still reach the screen. */
+        sh_puts(msg(UMSG_SH_CRASH_FB));
+        fb_info_t fi;
+        if (nos_fb_info(&fi) == 0 && nos_fb_take(1) == 0) {
+            static const uint32_t white = 0x00FFFFFFu;
+            fb_rect_t r = { 0, 0, 1, fi.height, 0, 0 };
+            for (uint32_t x = 0; x < fi.width; x++) { r.x = (int32_t)x; nos_fb_blit(&r, &white); }
+        }
+        nos_debug_fault(NOS_FAULT_DIVIDE);
     } else if (strcmp(arg, "gpf") == 0) {
         sh_puts(msg(UMSG_SH_CRASH_GP));
-        /* 0xFFFF is far beyond the GDT: loading it into a segment register is a #GP */
-        __asm__ volatile ("mov $0xFFFF, %%ax\n\tmov %%ax, %%ds" : : : "ax", "memory");
+        nos_debug_fault(NOS_FAULT_PROTECTION);
     } else {
         sh_puts(msg(UMSG_SH_CRASH_USAGE));
     }
@@ -491,6 +498,20 @@ void _start(void) {
 
     sh_puts(msg(UMSG_SH_WELCOME));
 
+    /* The default GRUB entry passes "gui": open Raster before the first
+       prompt. Leaving Raster (Esc, Super or the exit tile) lands here. */
+    {
+        char arg[16];
+        if (nos_getarg(arg, sizeof(arg)) > 0 && strcmp(arg, "gui") == 0) {
+            int pid = nos_exec("raster", "");
+            if (pid >= 0) {
+                foreground_pid = pid;
+                nos_wait(pid);
+                foreground_pid = 0;
+            }
+        }
+    }
+
     for (;;) {
         sh_puts(msg(UMSG_SH_PROMPT));
         int n = nos_read(0, line, 127);
@@ -566,6 +587,14 @@ void _start(void) {
             } else {
                 foreground_pid = pid;
                 nos_wait(pid);   /* blocks until the editor exits */
+                foreground_pid = 0;
+            }
+        } else if (strcmp(line, "raster") == 0) {
+            /* foreground, like inputmon: Raster reads every input event */
+            int pid = nos_exec("raster", "");
+            if (pid >= 0) {
+                foreground_pid = pid;
+                nos_wait(pid);
                 foreground_pid = 0;
             }
         } else if (strcmp(line, "inputmon") == 0) {

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/syscall.c
 #include "syscall.h"
+#include "fb_info.h"
+#include "drivers/cathode.h"
+#include "drivers/vga.h"
 #include "process.h"
 #include "scheduler.h"
 #include "timer.h"
@@ -20,6 +23,8 @@
 #include "net/icmp.h"
 #include "drivers/xhci.h"
 #include "input.h"
+#include "launcher.h"
+#include "serial.h"
 #include "arch/cpu.h"
 #include "arch/context.h"
 #include <stdint.h>
@@ -242,6 +247,17 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
         return total;
     }
 
+    /* A program that owns the framebuffer draws with pixels: its text goes
+       to the serial log only, so it does not land in the console behind the
+       picture and show up when the console comes back (Phase 28). */
+    if (vga_fb_owner() == (int)cur->pid) {
+        for (uint32_t i = 0; i < len; i++) {
+            char *kp = user_kptr(cur, (uint32_t)buf + i);
+            serial_putchar(*kp);
+        }
+        return len;
+    }
+
     /* fd 0/1/2 with no active redirect: stdout/stderr go to VGA,
        exactly as before pipes existed. */
     for (uint32_t i = 0; i < len; i++) {
@@ -303,7 +319,22 @@ static int raw_mode_pid = -1;
    user_ptr_valid() above for why. */
 #define SYS_READ_CHUNK 128
 
-static int g_boot_considered_up = 0;   /* set on the first keyboard read; see sys_read() */
+static int g_boot_considered_up = 0;   /* set on the first input read; see boot_mark_up() */
+
+/* The first interactive read of the system's lifetime (a keyboard read on
+   fd 0, or an input event read, which is how Raster waits for keys since
+   the default boot opens it before the shell's prompt) means a program has
+   reached its prompt or its screen: the boot is considered successful, so
+   the failure counter (docs/safemode.md) goes back to 0. Once only. */
+static void boot_mark_up(void) {
+    if (g_boot_considered_up) return;
+    g_boot_considered_up = 1;
+    if (bootcfg_is_available()) {
+        bootcfg_set_u32(BOOTCFG_KEY_FAIL_COUNT, 0);
+        crash_record_clear_if_acknowledged();   /* a crash record seen in Safe Mode is done with */
+        bootcfg_write();
+    }
+}
 
 static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     if (!buf || len == 0) return (uint32_t)-1;
@@ -352,19 +383,14 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
        reached its prompt: the boot is considered successful, so the failure
        counter (docs/safemode.md) goes back to 0. Once only, never per read.
        (fd 0 redirected to a file/pipe was resolved above and does not count.) */
-    if (!g_boot_considered_up) {
-        g_boot_considered_up = 1;
-        if (bootcfg_is_available()) {
-            bootcfg_set_u32(BOOTCFG_KEY_FAIL_COUNT, 0);
-            crash_record_clear_if_acknowledged();   /* a crash record seen in Safe Mode is done with */
-            bootcfg_write();
-        }
-    }
+    boot_mark_up();
 
     uint32_t n = 0;
     while (n < len) {
         int c;
-        while ((c = input_poll_key()) == -1)
+        /* Waits, without taking a key, while a Raster opened with the
+           Super key is on top (kernel/launcher.h). */
+        while (!launcher_may_read(cur) || (c = input_poll_key()) == -1)
             scheduler_sleep_current(1);
 
         if (c == 0x03) {
@@ -437,6 +463,14 @@ static uint32_t sys_ps(void) {
 
 /* argument passed by the last SYS_EXEC (e.g. filename for the editor) */
 static char exec_arg[64];
+
+/* The argument the next exec() from the kernel itself gets (kmain's shell,
+   the Super key's Raster): SYS_GETARG returns it. */
+void syscall_set_boot_arg(const char *s) {
+    uint32_t n = 0;
+    while (s && s[n] && n < sizeof(exec_arg) - 1) { exec_arg[n] = s[n]; n++; }
+    exec_arg[n] = '\0';
+}
 
 #define USER_STR_MAX 64
 
@@ -577,6 +611,7 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
 
     process_t *p = exec(kname, cur->cwd_cluster, 0);
     if (!p) return (uint32_t)-1;
+    p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
     return p->pid;
 }
 
@@ -631,6 +666,7 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
 
     process_t *p = exec(kname, cur->cwd_cluster, 1 /* start_blocked */);
     if (!p) return (uint32_t)-1;
+    p->focus_group = cur->focus_group;
 
     int new_slot = slot_of(p);
     if (new_slot < 0) {
@@ -995,15 +1031,102 @@ static uint32_t sys_pageref(uint32_t uaddr) {
 static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     process_t *cur = process_current();
     if (!cur || !user_ptr_valid(cur, uev, sizeof(input_event_t))) return (uint32_t)-1;
+    /* Unknown bits fail, so they can be given a meaning later
+       (docs/compatibility.md, R5). */
+    if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return (uint32_t)-1;
     if (flags & INPUT_EV_FLUSH) input_flush_events();
+    boot_mark_up();
     input_event_t ev;
-    while (!input_read_event(&ev)) {
+    /* A Raster opened with the Super key and its programs have the input
+       while it is open: everyone else reads nothing (kernel/launcher.h). */
+    while (!launcher_may_read(cur) || !input_read_event(&ev)) {
         if (!(flags & INPUT_EV_BLOCK)) return 0;
         scheduler_sleep_current(1);
     }
     input_flush_text();
     if (copy_to_user(cur, uev, &ev, sizeof ev) < 0) return (uint32_t)-1;
     return 1;
+}
+
+static void serial_puts_s(const char *t) { while (*t) serial_putchar(*t++); }
+
+static void serial_put_dec_s(uint32_t v) {
+    char b[11];
+    int n = 0;
+    do { b[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n) serial_putchar(b[--n]);
+}
+
+static void serial_log_unknown_syscall(uint32_t num) {
+    process_t *cur = process_current();
+    serial_puts_s(msg(MSG_SYS_UNKNOWN_SYSCALL));
+    serial_put_dec_s(num);
+    serial_puts_s(" (pid ");
+    serial_put_dec_s(cur ? (uint32_t)cur->pid : 0);
+    serial_puts_s(")\n");
+}
+
+/* ── Framebuffer (Phase 28-B, docs/graphics.md) ─────────────────── */
+
+static uint32_t sys_fb_info(uint32_t uinfo) {
+    process_t *cur = process_current();
+    const cathode_info_t *fi = cathode_info();
+    if (!cur || !fi || !vga_framebuffer_mode()) return (uint32_t)-1;
+    fb_info_t info = { fi->width, fi->height, fi->bpp, (uint32_t)vga_fb_owner() };
+    return copy_to_user(cur, uinfo, &info, sizeof info) < 0 ? (uint32_t)-1 : 0;
+}
+
+static uint32_t sys_fb_take(uint32_t on) {
+    process_t *cur = process_current();
+    if (!cur || !vga_framebuffer_mode() || on > 1) return (uint32_t)-1;
+    if (on) return vga_fb_take((int)cur->pid) == 0 ? 0 : (uint32_t)-1;
+    if (vga_fb_owner() != (int)cur->pid) return (uint32_t)-1;
+    vga_fb_release((int)cur->pid);
+    return 0;
+}
+
+/* Copies len bytes from user space a page at a time (copy_from_user()
+   looks the page up for every byte, too slow for a screen of pixels).
+   The whole range is checked first, like copy_from_user(). */
+static int copy_from_user_pages(process_t *cur, void *kdst, uint32_t usrc, uint32_t len) {
+    if (!user_ptr_valid(cur, usrc, len)) return -1;
+    uint8_t *dst = (uint8_t *)kdst;
+    while (len) {
+        uint32_t chunk = 0x1000u - (usrc & 0xFFFu);
+        if (chunk > len) chunk = len;
+        const uint8_t *src = (const uint8_t *)user_kptr(cur, usrc);
+        if (!src) return -1;
+        for (uint32_t i = 0; i < chunk; i++) dst[i] = src[i];
+        dst += chunk; usrc += chunk; len -= chunk;
+    }
+    return 0;
+}
+
+static uint32_t g_blit_row[FB_BLIT_MAX_W];   /* only the screen's owner blits */
+
+static uint32_t sys_fb_blit(uint32_t urect, uint32_t upixels) {
+    process_t *cur = process_current();
+    fb_rect_t r;
+    if (!cur || vga_fb_owner() != (int)cur->pid) return (uint32_t)-1;
+    if (copy_from_user(cur, &r, urect, sizeof r) < 0) return (uint32_t)-1;
+    if (r.reserved != 0) return (uint32_t)-1;   /* docs/compatibility.md, R5 */
+    if (r.w == 0 || r.h == 0) return 0;
+    if (r.w > FB_BLIT_MAX_W || r.h > FB_BLIT_MAX_H || r.pitch > FB_BLIT_MAX_W
+        || (r.pitch != 0 && r.pitch < r.w))
+        return (uint32_t)-1;
+    if (r.pitch == 0) {   /* one row, repeated h times: a fill */
+        if (copy_from_user_pages(cur, g_blit_row, upixels, r.w * 4) < 0) return (uint32_t)-1;
+        for (uint32_t row = 0; row < r.h; row++)
+            cathode_blit_row(r.x, r.y + (int32_t)row, g_blit_row, (int)r.w);
+        return 0;
+    }
+    for (uint32_t row = 0; row < r.h; row++) {
+        uint32_t src = upixels + row * r.pitch * 4;
+        if (src < upixels) return (uint32_t)-1;   /* wrapped */
+        if (copy_from_user_pages(cur, g_blit_row, src, r.w * 4) < 0) return (uint32_t)-1;
+        cathode_blit_row(r.x, r.y + (int32_t)row, g_blit_row, (int)r.w);
+    }
+    return 0;
 }
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
@@ -1022,7 +1145,7 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_CLOSE:    return sys_close(arg1);
         case SYS_READ_RAW: {
             int r;
-            while ((r = input_poll_raw()) == -1)
+            while (!launcher_may_read(process_current()) || (r = input_poll_raw()) == -1)
                 scheduler_sleep_current(1);
             return (uint32_t)r;
         }
@@ -1055,12 +1178,13 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
             xhci_print_list();
             return (uint32_t)xhci_device_count();
         case SYS_INPUT_EVENT:  return sys_input_event(arg1, arg2);
+        case SYS_FB_INFO:      return sys_fb_info(arg1);
+        case SYS_FB_TAKE:      return sys_fb_take(arg1);
+        case SYS_FB_BLIT:      return sys_fb_blit(arg1, arg2);
         default:
-            console_set_color(CONSOLE_YELLOW, CONSOLE_BLACK);
-            console_puts(msg(MSG_SYS_UNKNOWN_SYSCALL));
-            console_put_dec(num);
-            console_puts("\n");
-            console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
+            /* Serial only: a program must not be able to write to the
+               screen through a bad call (docs/compatibility.md, R5). */
+            serial_log_unknown_syscall(num);
             return (uint32_t)-1;
     }
 }

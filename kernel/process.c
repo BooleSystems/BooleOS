@@ -9,6 +9,7 @@
 #include "arch/context.h"
 #include "memory/heap.h"
 #include "drivers/ata.h"
+#include "drivers/vga.h"
 #include <stdint.h>
 
 static process_t process_table[PROCESS_MAX];
@@ -92,6 +93,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].state = PROCESS_BLOCKED;
             process_table[i].pid = alloc_pid();
             process_table[i].waiting_for_pid = 0;
+            process_table[i].focus_group = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
             break;
         }
@@ -193,6 +195,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
     child->stdout_redirect = parent->stdout_redirect;
     child->kbuf[0] = 0;
     child->kbuf[1] = 0;
+    child->focus_group = parent->focus_group;
     child->reserved_by = 0;   /* a fork() child is made READY right here, never reserved */
     /* per-syscall-in-progress state, not identity — never inherited */
     child->waiting_for_pid = 0;
@@ -264,6 +267,11 @@ void process_set_current(process_t *process) {
 }
 
 void process_exit(process_t *process) {
+    /* A program that took the screen (SYS_FB_TAKE) gives it back when it
+       exits, however it exits, so the console is drawn again. */
+    if (process && vga_fb_owner() == (int)process->pid)
+        vga_fb_release((int)process->pid);
+
     /* Frees the whole address space right here (Phase 23-B): the process's
        reference to each user page (a page still shared copy-on-write with
        another process stays allocated), its page tables and its directory,

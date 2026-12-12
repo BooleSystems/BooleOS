@@ -61,7 +61,19 @@
                                   the call. Reading an event also drops the typed characters,
                                   so they do not reach the shell later → 1, 0 if none and not
                                   blocking, -1 bad pointer */
+#define SYS_FB_INFO       40  /* fb_info(info) — the framebuffer's size (fb_info_t, kernel/fb_info.h)
+                                  → 0, or -1 in VGA text mode or on a bad pointer (Phase 28-B) */
+#define SYS_FB_TAKE       41  /* fb_take(on) — on=1: this process takes the screen; the console
+                                  stops drawing (it keeps its text). on=0: gives it back and the
+                                  console is drawn again; exiting gives it back too → 0, or -1
+                                  in text mode or when another process has it */
+#define SYS_FB_BLIT       42  /* fb_blit(rect, pixels) — copies 0x00RRGGBB pixels to the screen
+                                  (fb_rect_t, kernel/fb_info.h); only while this process has the
+                                  screen → 0, or -1 (not the owner, bad pointer, bad size) */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
+
+/* The argument the next exec() from the kernel itself gets (SYS_GETARG). */
+void syscall_set_boot_arg(const char *s);
 
 #endif

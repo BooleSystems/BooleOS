@@ -12,21 +12,47 @@ set default=0
 insmod all_video
 insmod multiboot2
 
+## The menu (CLAUDE.md, Safe Mode section): Default (the GUI), GUI debug,
+## Text mode and Safe Mode, then the previous release.
+## Default: the `gui` word makes the kernel start the shell with the
+## argument "gui", and the shell opens Raster before its first prompt
+## (Esc or the exit tile leave Raster for the shell).
 menuentry "BooleOS v@BOOLEOS_VERSION@" {
-    multiboot2 /boot/booleos.elf
+    multiboot2 /boot/booleos.elf gui
     module2    /boot/ramfs.img
     boot
 }
 
-menuentry "BooleOS (serial debug mode)" {
+## GUI debug: the shell on the framebuffer console, which also goes to the
+## serial port, with the extra serial boot detail of the `debug` word. Only
+## in nightly builds: the "GEN grub.cfg" rule in tools/Makefile deletes this
+## block when the version has no "-nightly". Safe Mode's Reboot submenu can
+## ask for one GUI debug boot in any build (docs/safemode.md).
+## GUIDEBUG-BEGIN
+menuentry "BooleOS (GUI debug)" {
     multiboot2 /boot/booleos.elf debug
     module2    /boot/ramfs.img
+    boot
+}
+## GUIDEBUG-END
+
+## Text mode: the shell in VGA text mode, for a machine whose framebuffer
+## does not work, and the console of every version before 0.28.0.
+## gfxpayload is set AFTER multiboot2 on purpose: GRUB's multiboot2 loader
+## writes the kernel's framebuffer tag (1024x768x32) into gfxpayload when
+## it loads the kernel, so a value set before it is overwritten and the
+## entry would boot on the framebuffer anyway. The mode is set at boot.
+menuentry "BooleOS (text mode)" {
+    multiboot2 /boot/booleos.elf
+    module2    /boot/ramfs.img
+    set gfxpayload=text
     boot
 }
 
 menuentry "BooleOS (Safe Mode)" {
     multiboot2 /boot/booleos.elf safemode
     module2    /boot/ramfs.img
+    set gfxpayload=text
     boot
 }
 
@@ -34,6 +60,7 @@ menuentry "BooleOS (Safe Mode)" {
 menuentry "BooleOS v@PREV_VERSION@ (previous release)" {
     multiboot2 /boot/prev-booleos.elf
     module2    /boot/prev-ramfs.img
+    set gfxpayload=text
     boot
 }
 ## PREV-END

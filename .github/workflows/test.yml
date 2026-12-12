@@ -12,21 +12,30 @@ on:
   push:
     branches: [nightly, current, stable]
 
+# On nightly and current the cases are split into 3 groups that run as
+# parallel jobs (`make test SHARD=k/3`, run.py --shard): every case runs once,
+# in one of them, and the run is green only when all three are. The release
+# gate on stable stays one job.
 jobs:
   make-test:
     runs-on: ubuntu-latest
     container: randomdude/gcc-cross-i686-elf
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ github.ref_name == 'stable' && fromJSON('[""]') || fromJSON('["1/3", "2/3", "3/3"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: make test (make test-stable on the stable branch)
         run: bash tools/ci_test.sh
         env:
           STAGE: ${{ github.ref_name == 'stable' && 'stable' || 'current' }}
+          SHARD: ${{ matrix.shard }}
       - name: keep the artifacts of a failed run
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: make-test-artifacts
+          name: make-test-artifacts${{ matrix.shard && format('-{0}', strategy.job-index) || '' }}
           path: build-test/test/
           retention-days: 7

@@ -22,6 +22,7 @@ import time
 from qemu_driver import booted_vm, TestFailure, USB
 
 ORDER = 6
+COST = 7   # seconds on CI, for run.py --shard
 
 KEY_A = 1
 KEY_X = 24

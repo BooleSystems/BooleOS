@@ -10,14 +10,26 @@
   kernel's C code (kernel/, include/) has no inline assembly and includes no
   header that lives under arch/, and there is no .asm file. The one exception
   is include/arch/*.h, which each pull in their arch_*.h bridge (found
-  through -I arch/<name>/include)."""
+  through -I arch/<name>/include).
+- Programs reach the kernel only through libnos (Phase 28,
+  docs/compatibility.md): in user/ and sdk/ there is no inline assembly
+  (and so no hand-made `int $0x80`) and no .asm file, except in
+  user/lib/arch/<arch>/, which holds all of libnos's machine code.
+- kernel/drivers/font_data.c is what tools/gen_font.py makes from
+  tools/font/booleos-5x8.txt today (Phase 28-A): the generated file is
+  committed, so an edit to the art without `make -C tools font` would ship
+  the old glyphs."""
 
 import os
 import re
+import subprocess
+import sys
+import tempfile
 
 from qemu_driver import ROOT, TestFailure
 
 ORDER = 0
+COST = 1   # seconds on CI, for run.py --shard
 DIRS = ("kernel", "arch", "include", "user", "sdk")
 SPLIT_DIRS = ("kernel", "include")   # must not depend on an architecture
 ASM_RE = re.compile(r"\b(__asm__|__asm|asm)\b")
@@ -112,6 +124,30 @@ def arch_split_problems():
     return bad
 
 
+def userland_asm_problems():
+    """Inline assembly or .asm files in user/ and sdk/ outside user/lib/arch/."""
+    allowed = os.path.join(ROOT, "user", "lib", "arch") + os.sep
+    bad = []
+    for top in ("user", "sdk"):
+        for dirpath, _, names in os.walk(os.path.join(ROOT, top)):
+            if (dirpath + os.sep).startswith(allowed):
+                continue
+            for name in sorted(names):
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, ROOT)
+                if name.endswith((".asm", ".s", ".S")):
+                    bad.append("%s: assembly file outside user/lib/arch/" % rel)
+                if not name.endswith((".c", ".h")):
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    code = code_only(f.read())
+                for m in ASM_RE.finditer(code):
+                    line = code.count("\n", 0, m.start()) + 1
+                    bad.append("%s:%d: inline assembly outside user/lib/arch/ "
+                               "(use a libnos function)" % (rel, line))
+    return bad
+
+
 def run(ctx):
     bad, files = [], 0
     for d in DIRS:
@@ -136,3 +172,22 @@ def run(ctx):
         raise TestFailure("code outside arch/ depends on the architecture (docs/arch.md):\n  "
                           + "\n  ".join(split))
     ctx.note("no inline assembly, arch header or .asm file outside arch/")
+
+    user_asm = userland_asm_problems()
+    if user_asm:
+        raise TestFailure("programs must reach the kernel only through libnos "
+                          "(docs/compatibility.md):\n  " + "\n  ".join(user_asm))
+    ctx.note("no machine code in user/ or sdk/ outside user/lib/arch/")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "font_data.c")
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gen_font.py"),
+                        os.path.join(ROOT, "tools", "font", "booleos-5x8.txt"), out], check=True)
+        with open(out, encoding="ascii") as f:
+            fresh = f.read()
+    with open(os.path.join(ROOT, "kernel", "drivers", "font_data.c"), encoding="ascii") as f:
+        committed = f.read()
+    if fresh != committed:
+        raise TestFailure("kernel/drivers/font_data.c is not what tools/gen_font.py makes from "
+                          "tools/font/booleos-5x8.txt (run make -C tools font)")
+    ctx.note("font_data.c matches tools/font/booleos-5x8.txt")

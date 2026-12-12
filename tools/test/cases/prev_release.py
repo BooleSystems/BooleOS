@@ -9,9 +9,10 @@ then drops the entry)."""
 import os
 import re
 
-from qemu_driver import Vm, TestFailure
+from qemu_driver import Vm, TestFailure, grub_boot
 
 ORDER = 75
+COST = 1   # seconds on CI, for run.py --shard
 
 PREV_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "prev")
 
@@ -26,9 +27,7 @@ def run(ctx):
         vm.wait_screen(r"\(previous release\)", 30)
         if ("BooleOS v%s (previous release)" % prev) not in vm.last_screen:
             raise TestFailure("GRUB entry does not name v%s" % prev)
-        for _ in range(3):
-            vm.press("down")
-        vm.press("ret")
+        grub_boot(vm, r"\(previous release\)")
         vm.wait_serial(r"BooleOS v" + re.escape(prev) + r" - Phase", 60)
         vm.wait_serial(r"Shell started!", 60)
         vm.wait_prompt(10)

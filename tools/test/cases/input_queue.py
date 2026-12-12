@@ -12,6 +12,7 @@ import subprocess
 from qemu_driver import ROOT, TestFailure
 
 ORDER = 0
+COST = 1   # seconds on CI, for run.py --shard
 
 
 def run(ctx):

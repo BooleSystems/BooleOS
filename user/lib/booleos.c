@@ -1,312 +1,296 @@
 // SPDX-License-Identifier: MIT
-/* booleos/user/lib/booleos.c — thin syscall wrapper library ("libnos").
- * See booleos.h for the rationale. Every function below does exactly
- * one "int $0x80" with the matching syscall number from
- * kernel/syscall.h and returns whatever the kernel put in eax — no
- * added logic, no retries, no argument massaging.
- *
- * Every function, including void ones, captures the kernel's return
- * value into a local via "=a"(ret) even when it's discarded — this
- * keeps the compiler from assuming eax survives the "int $0x80"
- * unclobbered and reusing it as an argument register for a
- * subsequent syscall (the same convention user/edit.c's wrappers
- * already documented and relied on before this file existed).
+/* booleos/user/lib/booleos.c - thin syscall wrapper library ("libnos").
+ * See booleos.h for the rationale. Every function below makes exactly one
+ * system call with the matching number from kernel/syscall.h, through
+ * nos_arch_syscall() (user/lib/arch/<arch>/nos_arch.h, the only machine
+ * code of libnos), and returns what the kernel returned: no added logic, no
+ * retries, no argument massaging. Arguments go as uintptr_t, the width of a
+ * register, so a pointer is never squeezed into 32 bits on a 64-bit build
+ * (docs/compatibility.md).
  */
 #include "booleos.h"
 #include "syscall.h"
+#include "nos_arch.h"
+#include "abi_note.h"
+
+/* The ABI note (kernel/abi_note.h, docs/compatibility.md R10). Every
+   program links this file, so every program carries the note; exec()
+   reads it and refuses a program built for a newer ABI than the kernel's.
+   user/link.ld keeps the section and the linker puts it in a PT_NOTE
+   segment. */
+__attribute__((section(".note.booleos"), aligned(4), used))
+static const booleos_abi_note_t nos_abi_note = {
+    sizeof(BOOLEOS_NOTE_NAME), 8, NT_BOOLEOS_ABI, BOOLEOS_NOTE_NAME,
+    BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR
+};
 
 void nos_exit(int code) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_EXIT), "b"(code) : "memory");
+    ret = (int)nos_arch_syscall(SYS_EXIT, (uintptr_t)(code), 0, 0);
     (void)ret;
     for (;;);
 }
 
 int nos_write(int fd, const char *buf, unsigned len) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_WRITE), "b"(fd), "c"(buf), "d"(len) : "memory");
+    ret = (int)nos_arch_syscall(SYS_WRITE, (uintptr_t)(fd), (uintptr_t)(buf), (uintptr_t)(len));
     return ret;
 }
 
 int nos_read(int fd, char *buf, unsigned len) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_READ), "b"(fd), "c"(buf), "d"(len) : "memory");
+    ret = (int)nos_arch_syscall(SYS_READ, (uintptr_t)(fd), (uintptr_t)(buf), (uintptr_t)(len));
     return ret;
 }
 
 int nos_yield(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_YIELD) : "memory");
+    ret = (int)nos_arch_syscall(SYS_YIELD, 0, 0, 0);
     return ret;
 }
 
 uint32_t nos_getpid(void) {
     uint32_t ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_GETPID) : "memory");
+    ret = (uint32_t)nos_arch_syscall(SYS_GETPID, 0, 0, 0);
     return ret;
 }
 
 uint32_t nos_uptime(void) {
     uint32_t ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_UPTIME) : "memory");
+    ret = (uint32_t)nos_arch_syscall(SYS_UPTIME, 0, 0, 0);
     return ret;
 }
 
 void nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
     uint32_t ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_MEMINFO), "b"(pmm_pages), "c"(heap_bytes), "d"(nprocs) : "memory");
+    ret = (uint32_t)nos_arch_syscall(SYS_MEMINFO, (uintptr_t)(pmm_pages), (uintptr_t)(heap_bytes), (uintptr_t)(nprocs));
     (void)ret;
 }
 
 void nos_ps(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_PS) : "memory");
+    ret = (int)nos_arch_syscall(SYS_PS, 0, 0, 0);
     (void)ret;
 }
 
 int nos_kill(uint32_t pid) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_KILL), "b"(pid) : "memory");
+    ret = (int)nos_arch_syscall(SYS_KILL, (uintptr_t)(pid), 0, 0);
     return ret;
 }
 
 int nos_exec(const char *name, const char *arg) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_EXEC), "b"(name), "c"(arg) : "memory");
+    ret = (int)nos_arch_syscall(SYS_EXEC, (uintptr_t)(name), (uintptr_t)(arg), 0);
     return ret;
 }
 
 int nos_open(const char *name) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_OPEN), "b"(name) : "memory");
+    ret = (int)nos_arch_syscall(SYS_OPEN, (uintptr_t)(name), 0, 0);
     return ret;
 }
 
 int nos_close(int fd) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_CLOSE), "b"(fd) : "memory");
+    ret = (int)nos_arch_syscall(SYS_CLOSE, (uintptr_t)(fd), 0, 0);
     return ret;
 }
 
 unsigned nos_read_raw(void) {
     unsigned ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_READ_RAW) : "memory");
+    ret = (unsigned)nos_arch_syscall(SYS_READ_RAW, 0, 0, 0);
     return ret;
 }
 
 void nos_gotoxy(unsigned col, unsigned row) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_GOTOXY), "b"(col), "c"(row) : "memory");
+    ret = (int)nos_arch_syscall(SYS_GOTOXY, (uintptr_t)(col), (uintptr_t)(row), 0);
     (void)ret;
 }
 
 void nos_clear(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_CLEAR) : "memory");
+    ret = (int)nos_arch_syscall(SYS_CLEAR, 0, 0, 0);
     (void)ret;
 }
 
 int nos_getarg(char *buf, unsigned len) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_GETARG), "b"(buf), "c"(len) : "memory");
+    ret = (int)nos_arch_syscall(SYS_GETARG, (uintptr_t)(buf), (uintptr_t)(len), 0);
     return ret;
 }
 
 void nos_kbd_flush(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_KBD_FLUSH) : "memory");
+    ret = (int)nos_arch_syscall(SYS_KBD_FLUSH, 0, 0, 0);
     (void)ret;
 }
 
 void nos_setcolor(unsigned fg, unsigned bg) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_SETCOLOR), "b"(fg), "c"(bg) : "memory");
+    ret = (int)nos_arch_syscall(SYS_SETCOLOR, (uintptr_t)(fg), (uintptr_t)(bg), 0);
     (void)ret;
 }
 
 void nos_set_raw_mode(unsigned enable) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_SET_RAW_MODE), "b"(enable) : "memory");
+    ret = (int)nos_arch_syscall(SYS_SET_RAW_MODE, (uintptr_t)(enable), 0, 0);
     (void)ret;
 }
 
 void nos_wait(int pid) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_WAIT), "b"(pid) : "memory");
+    ret = (int)nos_arch_syscall(SYS_WAIT, (uintptr_t)(pid), 0, 0);
     (void)ret;
 }
 
 void nos_readdir(const char *path) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_READDIR), "b"(path) : "memory");
+    ret = (int)nos_arch_syscall(SYS_READDIR, (uintptr_t)(path), 0, 0);
     (void)ret;
 }
 
 int nos_write_file(int fd, const char *buf, unsigned len) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_WRITE_FILE), "b"(fd), "c"(buf), "d"(len) : "memory");
+    ret = (int)nos_arch_syscall(SYS_WRITE_FILE, (uintptr_t)(fd), (uintptr_t)(buf), (uintptr_t)(len));
     return ret;
 }
 
 int nos_create(const char *name) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_CREATE), "b"(name) : "memory");
+    ret = (int)nos_arch_syscall(SYS_CREATE, (uintptr_t)(name), 0, 0);
     return ret;
 }
 
 int nos_pci_list(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_PCI_LIST) : "memory");
+    ret = (int)nos_arch_syscall(SYS_PCI_LIST, 0, 0, 0);
     return ret;
 }
 
 int nos_fork(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_FORK) : "memory");
+    ret = (int)nos_arch_syscall(SYS_FORK, 0, 0, 0);
     return ret;
 }
 
 int nos_chdir(const char *path) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_CHDIR), "b"(path) : "memory");
+    ret = (int)nos_arch_syscall(SYS_CHDIR, (uintptr_t)(path), 0, 0);
     return ret;
 }
 
 int nos_mkdir(const char *path) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_MKDIR), "b"(path) : "memory");
+    ret = (int)nos_arch_syscall(SYS_MKDIR, (uintptr_t)(path), 0, 0);
     return ret;
 }
 
 int nos_pipe(int fds[2]) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_PIPE), "b"(fds) : "memory");
+    ret = (int)nos_arch_syscall(SYS_PIPE, (uintptr_t)(fds), 0, 0);
     return ret;
 }
 
 int nos_exec_pipe(const char *name, int stdin_fd, int stdout_fd) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_EXEC_PIPE), "b"(name), "c"(stdin_fd), "d"(stdout_fd) : "memory");
+    ret = (int)nos_arch_syscall(SYS_EXEC_PIPE, (uintptr_t)(name), (uintptr_t)(stdin_fd), (uintptr_t)(stdout_fd));
     return ret;
 }
 
 int nos_getcwd(char *buf, unsigned len) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_GETCWD), "b"(buf), "c"(len) : "memory");
+    ret = (int)nos_arch_syscall(SYS_GETCWD, (uintptr_t)(buf), (uintptr_t)(len), 0);
     return ret;
 }
 
 int nos_pci_find(unsigned vendor, unsigned device) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_PCI_FIND), "b"(vendor), "c"(device) : "memory");
+    ret = (int)nos_arch_syscall(SYS_PCI_FIND, (uintptr_t)(vendor), (uintptr_t)(device), 0);
     return ret;
 }
 
 int nos_pageref(const void *addr) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_PAGEREF), "b"(addr) : "memory");
+    ret = (int)nos_arch_syscall(SYS_PAGEREF, (uintptr_t)(addr), 0, 0);
     return ret;
 }
 
 int nos_unlink(const char *path) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_UNLINK), "b"(path) : "memory");
+    ret = (int)nos_arch_syscall(SYS_UNLINK, (uintptr_t)(path), 0, 0);
     return ret;
 }
 
 int nos_rmdir(const char *path) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_RMDIR), "b"(path) : "memory");
+    ret = (int)nos_arch_syscall(SYS_RMDIR, (uintptr_t)(path), 0, 0);
     return ret;
 }
 
 int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_PING), "b"(ip), "c"(seq), "d"(timeout_ticks) : "memory");
+    ret = (int)nos_arch_syscall(SYS_PING, (uintptr_t)(ip), (uintptr_t)(seq), (uintptr_t)(timeout_ticks));
     return ret;
 }
 
 int nos_usb_list(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_USB_LIST) : "memory");
+    ret = (int)nos_arch_syscall(SYS_USB_LIST, 0, 0, 0);
     return ret;
 }
 
 int nos_input_event(input_event_t *ev, unsigned flags) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_INPUT_EVENT), "b"(ev), "c"(flags) : "memory");
+    ret = (int)nos_arch_syscall(SYS_INPUT_EVENT, (uintptr_t)(ev), (uintptr_t)(flags), 0);
+    return ret;
+}
+
+int nos_fb_info(fb_info_t *info) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_FB_INFO, (uintptr_t)(info), 0, 0);
+    return ret;
+}
+
+int nos_fb_take(int on) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_FB_TAKE, (uintptr_t)(on), 0, 0);
+    return ret;
+}
+
+int nos_fb_blit(const fb_rect_t *rect, const uint32_t *pixels) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_FB_BLIT, (uintptr_t)(rect), (uintptr_t)(pixels), 0);
     return ret;
 }
 
 int nos_reboot(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_REBOOT) : "memory");
+    ret = (int)nos_arch_syscall(SYS_REBOOT, 0, 0, 0);
     return ret;
 }
 
 int nos_shutdown(void) {
     int ret;
-    __asm__ volatile ("int $0x80"
-        : "=a"(ret) : "0"(SYS_SHUTDOWN) : "memory");
+    ret = (int)nos_arch_syscall(SYS_SHUTDOWN, 0, 0, 0);
     return ret;
 }
 
 /* ── string / memory helpers (see booleos.h) ───────────────────────
-   memcpy/memset/memmove use rep movsb / rep stosb instead of C loops:
-   a plain byte loop can be recognized by GCC's loop-idiom pass and
-   turned back into a call to the very function being defined
-   (infinite recursion). The direction flag is clear on entry per the
-   i386 ABI; memmove sets it for the backward copy and clears it again. */
+   memcpy/memset/memmove use the architecture's block copy and fill
+   (nos_arch_copy_fwd/back, nos_arch_fill: rep movsb / rep stosb on x86)
+   instead of C loops: a plain byte loop can be recognized by GCC's
+   loop-idiom pass and turned back into a call to the very function being
+   defined (infinite recursion). */
 
 void *memcpy(void *dst, const void *src, size_t n) {
-    void *d = dst;
-    __asm__ volatile ("rep movsb"
-        : "+D"(d), "+S"(src), "+c"(n) : : "memory");
+    nos_arch_copy_fwd(dst, src, n);
     return dst;
 }
 
 void *memset(void *dst, int c, size_t n) {
-    void *d = dst;
-    __asm__ volatile ("rep stosb"
-        : "+D"(d), "+c"(n) : "a"(c) : "memory");
+    nos_arch_fill(dst, c, n);
     return dst;
 }
 
@@ -318,10 +302,7 @@ void *memmove(void *dst, const void *src, size_t n) {
         return memcpy(dst, src, n);          /* no harmful overlap: forward copy */
     }
     /* overlapping with dst above src: copy backward */
-    d += n - 1;
-    s += n - 1;
-    __asm__ volatile ("std; rep movsb; cld"
-        : "+D"(d), "+S"(s), "+c"(n) : : "memory", "cc");
+    nos_arch_copy_back(d, s, n);
     return dst;
 }
 
@@ -359,4 +340,14 @@ char *nos_uitoa(uint32_t v, char *buf, unsigned bufsz) {
         v /= 10;
     }
     return &buf[bufsz];
+}
+
+/* ── portability helpers (Phase 28, docs/compatibility.md) ───────── */
+
+int nos_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+    return (int)nos_arch_syscall(num, a, b, c);
+}
+
+void nos_debug_fault(int kind) {
+    nos_arch_fault(kind);
 }

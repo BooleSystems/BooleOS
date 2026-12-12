@@ -36,4 +36,8 @@
  */
 process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked);
 
+/* The next exec() writes its "[EXEC] spawned" line to the serial log only
+   (the Super key's Raster, kernel/launcher.c). */
+void exec_quiet_next(void);
+
 #endif

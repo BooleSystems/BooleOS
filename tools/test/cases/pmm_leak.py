@@ -10,6 +10,7 @@ import time
 from qemu_driver import booted_vm, TestFailure
 
 ORDER = 3
+COST = 70   # seconds on CI, for run.py --shard
 CYCLES = 100
 LOOP_LIMIT_S = 120   # a few seconds when the disk path does not stall
 

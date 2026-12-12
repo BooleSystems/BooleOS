@@ -35,6 +35,31 @@ QEMU = os.environ.get("QEMU", "qemu-system-i386")
 # Poll period of the wait loops. This is how often a condition is re-checked,
 # never a synchronization delay: every wait returns as soon as its condition
 # holds, and fails when its deadline passes.
+CONSOLE_SCREEN_MAGIC = 0x4C4C4543   # "CELL", kernel/drivers/vga.c
+
+
+def read_ppm(path):
+    """(width, height, rgb bytes) of a binary PPM (P6, maxval 255)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    fields, pos = [], 0
+    while len(fields) < 4:
+        while data[pos:pos + 1].isspace():
+            pos += 1
+        if data[pos:pos + 1] == b"#":
+            pos = data.index(b"\n", pos) + 1
+            continue
+        end = pos
+        while not data[end:end + 1].isspace():
+            end += 1
+        fields.append(data[pos:end])
+        pos = end
+    pos += 1
+    if fields[0] != b"P6" or int(fields[3]) != 255:
+        raise TestFailure("screendump %s is not a P6 PPM with maxval 255" % path)
+    w, h = int(fields[1]), int(fields[2])
+    return w, h, data[pos:pos + w * h * 3]
+
 POLL = 0.05
 
 PROMPT_RE = r"\n> "
@@ -384,14 +409,39 @@ class Vm:
 
     # ── screen ──────────────────────────────────────────────────
 
-    def screen_raw(self):
-        """4000 bytes of VGA text memory at 0xB8000 (char, attribute pairs)."""
-        path = os.path.join(self.dir, ".vga.bin")
-        self._qmp_cmd("pmemsave", val=0xB8000, size=4000, filename=path)
+    def _pmem(self, addr, size):
+        path = os.path.join(self.dir, ".pmem.bin")
+        self._qmp_cmd("pmemsave", val=addr, size=size, filename=path)
         with open(path, "rb") as f:
             data = f.read()
         os.remove(path)
         return data
+
+    def screen_raw(self):
+        """The console's 80x25 cells (char, attribute pairs, 4000 bytes).
+
+        On the framebuffer (Phase 28) the kernel draws pixels, so the cells
+        come from its console_screen structure: magic "CELL", then
+        on_framebuffer, then the cells (kernel/drivers/vga.c). Anywhere else
+        (the GRUB menu, VGA text mode, an older kernel whose symbols are not
+        the ones of the ELF under test) they are the VGA text memory at
+        0xB8000. The magic tells the two apart: it is in the kernel's .data,
+        so it is only there once GRUB has loaded this kernel."""
+        addr = elf_symbols().get("console_screen")
+        if addr:
+            head = self._pmem(addr, 8)
+            magic, on_fb = struct.unpack("<II", head)
+            if magic == CONSOLE_SCREEN_MAGIC and on_fb == 1:
+                self.screen_source = "framebuffer"
+                return self._pmem(addr + 8, 4000)
+        self.screen_source = "text"
+        return self._pmem(0xB8000, 4000)
+
+    def screendump(self, path):
+        """The screen as QEMU shows it, as a PPM file at path (QMP screendump).
+        Returns (width, height, rgb bytes)."""
+        self._qmp_cmd("screendump", filename=path)
+        return read_ppm(path)
 
     def screen_text_safe(self):
         try:
@@ -566,13 +616,53 @@ class Vm:
 NO_DISK_MSG = "ATA probe reported no disk"
 
 
+def grub_titles(vm, timeout=30):
+    """The GRUB menu's entry titles, top to bottom, read off the screen.
+    The menu differs between builds (GUI debug is only in nightly builds,
+    the previous release only with a snapshot), so a case finds an entry by
+    its title, never by a fixed position."""
+    # GRUB draws the countdown line last, after every entry and the help
+    # text: the screen can be read in the middle of the drawing (an entry cut
+    # at "(previous rel" was seen), so wait for the countdown. It is there
+    # until the first key, and this is called before any key.
+    vm.wait_screen(r"BooleOS \(Safe Mode\)[\s\S]*executed automatically in", timeout)
+    titles = []
+    for line in vm.last_screen.splitlines():
+        m = re.match(r"^\s*\*?(BooleOS\b.*?)\s*$", line)
+        if m:
+            titles.append(m.group(1))
+    return titles
+
+
+def grub_boot(vm, title_regex, timeout=30):
+    """Boot the first GRUB entry whose title matches title_regex. The first
+    key stops GRUB's 3 s countdown. Returns the entry's index."""
+    titles = grub_titles(vm, timeout)
+    for i, t in enumerate(titles):
+        if re.search(title_regex, t):
+            for _ in range(i):
+                vm.press("down")
+            vm.press("ret")
+            return i
+    raise TestFailure("no GRUB entry matches %r; the menu has %r" % (title_regex, titles))
+
+
+RASTER_AT_BOOT_RE = r"raster: entries \d+"
+
+
 def boot_to_shell(vm, timeout=60, require_disk=True):
-    """Wait for the shell prompt. With require_disk, a boot where the ATA
+    """Wait for the shell prompt. The default GRUB entry boots into Raster
+    (the shell opens it before its first prompt, Phase 28): Esc leaves it.
+    With require_disk, a boot where the ATA
     probe found no disk fails with a reason that names it (the "no disk"
     boot_flake measures; fixed in 0.24.2), instead of failing later on a
     file test with a confusing message."""
     vm.wait_serial(r"Shell started!", timeout)
-    vm.wait_prompt(10)
+    m = vm.wait_serial(PROMPT_RE + "|" + RASTER_AT_BOOT_RE, 15)
+    if m.group(0).startswith("raster"):
+        vm.press("esc")
+        vm.wait_serial(r"raster: done", 10)
+        vm.wait_prompt(10)
     if require_disk and "[FAT16] Initializing... OK" not in vm.serial():
         raise NoDisk("boot: %s; FAT16 not mounted (see boot_flake)" % NO_DISK_MSG)
 

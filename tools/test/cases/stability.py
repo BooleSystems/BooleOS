@@ -13,7 +13,7 @@ import os
 import shutil
 import threading
 
-from qemu_driver import Vm, Timeout, TEST_DIR, TestFailure
+from qemu_driver import Vm, Timeout, TEST_DIR, TestFailure, PROMPT_RE, RASTER_AT_BOOT_RE
 
 ORDER = 52
 STAGE = "stable"
@@ -44,7 +44,8 @@ def run(ctx):
                         if ok:
                             vm.wait_serial(r"Shell started!", 30)
                             try:
-                                vm.wait_prompt(15)
+                                # the shell's prompt, or Raster (the default entry's GUI)
+                                vm.wait_serial(PROMPT_RE + "|" + RASTER_AT_BOOT_RE, 15)
                             except Timeout:
                                 ok, why = False, "no prompt after \"Shell started!\""
                     except Timeout:

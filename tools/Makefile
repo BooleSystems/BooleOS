@@ -9,11 +9,15 @@ ROOT    = ..
 BUILD   = $(ROOT)/build
 ISO_DIR = $(BUILD)/iso
 
+# -mno-sse -mno-mmx -mno-80387: integer code only. The kernel does not save
+# the FPU/SSE registers between processes yet (docs/compatibility.md, R11),
+# so a float anywhere is a build error instead of silent corruption.
 CFLAGS  = -m32 \
            -std=c99 \
            -ffreestanding \
            -fno-stack-protector \
            -fno-builtin \
+           -mno-sse -mno-mmx -mno-80387 \
            -nostdlib \
            -O2 \
            -Wall \
@@ -66,6 +70,8 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/arch/x86/vmm.c \
             $(ROOT)/kernel/memory/heap.c \
             $(ROOT)/kernel/drivers/vga.c \
+            $(ROOT)/kernel/drivers/cathode.c \
+            $(ROOT)/kernel/drivers/font_data.c \
             $(ROOT)/kernel/drivers/ata.c \
             $(ROOT)/kernel/drivers/ahci.c \
             $(ROOT)/kernel/drivers/pci.c \
@@ -73,6 +79,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/drivers/xhci.c \
             $(ROOT)/kernel/drivers/usb_hid.c \
             $(ROOT)/kernel/input.c \
+            $(ROOT)/kernel/launcher.c \
             $(ROOT)/kernel/net/net.c \
             $(ROOT)/kernel/net/ip.c \
             $(ROOT)/kernel/net/icmp.c \
@@ -94,6 +101,7 @@ FORKTEST_ELF = $(BUILD)/user/forktest.elf
 SELFTEST_ELF = $(BUILD)/user/selftest.elf
 CAT_ELF      = $(BUILD)/user/cat.elf
 INPUTMON_ELF = $(BUILD)/user/inputmon.elf
+RASTER_ELF = $(BUILD)/user/raster.elf
 BIGMEM_ELF   = $(BUILD)/user/bigmem.elf
 RAMFS_IMG    = $(BUILD)/ramfs.img
 DISK_IMG     = $(BUILD)/disk.img
@@ -165,13 +173,13 @@ $(KERNEL_ELF): $(ALL_OBJS)
 # prerequisite (after the |) on purpose: it always runs first, but being phony it
 # does not make the .elf files look "changed" — what triggers a ramfs/ISO rebuild
 # is still an .elf that user/ actually rewrote.
-USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(BIGMEM_ELF)
+USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF)
 $(USER_ELFS): | user
 	@true
 
-$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(BIGMEM_ELF)
+$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(ROOT)/user/raster.apps
 	@echo "  RAMFS $@"
-	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) bigmem=$(BIGMEM_ELF)
+	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps
 
 # Generates the GRUB menu config from the template, substituting the
 # version straight out of kernel/version.h — the single source of
@@ -181,16 +189,20 @@ $(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_EL
 # The "previous release" entry sits between the PREV-BEGIN/PREV-END marker
 # lines of the template. It is kept (with @PREV_VERSION@ filled from
 # tools/prev/VERSION) only when tools/prev/ holds a complete snapshot, and
-# deleted from the generated file otherwise.
+# deleted from the generated file otherwise. The "GUI debug" entry between
+# GUIDEBUG-BEGIN/GUIDEBUG-END is kept only in a nightly build (a version with
+# "-nightly"), as CLAUDE.md's Safe Mode section asks: decided here, at build
+# time, never at run time.
 $(GRUB_CFG): $(GRUB_CFG_IN) $(VERSION_H) $(wildcard $(PREV_DIR)/*)
 	@echo "  GEN  $@"
 	@mkdir -p $(BUILD)
 	@V="$(VERSION_STR)"; \
+	case "$$V" in *-nightly*) GD='/^## GUIDEBUG-\(BEGIN\|END\)/d' ;; *) GD='/^## GUIDEBUG-BEGIN/,/^## GUIDEBUG-END/d' ;; esac; \
 	if [ -f "$(PREV_ELF)" ] && [ -f "$(PREV_RAMFS)" ] && [ -f "$(PREV_VERSION_FILE)" ]; then \
 	    PV=$$(head -n 1 "$(PREV_VERSION_FILE)" | tr -d '\r\n'); \
-	    sed -e "s/@BOOLEOS_VERSION@/$$V/" -e "s/@PREV_VERSION@/$$PV/" -e '/^## PREV-\(BEGIN\|END\)/d' $(GRUB_CFG_IN) > $@; \
+	    sed -e "s/@BOOLEOS_VERSION@/$$V/" -e "s/@PREV_VERSION@/$$PV/" -e '/^## PREV-\(BEGIN\|END\)/d' -e "$$GD" $(GRUB_CFG_IN) > $@; \
 	else \
-	    sed -e "s/@BOOLEOS_VERSION@/$$V/" -e '/^## PREV-BEGIN/,/^## PREV-END/d' $(GRUB_CFG_IN) > $@; \
+	    sed -e "s/@BOOLEOS_VERSION@/$$V/" -e '/^## PREV-BEGIN/,/^## PREV-END/d' -e "$$GD" $(GRUB_CFG_IN) > $@; \
 	fi
 
 $(KERNEL_ISO): $(KERNEL_ELF) $(RAMFS_IMG) $(GRUB_CFG) $(wildcard $(PREV_DIR)/*)
@@ -234,7 +246,7 @@ test-input:
 	    -o $(BUILD)/test_input_queue $(ROOT)/tools/test_input_queue.c $(ROOT)/kernel/input.c
 	$(BUILD)/test_input_queue
 
-# make test [CASE=name] [RUNS=n]
+# make test [CASE=name] [RUNS=n] [SHARD=k/n]
 # Headless QEMU test harness (docs/testing.md): runs every
 # tools/test/cases/*.py (or only CASE) in its own VM, one PASS/FAIL/XFAIL/
 # XPASS line per case, non-zero exit on FAIL or XPASS. RUNS sets the repetition
@@ -254,13 +266,13 @@ TEST_BUILD = $(abspath $(ROOT)/build-test)
 test:
 	rm -rf $(TEST_BUILD)
 	$(MAKE) BUILD=$(TEST_BUILD) all
-	BOOLEOS_TEST_BUILD=$(TEST_BUILD) python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
+	BOOLEOS_TEST_BUILD=$(TEST_BUILD) python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD))
 
 test-fast:
 	rm -rf $(TEST_BUILD)
 	$(MAKE) BUILD=$(TEST_BUILD) all
 	BOOLEOS_TEST_BUILD=$(TEST_BUILD) BOOLEOS_TEST_FAST=1 QEMU_EXTRA="-icount shift=auto,sleep=off $(QEMU_EXTRA)" \
-	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
+	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD))
 
 # make test-stable
 # The release gate (docs/testing.md, "Release gate"): everything `make test`
@@ -281,7 +293,7 @@ test-stable:
 	    BOOLEOS_TEST_ZIP=$$(ls $(TEST_BUILD)/release/booleos-*.zip) \
 	    BOOLEOS_TEST_ISO=$(TEST_BUILD)/unzipped/booleos.iso \
 	    TEST_DISK=$(TEST_BUILD)/unzipped/disk.img \
-	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS))
+	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD))
 
 # make snapshot
 # Records the CURRENT build as the "previous release" for the GRUB menu:

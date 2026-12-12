@@ -2,9 +2,11 @@
 // booleos/kernel/main.c
 // kmain() - Phase 5: ramfs + ELF loader + exec()
 
+#include "launcher.h"
 #include <stdint.h>
 #include "version.h"
 #include "drivers/vga.h"
+#include "drivers/cathode.h"
 #include "messages.h"
 #include "hal.h"
 #include "bootcfg.h"
@@ -21,6 +23,7 @@
 #include "scheduler.h"
 #include "ramfs.h"
 #include "exec.h"
+#include "syscall.h"
 #include "drivers/ata.h"
 #include "fs/fat16.h"
 #include "drivers/pci.h"
@@ -31,6 +34,9 @@
 // ── serial-only boot detail (the "debug" boot argument, g_debug_boot) ──────
 // These write straight to the serial port, never through console_*(): the
 // screen stays exactly as in a normal boot, and nothing gets mirrored twice.
+// Set when Safe Mode asked for one GUI debug boot: debug output on, no Raster.
+static int g_gui_debug_once = 0;
+
 static void dbg_s(const char *s) { while (*s) serial_putchar(*s++); }
 
 // 8 hex digits, no prefix.
@@ -109,6 +115,10 @@ static void print_separator(void) {
 
 void kmain(uint32_t boot_magic, uint32_t boot_info) {
     serial_init();
+    // The boot information first: it says whether GRUB left a framebuffer,
+    // and the console draws on it from the first line (Phase 28-A).
+    int boot_ok = hal_boot_init(boot_magic, boot_info);
+    if (boot_ok == 0) cathode_init();
     vga_init();
 
     // Banner
@@ -125,13 +135,29 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
 
     // Multiboot
     print_tag(msg(MSG_TAG_BOOT));
-    if (hal_boot_init(boot_magic, boot_info) < 0) {
+    if (boot_ok < 0) {
         console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
         console_puts(msg(MSG_BOOT_INVALID_MULTIBOOT2_MAGIC));
         goto hang;
     }
     console_puts(msg(MSG_BOOT_MULTIBOOT2_OK_PREFIX)); print_ok();
     debug_boot_info();
+
+    // Screen (Phase 28-A)
+    print_tag(msg(MSG_TAG_FB));
+    if (cathode_present()) {
+        const cathode_info_t *fi = cathode_info();
+        console_puts(msg(MSG_FB_FRAMEBUFFER));
+        console_put_dec(fi->width);  console_puts(msg(MSG_FB_X));
+        console_put_dec(fi->height); console_puts(msg(MSG_FB_X));
+        console_put_dec(fi->bpp);    console_puts(msg(MSG_FB_AT));
+        console_put_hex(fi->phys);
+        console_puts(msg(MSG_FB_SCALE));
+        console_put_dec(vga_font_scale());
+        console_puts("\n");
+    } else {
+        console_puts(msg(MSG_FB_TEXT_MODE));
+    }
 
     // ramfs module (optional)
     uint32_t mod_start = 0, mod_end = 0;
@@ -180,6 +206,7 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     print_tag(msg(MSG_TAG_KB));
     console_puts(msg(MSG_BOOT_KEYBOARD_INIT));
     keyboard_init();
+    launcher_init();   /* the Super key opens Raster (kernel/launcher.h) */
     print_ok();
 
     cpu_irq_enable();
@@ -209,6 +236,22 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         // No config sector (no disk, or a disk without the reserved layout):
         // there is nowhere to record failures, so boot as usual.
         if (disk_ok) bootcfg_read();
+        if (bootcfg_is_available()) {
+            // Safe Mode asked for one GUI debug boot (Reboot submenu, option 3).
+            char next[16];
+            if (bootcfg_get(BOOTCFG_KEY_NEXT_BOOT, next, sizeof(next)) > 0) {
+                const char *want = BOOTCFG_NEXT_BOOT_GUIDEBUG;
+                int i = 0;
+                while (want[i] && next[i] == want[i]) i++;
+                if (want[i] == '\0' && next[i] == '\0') {
+                    g_debug_boot = 1;
+                    g_gui_debug_once = 1;
+                    console_puts(msg(MSG_BOOT_GUIDEBUG_ONCE));
+                }
+                bootcfg_remove(BOOTCFG_KEY_NEXT_BOOT);
+                bootcfg_write();
+            }
+        }
         if (bootcfg_is_available()) {
             uint32_t fails = bootcfg_get_u32(BOOTCFG_KEY_FAIL_COUNT, 0);
             int requested = boot_has_flag("safemode");
@@ -271,8 +314,13 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     // VMM
     print_tag(msg(MSG_TAG_VMM));
     console_puts(msg(MSG_BOOT_ENABLING_PAGING));
+    cathode_suspend();      // the framebuffer's physical address stops working when paging starts
     vmm_init();
     block_vmm_ready();
+    if (cathode_present()) {
+        if (cathode_map()) vga_repaint();
+        else console_puts(msg(MSG_FB_MAP_FAILED));
+    }
     print_tag("       ");
     print_ok();
     vmm_dump();
@@ -345,6 +393,10 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         debug_step("ramfs mounted, starting the shell");
         print_tag(msg(MSG_TAG_EXEC));
         console_puts(msg(MSG_BOOT_LOADING_SHELL));
+        // Default GRUB entry ("gui" flag): the shell opens Raster first. Not on
+        // a GUI debug boot, and not without a framebuffer (text mode).
+        if (boot_has_flag("gui") && !g_gui_debug_once && vga_framebuffer_mode())
+            syscall_set_boot_arg("gui");
         if (!exec("shell", 0, 0)) {   /* no launcher process at boot — starts at the root */
             console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
             console_puts(msg(MSG_BOOT_ERROR_LOADING_SHELL));
@@ -380,6 +432,9 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
            result when the timer wakes it. With nothing READY the hlt below
            lasts until the next IRQ, so a frame waits at most one tick. */
         net_service();
+        /* A Super tap asked for Raster: started here, with no current
+           process, like the shell above (kernel/launcher.h). */
+        launcher_service();
         cpu_irq_disable();
         if (scheduler_has_ready())
             cpu_irq_enable();

@@ -9,6 +9,8 @@
 #include "fs/vfs.h"
 #include "memory/heap.h"
 #include "messages.h"
+#include "abi_note.h"
+#include "serial.h"
 
 #define USER_STACK_VIRT  0x02000000U   /* virtual base of user stack */
 #define USER_STACK_PAGES 2             /* 8 KB user stack */
@@ -20,6 +22,75 @@
    heap could not grow once processes existed and the limit was 192 KB. */
 #define EXEC_MAX_FILE_SIZE 0x01000000u
 
+static void exec_fail(msg_id_t id, const char *name);
+
+/* The policy every program is checked against before it is loaded
+   (kernel/abi_note.h, docs/compatibility.md R10). Before 1.0 a program with
+   no note, or one built for an older ABI, still runs and a line goes to the
+   serial log; one built for a newer ABI never runs. From 1.0 the note is
+   required and the oldest accepted ABI is 1.0. */
+static const elf_abi_policy_t exec_abi_policy = {
+    BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR,
+    BOOLEOS_ABI_OLDEST_MAJOR, BOOLEOS_ABI_OLDEST_MINOR,
+    BOOLEOS_ABI_NOTE_REQUIRED
+};
+
+static void serial_puts_e(const char *t) { while (*t) serial_putchar(*t++); }
+
+static int g_exec_quiet;   /* exec_quiet_next(): the next spawn line on serial only */
+
+void exec_quiet_next(void) { g_exec_quiet = 1; }
+
+static void serial_put_dec_e(uint32_t v) {
+    char b[11];
+    int n = 0;
+    do { b[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n) serial_putchar(b[--n]);
+}
+
+/* Applies the ABI policy: 0 = load it, -1 = refused (already reported). */
+static int exec_abi_gate(const uint8_t *data, uint32_t size, const char *name) {
+    uint32_t maj = 0, min = 0;
+    int r = elf_abi_check(data, size, &exec_abi_policy, &maj, &min);
+    switch (r) {
+    case ELF_ABI_OK:
+        return 0;
+    case ELF_ABI_NO_NOTE:
+    case ELF_ABI_OK_OLDER:
+        /* Allowed before 1.0: serial only, the screen stays the program's. */
+        serial_puts_e(msg(r == ELF_ABI_NO_NOTE ? MSG_EXEC_ABI_WARN_NO_NOTE
+                                               : MSG_EXEC_ABI_WARN_OLDER));
+        serial_puts_e(name);
+        if (r == ELF_ABI_OK_OLDER) {
+            serial_puts_e(" (");
+            serial_put_dec_e(maj);
+            serial_putchar('.');
+            serial_put_dec_e(min);
+            serial_puts_e(")");
+        }
+        serial_puts_e("\n");
+        return 0;
+    case ELF_ABI_TOO_NEW:
+        console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
+        console_puts(msg(MSG_EXEC_ABI_TOO_NEW));
+        console_put_dec(maj);
+        console_putc('.');
+        console_put_dec(min);
+        console_puts(msg(MSG_EXEC_ABI_TOO_NEW_2));
+        console_puts(name);
+        console_puts("\n");
+        console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
+        return -1;
+    case ELF_ABI_TOO_OLD:
+    case ELF_ABI_MISSING:
+        exec_fail(MSG_EXEC_ABI_TOO_OLD, name);
+        return -1;
+    default:
+        exec_fail(MSG_EXEC_ABI_BAD, name);
+        return -1;
+    }
+}
+
 static void exec_fail(msg_id_t id, const char *name) {
     console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
     console_puts(msg(id));
@@ -29,6 +100,8 @@ static void exec_fail(msg_id_t id, const char *name) {
 }
 
 process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
+    int quiet = g_exec_quiet;   /* taken now, so a failed exec() does not leave it set */
+    g_exec_quiet = 0;
     /* The program is found by the SAME lookup every file open uses,
        vfs_open(): the ramfs first (flat, read-only, system programs — a disk
        file can never shadow one), then FAT16 resolved against the caller's
@@ -85,6 +158,11 @@ process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
     process_track_kbuf(PROCESS_KBUF_EXEC, 0);   /* the read is done; freed below */
     vfs_close(&file);
 
+    if (exec_abi_gate(elf_data, elf_size, name) < 0) {
+        if (disk_copy) kfree(disk_copy);
+        return 0;
+    }
+
     uint32_t cr3 = vmm_create_directory();
     if (!cr3) {
         if (disk_copy) kfree(disk_copy);        /* it leaked here before */
@@ -138,6 +216,15 @@ process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
         return 0;
     }
 
+    if (quiet) {
+        /* Started by the Super key over whatever is on the console: the
+           line goes to the serial log only, not into the middle of a
+           program's screen (kernel/launcher.c). */
+        serial_puts_e(msg(MSG_EXEC_SPAWNED));
+        serial_puts_e(name);
+        serial_puts_e("\n");
+        return p;
+    }
     console_set_color(CONSOLE_LIGHT_GREEN, CONSOLE_BLACK);
     console_puts(msg(MSG_EXEC_SPAWNED));
     console_puts(name);

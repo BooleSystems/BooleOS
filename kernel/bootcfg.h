@@ -33,6 +33,11 @@
 // boot, reset once the system is considered up. At BOOTCFG_FAIL_THRESHOLD
 // consecutive failures the next boot enters Safe Mode.
 #define BOOTCFG_KEY_FAIL_COUNT     "boot_fail_count"
+// One-shot boot choice written by Safe Mode's Reboot submenu. The only value
+// is "guidebug": the next boot runs like the GUI debug entry, then the key is
+// removed so the boot after that is normal again.
+#define BOOTCFG_KEY_NEXT_BOOT      "next_boot"
+#define BOOTCFG_NEXT_BOOT_GUIDEBUG "guidebug"
 #define BOOTCFG_FAIL_THRESHOLD     3
 
 // Reads the config sector into memory. Returns:

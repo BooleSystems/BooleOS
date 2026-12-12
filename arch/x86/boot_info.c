@@ -68,3 +68,19 @@ int boot_get_memory_map(boot_mem_region_t *out, int max) {
     }
     return n;
 }
+
+int boot_get_framebuffer(boot_fb_t *fb) {
+    if (!g_boot_info || !fb) return 0;
+    mb2_tag_framebuffer_t *t = multiboot2_find_framebuffer((void *)g_boot_info);
+    if (!t || t->fb_type != 1) return 0;               /* text or indexed */
+    if (t->addr == 0 || (t->addr >> 32) != 0) return 0; /* not reachable on i686 */
+    if (t->bpp != 32 && t->bpp != 24) return 0;
+    if (t->width == 0 || t->height == 0 || t->pitch < t->width * (t->bpp / 8)) return 0;
+    fb->phys   = (uint32_t)t->addr;
+    fb->pitch  = t->pitch;
+    fb->width  = t->width;
+    fb->height = t->height;
+    fb->bpp    = t->bpp;
+    fb->red_pos = t->red_pos; fb->green_pos = t->green_pos; fb->blue_pos = t->blue_pos;
+    return 1;
+}

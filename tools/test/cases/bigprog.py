@@ -16,6 +16,7 @@ import time
 from qemu_driver import booted_vm, BUILD, TestFailure
 
 ORDER = 3
+COST = 9   # seconds on CI, for run.py --shard
 RUNS = 3
 RUN_LIMIT_S = 60          # a few seconds under TCG
 RESULT_RE = r"bigprog: (OK|FAIL)[^\n]*"
