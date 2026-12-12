@@ -112,6 +112,13 @@ process_t *process_current(void);
 void process_set_current(process_t *process);
 void process_exit(process_t *process);
 
+/* The shell the kernel starts at boot (kernel/main.c). Nothing restarts it,
+   so a CPU fault in it is treated like a kernel fault (crash dump, reset,
+   Safe Mode) instead of ending only that process (Phase 30,
+   docs/scheduler.md "Faults in programs"). */
+void process_set_system_shell(uint32_t pid);
+int  process_is_system_shell(const process_t *process);
+
 /* Duplicates parent into a brand-new process: its address space is
    shared copy-on-write (same frames, read-only + VMM_COW in both, one
    more reference each; the first write copies — see vmm_cow_break()),

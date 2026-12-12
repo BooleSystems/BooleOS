@@ -31,7 +31,7 @@ void arch_set_kernel_stack(uintptr_t stack_top) {
     tss_set_stack(SEG_KERNEL_DATA, (uint32_t)stack_top);
 }
 
-void arch_enter_user(uint32_t entry, uint32_t user_sp) {
+void arch_enter_user(uintptr_t entry, uintptr_t user_sp) {
     jump_to_usermode(entry, user_sp);
     __builtin_unreachable();
 }

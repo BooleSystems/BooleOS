@@ -124,17 +124,20 @@ irq15:
 ;   [esp+32]    int_no
 ;   [esp+36]    err_code
 ;   [esp+40]    EIP
+;   [esp+44]    CS
 ; -------------------------------------------------------
 isr_exc_common:
     pusha
     mov eax, [esp + 32]   ; int_no
     mov ecx, [esp + 36]   ; err_code
     mov edx, [esp + 40]   ; EIP (from CPU frame)
+    mov ebx, [esp + 44]   ; CS (from CPU frame): ring 3 if the low bits are 3
+    push ebx              ; arg4: cs
     push edx              ; arg3: eip
     push ecx              ; arg2: err_code
     push eax              ; arg1: int_no
     call exception_handler
-    add esp, 12
+    add esp, 16
     popa
     add esp, 8            ; discard int_no + err_code
     iret

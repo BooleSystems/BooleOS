@@ -386,7 +386,7 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     if (has_module) {
         print_tag(msg(MSG_TAG_RAMFS));
         console_puts(msg(MSG_BOOT_MOUNTING_IMAGE));
-        ramfs_init((void *)mod_start, mod_end - mod_start);
+        ramfs_init((void *)(uintptr_t)mod_start, mod_end - mod_start);
         print_tag("       ");
         print_ok();
 
@@ -397,7 +397,10 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         // a GUI debug boot, and not without a framebuffer (text mode).
         if (boot_has_flag("gui") && !g_gui_debug_once && vga_framebuffer_mode())
             syscall_set_boot_arg("gui");
-        if (!exec("shell", 0, 0)) {   /* no launcher process at boot — starts at the root */
+        process_t *shell = exec("shell", 0, 0);   /* no launcher process at boot — starts at the root */
+        if (shell) {
+            process_set_system_shell(shell->pid);
+        } else {
             console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
             console_puts(msg(MSG_BOOT_ERROR_LOADING_SHELL));
             console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);

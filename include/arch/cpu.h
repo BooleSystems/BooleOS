@@ -21,6 +21,13 @@
 //   void      cpu_compiler_barrier(void)
 //                                    keeps the compiler from moving memory
 //                                    accesses across this point
+//   void      cpu_wmb(void)          stores before it reach memory before
+//                                    stores after it (fill a ring entry, then
+//                                    tell the device)
+//   void      cpu_rmb(void)          loads after it see memory at least as new
+//                                    as loads before it (read a status the
+//                                    device wrote, then the data)
+//   void      cpu_mb(void)           both, and stores before loads
 //
 // The state irq_save() returns is a uint32_t today (x86 EFLAGS); a port
 // whose flags do not fit widens it here and at its callers.

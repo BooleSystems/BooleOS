@@ -31,6 +31,13 @@
 #include "arch/context.h"
 #include <stdint.h>
 
+/* An address in a program's own memory (R8, docs/compatibility.md).
+   Programs pass pointers as plain numbers through the syscall registers.
+   On i686 that number is 32 bits; on a 64-bit port it is 64. Keeping it
+   as its own pointer-sized type means the copy helpers below never cut a
+   64-bit user address down to 32 bits without anyone noticing. */
+typedef uintptr_t uaddr_t;
+
 /* ── file descriptor table ─────────────────────────────────── */
 
 #define FD_PER_PROC  8
@@ -72,10 +79,10 @@ static int slot_of(process_t *p) {
    "present", which is what let sys_write/sys_read/sys_write_file/
    sys_meminfo, and separately sys_open/sys_create/sys_exec/sys_getarg
    via copy_user_str(), treat that region as a legitimate buffer). */
-static char *user_kptr(process_t *cur, uint32_t uaddr) {
+static char *user_kptr(process_t *cur, uaddr_t uaddr) {
     uint32_t phys = vmm_get_user_phys_from_dir(cur->cr3, uaddr);
     if (!phys) return (char *)0;
-    return (char *)phys_to_virt((phys & ~0xFFFu) | (uaddr & 0xFFFu));
+    return (char *)phys_to_virt((phys & ~(PAGE_SIZE - 1)) | (uaddr & (PAGE_SIZE - 1)));
 }
 
 /* user_kptr() for a byte the kernel is about to WRITE. The kernel writes
@@ -85,7 +92,7 @@ static char *user_kptr(process_t *cur, uint32_t uaddr) {
    the copy-on-write first gives this process its own frame (or takes the
    shared one back if nobody else has it). NULL if unmapped, not user, or no
    memory for the copy. */
-static char *user_kptr_write(process_t *cur, uint32_t uaddr) {
+static char *user_kptr_write(process_t *cur, uaddr_t uaddr) {
     if (vmm_cow_break(cur->cr3, uaddr) < 0) return (char *)0;
     return user_kptr(cur, uaddr);
 }
@@ -103,16 +110,16 @@ static char *user_kptr_write(process_t *cur, uint32_t uaddr) {
    (kernel memory corruption / trivial privilege escalation from ring
    3), or just crash the whole machine on any unmapped address, since
    exception_handler() halts unconditionally on a page fault. */
-static int user_ptr_valid(process_t *cur, uint32_t uaddr, uint32_t len) {
+static int user_ptr_valid(process_t *cur, uaddr_t uaddr, uint32_t len) {
     if (!cur || len == 0) return 0;
     if (uaddr + len < uaddr) return 0;   /* reject address-space wraparound */
 
-    uint32_t page      = uaddr & ~0xFFFu;
-    uint32_t last_page  = (uaddr + len - 1) & ~0xFFFu;
+    uaddr_t page      = uaddr & ~(uaddr_t)(PAGE_SIZE - 1);
+    uaddr_t last_page  = (uaddr + len - 1) & ~(uaddr_t)(PAGE_SIZE - 1);
     for (;;) {
         if (!vmm_get_user_phys_from_dir(cur->cr3, page)) return 0;
         if (page == last_page) break;
-        page += 0x1000u;
+        page += PAGE_SIZE;
     }
     return 1;
 }
@@ -121,7 +128,7 @@ static int user_ptr_valid(process_t *cur, uint32_t uaddr, uint32_t len) {
    buffer kdst. Validates the WHOLE range up front — nothing is copied
    if any byte of it turns out to be unmapped, so callers never see a
    partially-filled buffer on failure. */
-static int copy_from_user(process_t *cur, void *kdst, uint32_t usrc, uint32_t len) {
+static int copy_from_user(process_t *cur, void *kdst, uaddr_t usrc, uint32_t len) {
     if (!user_ptr_valid(cur, usrc, len)) return -1;
     uint8_t *dst = (uint8_t *)kdst;
     for (uint32_t i = 0; i < len; i++) {
@@ -134,7 +141,7 @@ static int copy_from_user(process_t *cur, void *kdst, uint32_t usrc, uint32_t le
 
 /* Same as copy_from_user, opposite direction: writes len bytes from the
    kernel buffer ksrc into cur's userland address udst. */
-static int copy_to_user(process_t *cur, uint32_t udst, const void *ksrc, uint32_t len) {
+static int copy_to_user(process_t *cur, uaddr_t udst, const void *ksrc, uint32_t len) {
     if (!user_ptr_valid(cur, udst, len)) return -1;
     const uint8_t *src = (const uint8_t *)ksrc;
     for (uint32_t i = 0; i < len; i++) {
@@ -161,7 +168,7 @@ static int copy_to_user(process_t *cur, uint32_t udst, const void *ksrc, uint32_
    sys_fork() copies it into a LOCAL buffer as its very first action,
    before anything else, and nothing beyond that point — in this file
    or elsewhere — should read g_syscall_frame again for this call. */
-uint32_t g_syscall_frame = 0;
+uintptr_t g_syscall_frame = 0;   /* written by isr128 (isr.asm) */
 
 #define SYSCALL_FRAME_WORDS ARCH_SYSCALL_FRAME_WORDS   /* include/arch/context.h */
 #define SYSCALL_FRAME_EAX   ARCH_SYSCALL_FRAME_RETVAL  /* the saved return-value register */
@@ -215,7 +222,7 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
 
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
-    if (!user_ptr_valid(cur, (uint32_t)buf, len)) return NOS_ERR(NOS_EFAULT);
+    if (!user_ptr_valid(cur, (uaddr_t)buf, len)) return NOS_ERR(NOS_EFAULT);
 
     /* fd 1/2 (stdout/stderr) redirected to an already-open fd (Phase
        16: SYS_EXEC_PIPE) — resolve to the real target before anything
@@ -238,7 +245,7 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
             uint32_t want = len - total;
             if (want > SYS_WRITE_CHUNK) want = SYS_WRITE_CHUNK;
 
-            if (copy_from_user(cur, kchunk, (uint32_t)buf + total, want) < 0)
+            if (copy_from_user(cur, kchunk, (uaddr_t)buf + total, want) < 0)
                 return (total > 0) ? total : NOS_ERR(NOS_EFAULT);
 
             int r = vfs_write(f, kchunk, want);
@@ -254,7 +261,7 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
        picture and show up when the console comes back (Phase 28). */
     if (vga_fb_owner() == (int)cur->pid) {
         for (uint32_t i = 0; i < len; i++) {
-            char *kp = user_kptr(cur, (uint32_t)buf + i);
+            char *kp = user_kptr(cur, (uaddr_t)buf + i);
             serial_putchar(*kp);
         }
         return len;
@@ -263,7 +270,7 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
     /* fd 0/1/2 with no active redirect: stdout/stderr go to VGA,
        exactly as before pipes existed. */
     for (uint32_t i = 0; i < len; i++) {
-        char *kp = user_kptr(cur, (uint32_t)buf + i);
+        char *kp = user_kptr(cur, (uaddr_t)buf + i);
         console_putc(*kp);
     }
     return len;
@@ -297,6 +304,52 @@ static uint32_t sys_exit(uint32_t code) {
     process_t *p = process_current();
     if (p) reap_reserved_children(p->pid);
     if (p) process_exit(p);
+    scheduler_yield();
+    for (;;) cpu_wait();
+    return 0;
+}
+
+/* A CPU fault in ring 3 (Phase 30): the program that caused it ends, like
+   sys_exit(), and the rest of the system goes on. Called by the
+   architecture's exception handler on the faulting process's kernel stack,
+   with interrupts off; `what` is the exception's name, `addr` the faulting
+   address of a page fault. Returns 0 without doing anything when the fault
+   must take the crash path instead: no current process, or the boot shell,
+   which nothing would restart. Otherwise does not return. */
+int syscall_fault_exit(const char *what, uint32_t eip, int has_addr, uint32_t addr) {
+    process_t *p = process_current();
+    if (!p || process_is_system_shell(p))
+        return 0;
+    char name[PROCESS_NAME_MAX];
+    uint32_t i = 0;
+    for (; i + 1 < PROCESS_NAME_MAX && p->name[i]; i++) name[i] = p->name[i];
+    name[i] = 0;
+    uint32_t pid = p->pid;
+
+    /* The program left ring 3 at a fault, never in the middle of a kernel
+       operation, so nothing is locked: run the exit path as sys_exit()
+       does, with interrupts on. */
+    cpu_irq_enable();
+    close_all_fds(proc_slot());
+    reap_reserved_children(pid);
+    process_exit(p);     /* gives the screen back if the program had taken it */
+
+    console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
+    console_puts(msg(MSG_FAULT_STOPPED));
+    console_puts(name);
+    console_puts(msg(MSG_FAULT_PID));
+    console_put_dec(pid);
+    console_puts(msg(MSG_FAULT_AT));
+    console_puts(what);
+    console_puts(msg(MSG_FAULT_EIP));
+    console_put_hex(eip);
+    if (has_addr) {
+        console_puts(msg(MSG_FAULT_ADDRESS));
+        console_put_hex(addr);
+    }
+    console_puts("\n");
+    console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
+
     scheduler_yield();
     for (;;) cpu_wait();
     return 0;
@@ -343,7 +396,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
 
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
-    if (!user_ptr_valid(cur, (uint32_t)buf, len)) return NOS_ERR(NOS_EFAULT);
+    if (!user_ptr_valid(cur, (uaddr_t)buf, len)) return NOS_ERR(NOS_EFAULT);
 
     /* fd 0 (stdin) redirected to an already-open fd (Phase 16:
        SYS_EXEC_PIPE) — resolve before anything else. */
@@ -369,7 +422,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
             if (r < 0) return (total > 0) ? total : (r < -1 ? (uint32_t)r : NOS_ERR(NOS_EIO));
             if (r == 0) break;   /* EOF */
 
-            if (copy_to_user(cur, (uint32_t)buf + total, kchunk, (uint32_t)r) < 0)
+            if (copy_to_user(cur, (uaddr_t)buf + total, kchunk, (uint32_t)r) < 0)
                 return (total > 0) ? total : NOS_ERR(NOS_EFAULT);
 
             total += (uint32_t)r;
@@ -398,7 +451,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
         if (c == 0x03) {
             console_puts(msg(MSG_SYS_CTRL_C));
             char ctrlc = 0x03;
-            if (copy_to_user(cur, (uint32_t)buf, &ctrlc, 1) < 0) return NOS_ERR(NOS_EFAULT);
+            if (copy_to_user(cur, (uaddr_t)buf, &ctrlc, 1) < 0) return NOS_ERR(NOS_EFAULT);
             return 1;
         }
 
@@ -417,7 +470,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
         }
 
         char ch = (char)c;
-        if (copy_to_user(cur, (uint32_t)buf + n, &ch, 1) < 0) return NOS_ERR(NOS_EFAULT);
+        if (copy_to_user(cur, (uaddr_t)buf + n, &ch, 1) < 0) return NOS_ERR(NOS_EFAULT);
         n++;
 
         if (c == '\n')
@@ -477,7 +530,7 @@ void syscall_set_boot_arg(const char *s) {
 #define USER_STR_MAX 64
 
 /* copies a string from the user's virtual address into a kernel buf */
-static int copy_user_str(process_t *cur, uint32_t uaddr, char *buf, uint32_t maxlen) {
+static int copy_user_str(process_t *cur, uaddr_t uaddr, char *buf, uint32_t maxlen) {
     uint32_t i;
     for (i = 0; i < maxlen - 1; i++) {
         char *kp = user_kptr(cur, uaddr + i);
@@ -551,7 +604,7 @@ static uint32_t sys_open(const char *user_name) {
     if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
+    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
     /* find a free slot */
@@ -573,7 +626,7 @@ static uint32_t sys_create(const char *user_name) {
     if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
+    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
     for (uint32_t j = 0; j < FD_PER_PROC; j++) {
@@ -603,7 +656,7 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
+    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
     /* copies the optional argument (e.g. filename for the editor) */
@@ -640,7 +693,7 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
+    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
     /* SYS_EXEC_PIPE carries no argument, but exec_arg is one global that only
@@ -716,12 +769,12 @@ static uint32_t sys_getarg(char *user_buf, uint32_t len) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t n = 0;
     while (n < len - 1 && exec_arg[n]) {
-        char *kp = user_kptr_write(cur, (uint32_t)user_buf + n);
+        char *kp = user_kptr_write(cur, (uaddr_t)user_buf + n);
         if (!kp) return NOS_ERR(NOS_EFAULT);
         *kp = exec_arg[n];
         n++;
     }
-    char *kp = user_kptr_write(cur, (uint32_t)user_buf + n);
+    char *kp = user_kptr_write(cur, (uaddr_t)user_buf + n);
     if (kp) *kp = '\0';
     return n;
 }
@@ -745,7 +798,7 @@ static uint32_t sys_readdir(const char *user_path) {
 
     if (user_path) {
         char kpath[USER_STR_MAX];
-        if (copy_user_str(cur, (uint32_t)user_path, kpath, USER_STR_MAX) < 0)
+        if (copy_user_str(cur, (uaddr_t)user_path, kpath, USER_STR_MAX) < 0)
             return NOS_ERR(NOS_EFAULT);
         if (kpath[0]) {
             if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
@@ -766,13 +819,12 @@ static uint32_t sys_readdir(const char *user_path) {
        since it never gained subdirectories in this phase */
     if (listing_root && ramfs_base) {
         console_puts(msg(MSG_SYS_RAMFS));
-        /* accesses n_entries and entries directly via ramfs_h */
-        uint32_t n = *(uint32_t *)ramfs_base;
-        ramfs_entry_t *entries = (ramfs_entry_t *)(ramfs_base + sizeof(uint32_t));
+        uint32_t n = ramfs_count();
         for (uint32_t i = 0; i < n; i++) {
+            const ramfs_entry_t *e = ramfs_entry(i);
             console_puts("  ");
-            puts_padded(entries[i].name, 20);
-            console_put_dec(entries[i].size);
+            puts_padded(e->name, 20);
+            console_put_dec(e->size);
             console_puts(msg(MSG_SYS_BYTES_NL));
         }
         any = 1;
@@ -807,7 +859,7 @@ static uint32_t sys_mkdir(const char *user_name) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
+    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
@@ -847,7 +899,7 @@ static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
+    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
@@ -867,7 +919,7 @@ static uint32_t sys_chdir(const char *user_path) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kpath[USER_STR_MAX];
-    if (copy_user_str(cur, (uint32_t)user_path, kpath, USER_STR_MAX) < 0)
+    if (copy_user_str(cur, (uaddr_t)user_path, kpath, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
@@ -890,14 +942,14 @@ static uint32_t sys_getcwd(char *user_buf, uint32_t len) {
     if (!user_buf || len == 0) return NOS_ERR(NOS_EINVAL);
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
-    if (!user_ptr_valid(cur, (uint32_t)user_buf, len)) return NOS_ERR(NOS_EFAULT);
+    if (!user_ptr_valid(cur, (uaddr_t)user_buf, len)) return NOS_ERR(NOS_EFAULT);
 
     char kbuf[GETCWD_MAX];
     int n = fat16_get_path(cur->cwd_cluster, kbuf, sizeof(kbuf));
     if (n < 0) return NOS_ERR(NOS_EIO);
     if ((uint32_t)n + 1 > len) return NOS_ERR(NOS_ERANGE);
 
-    if (copy_to_user(cur, (uint32_t)user_buf, kbuf, (uint32_t)n + 1) < 0)
+    if (copy_to_user(cur, (uaddr_t)user_buf, kbuf, (uint32_t)n + 1) < 0)
         return NOS_ERR(NOS_EFAULT);
     return (uint32_t)n;
 }
@@ -1097,11 +1149,11 @@ static uint32_t sys_fb_take(uint32_t on) {
 /* Copies len bytes from user space a page at a time (copy_from_user()
    looks the page up for every byte, too slow for a screen of pixels).
    The whole range is checked first, like copy_from_user(). */
-static int copy_from_user_pages(process_t *cur, void *kdst, uint32_t usrc, uint32_t len) {
+static int copy_from_user_pages(process_t *cur, void *kdst, uaddr_t usrc, uint32_t len) {
     if (!user_ptr_valid(cur, usrc, len)) return -1;
     uint8_t *dst = (uint8_t *)kdst;
     while (len) {
-        uint32_t chunk = 0x1000u - (usrc & 0xFFFu);
+        uint32_t chunk = PAGE_SIZE - (usrc & (PAGE_SIZE - 1));
         if (chunk > len) chunk = len;
         const uint8_t *src = (const uint8_t *)user_kptr(cur, usrc);
         if (!src) return -1;
@@ -1182,17 +1234,17 @@ static uint32_t sys_icmp_echo(uint32_t ureq) {
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     switch (num) {
-        case SYS_WRITE:   return sys_write(arg1, (const char *)arg2, arg3);
+        case SYS_WRITE:   return sys_write(arg1, (const char *)(uintptr_t)arg2, arg3);
         case SYS_EXIT:    return sys_exit(arg1);
         case SYS_YIELD:   return sys_yield();
         case SYS_GETPID:  return sys_getpid();
-        case SYS_READ:    return sys_read(arg1, (char *)arg2, arg3);
+        case SYS_READ:    return sys_read(arg1, (char *)(uintptr_t)arg2, arg3);
         case SYS_UPTIME:  return sys_uptime();
         case SYS_MEMINFO: return sys_meminfo(arg1, arg2, arg3);
         case SYS_PS:      return sys_ps();
         case SYS_KILL:    return sys_kill(arg1);
-        case SYS_EXEC:    return sys_exec((const char *)arg1, arg2);
-        case SYS_OPEN:     return sys_open((const char *)arg1);
+        case SYS_EXEC:    return sys_exec((const char *)(uintptr_t)arg1, arg2);
+        case SYS_OPEN:     return sys_open((const char *)(uintptr_t)arg1);
         case SYS_CLOSE:    return sys_close(arg1);
         case SYS_READ_RAW: {
             int r;
@@ -1202,7 +1254,7 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         }
         case SYS_GOTOXY:    console_set_cursor((uint8_t)arg1, (uint8_t)arg2); return 0;
         case SYS_CLEAR:     console_clear(); return 0;
-        case SYS_GETARG:    return sys_getarg((char *)arg1, arg2);
+        case SYS_GETARG:    return sys_getarg((char *)(uintptr_t)arg1, arg2);
         case SYS_KBD_FLUSH: input_flush(); return 0;
         case SYS_SETCOLOR:
             if (arg1 > 15 || arg2 > 15) return NOS_ERR(NOS_EINVAL);   /* R5: 16 colors */
@@ -1210,22 +1262,22 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
             return 0;
         case SYS_SET_RAW_MODE: return sys_set_raw_mode(arg1);
         case SYS_WAIT:         return sys_wait(arg1);
-        case SYS_READDIR:      return sys_readdir((const char *)arg1);
+        case SYS_READDIR:      return sys_readdir((const char *)(uintptr_t)arg1);
         case SYS_WRITE_FILE:   return sys_write_file(arg1, arg2, arg3);
-        case SYS_CREATE:       return sys_create((const char *)arg1);
+        case SYS_CREATE:       return sys_create((const char *)(uintptr_t)arg1);
         case SYS_PCI_LIST:     pci_print_list(); return (uint32_t)pci_device_count();
         case SYS_FORK:         return sys_fork();
-        case SYS_CHDIR:        return sys_chdir((const char *)arg1);
-        case SYS_MKDIR:        return sys_mkdir((const char *)arg1);
+        case SYS_CHDIR:        return sys_chdir((const char *)(uintptr_t)arg1);
+        case SYS_MKDIR:        return sys_mkdir((const char *)(uintptr_t)arg1);
         case SYS_PIPE:         return sys_pipe(arg1);
-        case SYS_EXEC_PIPE:    return sys_exec_pipe((const char *)arg1, arg2, arg3);
-        case SYS_GETCWD:       return sys_getcwd((char *)arg1, arg2);
+        case SYS_EXEC_PIPE:    return sys_exec_pipe((const char *)(uintptr_t)arg1, arg2, arg3);
+        case SYS_GETCWD:       return sys_getcwd((char *)(uintptr_t)arg1, arg2);
         case SYS_REBOOT:       return sys_reboot();
         case SYS_SHUTDOWN:     return sys_shutdown();
         case SYS_PCI_FIND:     return (uint32_t)pci_find_device((uint16_t)arg1, (uint16_t)arg2, 0, 0, 0);
         case SYS_PAGEREF:      return sys_pageref(arg1);
-        case SYS_UNLINK:       return sys_unlink_rmdir((const char *)arg1, 0);
-        case SYS_RMDIR:        return sys_unlink_rmdir((const char *)arg1, 1);
+        case SYS_UNLINK:       return sys_unlink_rmdir((const char *)(uintptr_t)arg1, 0);
+        case SYS_RMDIR:        return sys_unlink_rmdir((const char *)(uintptr_t)arg1, 1);
         case SYS_PING:         return (uint32_t)icmp_ping(arg1, (uint16_t)arg2, arg3);
         case SYS_USB_LIST:
             if (!xhci_ready()) { xhci_print_list(); return NOS_ERR(NOS_ENODEV); }

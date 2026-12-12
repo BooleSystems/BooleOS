@@ -232,8 +232,12 @@ The libnos syscall stubs move to `user/lib/arch/x86/` (one small file), so
 - **Byte order:** BooleOS is little-endian on every target. This is written
   down, not assumed.
 - **Pointers and integers:** no cast of a pointer to `uint32_t` outside `arch/`.
-  The kernel's syscall handlers hold user addresses as `uint32_t`; they get a
-  `uaddr_t` type from `include/arch/` instead.
+  Since 0.30 the syscall handlers hold user addresses as `uaddr_t`
+  (pointer-sized), and MMIO addresses and the kernel heap's end are
+  `uintptr_t`. Drivers that hand low-memory frames to a device still rely on
+  i686's 1:1 map of the first 8 MB; each such place says so in a comment
+  (`low_frame()` in e1000, `phys()` in xHCI), and a 64-bit port replaces those
+  few helpers with `phys_to_virt()`/`virt_to_phys()`.
 - **`char` signedness:** plain `char` is signed on x86 and unsigned on ARM and
   RISC-V. Code that compares bytes uses `uint8_t`, or casts explicitly.
 - **Memory ordering:** x86 keeps stores in order (TSO); ARM and RISC-V do not.
@@ -246,12 +250,22 @@ The libnos syscall stubs move to `user/lib/arch/x86/` (one small file), so
 - **Unaligned access:** reading a 32-bit value from a byte buffer (network
   packets, disk structures) goes through byte-wise helpers, never a cast
   pointer. x86 forgives unaligned loads; some ARM and RISC-V cores fault or are
-  slow.
+  slow. Network headers use `net_get_be16()`/`net_get_be32()` and their `put`
+  pair; on-disk FAT16 and ELF structures are `packed`, so the compiler reads
+  their fields byte-wise where needed; the ramfs reads its entry count byte by
+  byte and refuses an image that is not 4-byte aligned. A cast that raises
+  alignment (a framebuffer row as 32-bit pixels, a heap header) goes through
+  `void *` with the reason written next to it, and `-Wcast-align=strict`
+  catches any other.
 
 *Check:* the second-architecture build (R9) with `-funsigned-char`,
 `-Wcast-align=strict`, `-Wpointer-to-int-cast` and `-Wint-to-pointer-cast` as
-errors (0.28). The page size constant, the barrier helpers, `uaddr_t` and the
-byte-wise helpers for unaligned data are Phase 30 work.
+errors: libnos and the programs since 0.28, every kernel C file since 0.30.
+Done in 0.30: the page size from `include/arch/page.h` (`PAGE_SIZE`, used by
+the PMM, the ELF loader, the syscall copy helpers and the drivers; the xHCI's
+own 4 KB unit stays a literal and says so), the barrier helpers on the AHCI,
+xHCI and e1000 rings, `uaddr_t`, and the kernel heap aligned to the pointer
+size (its old `& ~3U` mask would have cut a 64-bit size down).
 
 ### R9. CI builds the portable code for a second architecture
 
@@ -516,8 +530,8 @@ entry of that phase points back to this file.
 | R5 unknown means error | numbers, every flag, mode, color and clock id (0.29), `fb_rect_t.reserved`, size field in `nos_echo_t` | every new call (`CLAUDE.md`) |
 | R6 error codes | done in 0.29: `nos_errno.h`, every call but the two obsolete ones | frozen at 1.0 |
 | R7 assembly in `arch/` | enforced (`source_rules`) | `crt0`, when there is one |
-| R8 machine assumptions | compiler checks (`portable_build`) | Phase 30: page size constant, barriers, `uaddr_t`, unaligned helpers |
-| R9 second architecture | x86-64 build of libnos and programs (`portable_build`) | Phase 30: portable kernel files; later ARM64 or RISC-V |
+| R8 machine assumptions | done in 0.30 for the kernel: page size constant, barriers, `uaddr_t`, checked casts (`portable_build`) | a port replaces the low-memory 1:1 helpers in the drivers |
+| R9 second architecture | x86-64 build of libnos and programs, and every kernel C file checked for x86-64 (0.30, `portable_build`) | an `arch/x86_64` directory so the kernel links; later ARM64 or RISC-V |
 | R10 ABI note in programs | done in 0.28: every program carries it, the loader reads it and refuses a newer ABI | from 1.0: note required, older than 1.0 refused with "recompile it" |
 | R11 documented behavior | integer-only baseline enforced at build; printing calls documented as for people only (0.29) | Phase 31: zeroed start registers and EFLAGS, `argc`/`argv`, FPU state saved per process |
 | R12 ABI change record | done in 0.29: *since* and *status* in `docs/syscalls.md`, checked by `release_checklist` | at 1.0, `testing` becomes `stable` |

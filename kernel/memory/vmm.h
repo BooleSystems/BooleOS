@@ -51,7 +51,7 @@
 // VMM_HOST_TEST and supplies its own phys_to_virt().
 #ifndef VMM_HOST_TEST
 static inline void *phys_to_virt(uint32_t phys) {
-    return (void *)(VMM_DMAP_BASE + phys);
+    return (void *)(uintptr_t)(VMM_DMAP_BASE + phys);
 }
 #else
 void *phys_to_virt(uint32_t phys);

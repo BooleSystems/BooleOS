@@ -81,8 +81,8 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
 
         /* Map every page covered by [vaddr, vaddr+memsz) (no overflow: the
            range was validated above to end at or below ELF_USER_LIMIT). */
-        uint32_t page_start = vaddr & ~0xFFFu;
-        uint32_t page_end   = (vaddr + memsz + 0xFFF) & ~0xFFFu;
+        uint32_t page_start = vaddr & ~(PAGE_SIZE - 1);
+        uint32_t page_end   = (vaddr + memsz + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
         for (uint32_t va = page_start; va < page_end; va += PAGE_SIZE) {
             /* A page an earlier segment already mapped (two PT_LOAD segments
@@ -113,7 +113,7 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
         while (copied < filesz) {
             uint32_t va      = vaddr + copied;
             uint32_t phys    = vmm_get_phys_from_dir(cr3, va);
-            uint32_t pg_off  = va & 0xFFFu;
+            uint32_t pg_off  = va & (PAGE_SIZE - 1);
             uint32_t chunk   = PAGE_SIZE - pg_off;
             if (chunk > filesz - copied)
                 chunk = filesz - copied;

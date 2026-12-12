@@ -84,6 +84,34 @@ window was closed in the Safe Mode `read_key()`s, the keyboard read (then `keybo
 - `sys_kill()` of the caller's own pid now ends like `sys_exit()` (`scheduler_yield()`, never returns). Returning to user mode would land in an address space that no longer exists.
 - No zombie state: `PROCESS_ZOMBIE` is only a name in `process_state_name()`, and `sys_wait()` only waits for the slot to stop being in use.
 
+## Faults in programs (Phase 30)
+
+A CPU fault raised in ring 3 (divide error, page fault, protection fault,
+invalid opcode and the rest) ends the program that raised it, and the rest of
+the system keeps running. Before 0.30 every fault took the crash path: dump,
+reset, Safe Mode.
+
+- The exception stub passes the faulting `CS` to `exception_handler()`
+  (`arch/x86/isr.asm`, `arch/x86/idt.c`). A copy-on-write write fault is
+  still resolved first and the program continues. Any other fault with
+  `CS & 3 == 3` goes to `syscall_fault_exit()` (`kernel/syscall.c`).
+- `syscall_fault_exit()` runs the same exit path as `sys_exit()` (open files
+  and pipe ends closed, children it reserved reaped, `process_exit()`, which
+  also gives the screen back) on the process's own kernel stack, then prints
+  one line on the console and the serial port and switches away:
+  `[FAULT] stopped NAME (pid N): #PF Page Fault at 0x..., address 0x...`. A parent
+  in `wait()` wakes as for a normal exit.
+- The program left ring 3 at the fault, so it held no kernel lock and was in
+  the middle of no kernel operation: ending it there is as safe as `exit()`.
+- Two cases still take the crash path: a fault in the kernel (ring 0), and a
+  fault in the boot shell, which nothing restarts (`process_set_system_shell()`
+  in `kernel/main.c`). The shell's `crash` command faults in the boot shell on
+  purpose, so it still tests the crash dump and Safe Mode. NMI, machine check
+  and double fault are never treated as the program's doing.
+- Selftest 44 forks three children that each raise one kind of fault, and
+  the `selftest` case checks the three `[FAULT]` lines and that the crash
+  path never ran.
+
 ## `waitpid` — real blocking (Phase 16)
 
 - `SYS_WAIT (20)`'s **interface never changed** — it already took a specific pid, not a generic "any child" — only its implementation did. Before Phase 16, `sys_wait()` polled: `scheduler_sleep_current(10)`, rechecking every 100ms whether the target pid was still alive. It now blocks for real, the same `PROCESS_BLOCKED`/`scheduler_block_current()` machinery `fork()` and the ATA IRQ wait already use.

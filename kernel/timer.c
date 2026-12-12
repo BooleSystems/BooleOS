@@ -16,8 +16,8 @@ static uint32_t tick_freq = 0;
 
 /* Is this code running on p's kernel stack? */
 static int on_own_stack(const process_t *p) {
-    uint32_t sp = (uint32_t)cpu_stack_pointer();
-    uint32_t lo = (uint32_t)p->stack;
+    uintptr_t sp = cpu_stack_pointer();
+    uintptr_t lo = (uintptr_t)p->stack;
     return sp >= lo && sp < lo + p->stack_size;
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/process.c
 #include "process.h"
+#include "fs/fat16.h"
 #include "hal.h"
 #include "messages.h"
 #include "memory/vmm.h"
@@ -105,7 +106,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     process_t *p = &process_table[slot];
     copy_name(p->name, name);
     p->entry      = 0;                   /* unused: entry is ring 3 */
-    p->arg        = (void *)user_entry;  /* user process's EIP */
+    p->arg        = (void *)(uintptr_t)user_entry;  /* user process's EIP */
     p->stack      = process_stacks[slot];
     p->stack_size = PROCESS_STACK_SIZE;
     p->esp        = arch_stack_for_new((uint8_t *)p->stack + p->stack_size, bootstrap);
@@ -266,6 +267,14 @@ void process_set_current(process_t *process) {
     current_process = process;
 }
 
+static uint32_t g_system_shell_pid;   /* 0: none started yet */
+
+void process_set_system_shell(uint32_t pid) { g_system_shell_pid = pid; }
+
+int process_is_system_shell(const process_t *process) {
+    return process && g_system_shell_pid && process->pid == g_system_shell_pid;
+}
+
 void process_exit(process_t *process) {
     /* A program that took the screen (SYS_FB_TAKE) gives it back when it
        exits, however it exits, so the console is drawn again. */
@@ -329,6 +338,8 @@ void process_exit(process_t *process) {
     /* The ATA driver keeps process pointers (IRQ waiter, gate waiters, gate
        owner); drop this one before the slot can be reused. */
     ata_process_exited(process);
+    /* Same for the file system lock, if it was killed inside a FAT16 call. */
+    fat16_process_exited(process);
 
     /* Heap buffers a syscall of the dead process still held (killed while
        blocked in disk I/O): nothing else will ever free them. */
