@@ -27,6 +27,7 @@ at the time.
 ### Added
 - **Kernel memory above 8 MB (Phase 27-A).** The kernel now has a direct map of physical RAM at `0xC0000000` (4 MB pages, up to 512 MB), a 64 MB heap at `0xE0000000` and an MMIO window at `0xE4000000` (`vmm_map_mmio()`). The PMM manages up to 512 MB and hands out high frames first; `pmm_alloc_page_low()` gives frames below 16 MB for drivers that need them (e1000 rings). The address space table is in `docs/memory.md`.
 - `exec()` takes programs up to 16 MB (it stopped at 192 KB). Test case `bigprog`: a program with 1 MB of initialized data and 4 MB of `.bss` is copied to the disk and run four times; every byte is checked and `Heap`/`PMM` must not move after the first run. Test case `heap`: after one such run `Heap` free is above 1 MB, and rounds of short programs plus another big one leave `Heap` and `PMM` unchanged.
+- `LICENSES/GPL-3.0-or-later.txt` and `LICENSES/LGPL-3.0-or-later.txt`, copies of `COPYING` and `COPYING.LESSER` under their SPDX names, so the tree follows the REUSE layout (`reuse lint`). The `release_checklist` case checks that every license has its file in `LICENSES/` and that the copies match.
 - `docs/arch.md`: what is specific to x86 and the interfaces a port implements.
 - Test case `mem_sizes`: boots with 32 MB and with 1 GB of RAM; the PMM manages what is there up to its 512 MB limit and `bigprog` runs on both.
 - `Vm(disk_files=...)` in the test driver copies host files onto the VM's FAT16 disk before boot, and `Vm(mem=...)` sets the RAM size.

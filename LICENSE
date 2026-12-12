@@ -8,7 +8,7 @@ From the 0.25.0 development builds (the `0.25.0-nightly` versions) on:
   * The kernel, the bootloader glue, the shell and the user programs in
     user/, and the build and test tools: GNU General Public License,
     version 3 or (at your option) any later version (GPL-3.0-or-later).
-    Full text: COPYING.
+    Full text: COPYING (also LICENSES/GPL-3.0-or-later.txt).
 
   * System call exception: a program that uses the kernel only through the
     system call interface is not covered by the GPL. Text:
@@ -18,7 +18,8 @@ From the 0.25.0 development builds (the `0.25.0-nightly` versions) on:
   * The libraries that programs link against, user/lib/ (the system call
     wrappers, the printf family, the message table): GNU Lesser General Public
     License, version 3 or (at your option) any later version
-    (LGPL-3.0-or-later). Full text: COPYING.LESSER. A program that links
+    (LGPL-3.0-or-later). Full text: COPYING.LESSER (also
+    LICENSES/LGPL-3.0-or-later.txt). A program that links
     these libraries may have any license; changes to the libraries
     themselves must be shared.
 

@@ -135,6 +135,18 @@ def run(ctx):
     for f in ("LICENSE", "COPYING", "COPYING.LESSER"):
         if not os.path.exists(os.path.join(ROOT, f)):
             bad.append("%s is missing" % f)
+    # REUSE layout: LICENSES/<SPDX id>.txt for every license a SPDX line names,
+    # and the GPL/LGPL copies there are the same text as COPYING/COPYING.LESSER
+    for f in ("GPL-3.0-or-later", "LGPL-3.0-or-later", "MIT",
+              "LicenseRef-BooleOS-syscall-exception"):
+        if not os.path.exists(os.path.join(ROOT, "LICENSES", f + ".txt")):
+            bad.append("LICENSES/%s.txt is missing" % f)
+    for top, copy in (("COPYING", "GPL-3.0-or-later"), ("COPYING.LESSER", "LGPL-3.0-or-later")):
+        a, b = os.path.join(ROOT, top), os.path.join(ROOT, "LICENSES", copy + ".txt")
+        if os.path.exists(a) and os.path.exists(b):
+            with open(a, "rb") as fa, open(b, "rb") as fb:
+                if fa.read() != fb.read():
+                    bad.append("LICENSES/%s.txt differs from %s" % (copy, top))
 
     # the tree is a clean checkout
     out = git("status", "--porcelain", "--untracked-files=no")
