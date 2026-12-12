@@ -1,5 +1,7 @@
 # Writing programs for BooleOS
 
+The SDK is called **Anode**: the other pole of Cathode in the picture-tube names the project's parts use (Cathode draws the screen, Raster is the launcher, Deflection routes input, Balun runs BooleOS programs on another system), the side that receives what a program makes. Until 1.0 it lives in this repository (`sdk/`, `user/lib/` and this guide), because the ABI still changes with each version and the SDK has to move with the kernel. After 1.0 it becomes a package of its own (see ROADMAP, "After 1.0: Anode").
+
 This guide is for **writing a BooleOS program from the outside**: you do not need to know how the kernel works, only what a program looks like, how to build it, how to get it onto a disk and run it, and what the small user library offers. (For how the system itself is built, see [kernel.md](kernel.md), [syscalls.md](syscalls.md) and the other technical documents.)
 
 ## What you need
@@ -143,6 +145,8 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 **Files and directories:** `nos_open(name)`, `nos_create(name)`, `nos_close(fd)`, `nos_read`/`nos_write` on file descriptors, `nos_write_file(fd, buf, len)` (replace the whole file), `nos_readdir(path)` (prints a listing), `nos_chdir(path)`, `nos_mkdir(path)`, `nos_unlink(path)` (delete a file; fails if it is open anywhere), `nos_rmdir(path)` (delete an empty directory; fails if it is some process's cwd), `nos_getcwd(buf, len)`.
 
+**Disk (0.32, for installers):** `nos_disk_info(&info)`, `nos_disk_io(&req)` (whole sectors by LBA, only while no volume is mounted), `nos_disk_format(&req)` (an empty FAT32 volume, then mounted), `nos_boot_image(offset, buf, len)` (the ramfs image the system booted with); the structures are in `kernel/disk_api.h`. `user/install.c` is the example.
+
 **System:** `nos_getarg(buf, len)`, `nos_pci_list()`, `nos_pci_find(vendor, device)`, `nos_reboot()`, `nos_shutdown()`.
 
 **Network:** `nos_icmp_echo(&req)` (one ping; `nos_echo_t` in `kernel/clock_ping.h`, 0.29+).
@@ -153,7 +157,7 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 **Screen (framebuffer, 0.28+):** `nos_fb_info(&info)`, `nos_fb_take(1)` / `nos_fb_take(0)`, `nos_fb_blit(&rect, pixels)`. See [graphics.md](graphics.md).
 
-**Tests only:** `nos_syscall(num, a, b, c)` (a raw system call with chosen arguments) and `nos_debug_fault(NOS_FAULT_DIVIDE | NOS_FAULT_BAD_ADDRESS | NOS_FAULT_PROTECTION)` (a CPU exception on purpose, for the crash handler).
+**Tests only:** `nos_syscall(num, a, b, c)` (a raw system call with chosen arguments) and `nos_debug_fault(NOS_FAULT_DIVIDE | NOS_FAULT_BAD_ADDRESS | NOS_FAULT_PROTECTION)` (a CPU exception on purpose, for the crash handler) and `nos_debug_flags()` (the CPU flags register, for the start-state test).
 
 **Strings and memory** (standard names): `memcpy`, `memset`, `memmove`, `memcmp`, `strlen`, `strcmp`, `strncmp`, plus `nos_uitoa(value, buf, size)`.
 

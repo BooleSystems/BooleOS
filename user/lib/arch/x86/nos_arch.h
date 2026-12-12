@@ -40,6 +40,15 @@ static inline void nos_arch_fault(int kind) {
     }
 }
 
+/* The flags register (EFLAGS) as the program sees it. */
+static inline uint32_t nos_arch_flags(void) {
+    uint32_t f;
+    /* The value goes to a register: a pop to a memory operand addressed
+       through esp is compiled wrong by some GCC 13 builds (off by 4). */
+    __asm__ volatile ("pushfl\n\tpopl %0" : "=r"(f));
+    return f;
+}
+
 /* Block copy and fill for memcpy/memmove/memset (user/lib/booleos.c).
    The direction flag is clear on entry per the ABI; the backward copy sets
    it and clears it again. copy_back copies n bytes ending at d + n - 1 from

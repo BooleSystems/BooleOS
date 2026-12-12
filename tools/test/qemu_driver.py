@@ -140,17 +140,44 @@ def process_h_sizes():
             int(re.search(r"#define PROCESS_NAME_MAX (\d+)", text).group(1)))
 
 
-def make_disk_template():
-    """A pristine 32 MB FAT16 disk (tools/make_disk.sh), built once per run.
+DISK_KINDS = ("fat16", "fat32", "fat32-big", "fat32-mbr", "blank")
+
+# Where the FAT volume starts inside each kind of disk, in bytes: 0 for a
+# superfloppy, 1 MiB (LBA 2048) for "fat32-mbr", the partitioned disk the
+# installer makes (Phase 32-B).
+DISK_OFFSETS = {"fat32-mbr": 2048 * 512}
+
+
+def mtools_target(img, kind="fat16"):
+    """The -i argument mtools needs to reach the FAT volume of a disk of this
+    kind: the image itself, or img@@offset on a partitioned disk."""
+    off = DISK_OFFSETS.get(kind, 0)
+    return "%s@@%d" % (img, off) if off else img
+
+
+def make_disk_template(kind="fat16"):
+    """A pristine disk (tools/make_disk.sh), built once per run: 32 MB FAT16
+    by default; "fat32" (64 MB) and "fat32-big" (3 GB sparse) since Phase 32; "fat32-mbr" (64 MB, one
+    FAT32 partition at LBA 2048) and "blank" (64 MB of zeros, the
+    installer's target) since Phase 32-B.
     Tests never touch the developer's build/ (nor its disk.img). TEST_DISK=<img> uses
-    that image as the template instead (it is copied, never written)."""
-    if os.environ.get("TEST_DISK"):
+    that image as the FAT16 template instead (it is copied, never written)."""
+    if kind not in DISK_KINDS:
+        raise ValueError("unknown disk kind %r" % kind)
+    if kind == "fat16" and os.environ.get("TEST_DISK"):
         return os.path.abspath(os.environ["TEST_DISK"])
     os.makedirs(TEST_DIR, exist_ok=True)
-    if not os.path.exists(DISK_TEMPLATE):
-        subprocess.run(["bash", os.path.join(ROOT, "tools", "make_disk.sh"), DISK_TEMPLATE],
+    path = DISK_TEMPLATE if kind == "fat16" else os.path.join(TEST_DIR, "disk-template-%s.img" % kind)
+    if not os.path.exists(path):
+        subprocess.run(["bash", os.path.join(ROOT, "tools", "make_disk.sh"), path, kind],
                        check=True, stdout=subprocess.DEVNULL)
-    return DISK_TEMPLATE
+    return path
+
+
+def copy_disk(src, dst):
+    """Copies a disk image keeping it sparse (the 3 GB FAT32 template is a few
+    MB on the host; shutil.copyfile would write all of it)."""
+    subprocess.run(["cp", "--sparse=always", src, dst], check=True)
 
 
 # The console device the USB keyboard and mouse of Vm(usb=True) are bound to:
@@ -160,7 +187,8 @@ USB = "vga0"
 
 class Vm:
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
-                 disk_files=(), mem="256M", gdb=False):
+                 disk_files=(), mem="256M", gdb=False, disk="fat16", cdrom=True,
+                 disk_image=None):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -182,12 +210,20 @@ class Vm:
         gdb: start the CPU stopped, with QEMU's gdb stub on a socket of its
         own; gdb_stub() then gives a GdbStub to stop the kernel at a symbol
         (a case that needs the kernel frozen at an exact point of the boot).
-        Nothing runs until GdbStub.cont()."""
+        Nothing runs until GdbStub.cont().
+        disk: which template the disk is a copy of (DISK_KINDS, Phase 32).
+        disk_image: a file to copy as the disk instead of a template (Phase
+        32-B: the disk an earlier VM of the same case installed to).
+        cdrom: False boots from the disk alone, with no install media
+        (QEMU's -boot c and no -cdrom), as an installed machine does."""
         self.case = case
         self.usb = usb
         self.ahci = ahci
         self.mem = mem
         self.disk_files = list(disk_files)
+        self.disk_kind = disk
+        self.disk_image = disk_image
+        self.cdrom = cdrom
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -230,26 +266,26 @@ class Vm:
         return False
 
     def start(self, timeout=10):
-        shutil.copyfile(make_disk_template(), self.disk_path)
+        copy_disk(self.disk_image or make_disk_template(self.disk_kind), self.disk_path)
         made = set()
         for host_path, name in self.disk_files:
             parts = name.split("/")
             for k in range(1, len(parts)):     # "APP.APP/I686.ELF": make APP.APP first
                 d = "/".join(parts[:k])
                 if d not in made:
-                    subprocess.run(["mmd", "-i", self.disk_path, "::/" + d],
+                    subprocess.run(["mmd", "-i", mtools_target(self.disk_path, self.disk_kind), "::/" + d],
                                    check=True, stdout=subprocess.DEVNULL)
                     made.add(d)
-            subprocess.run(["mcopy", "-o", "-i", self.disk_path, host_path, "::/" + name],
+            subprocess.run(["mcopy", "-o", "-i", mtools_target(self.disk_path, self.disk_kind), host_path, "::/" + name],
                            check=True, stdout=subprocess.DEVNULL)
         for p in (self.serial_path, self.pcap_path):
             if os.path.exists(p):
                 os.remove(p)
         # QEMU_FLAGS of tools/Makefile, with -display none instead of sdl and
         # the serial port in a file instead of stdio.
+        media = ["-boot", "d", "-cdrom", ISO] if self.cdrom else ["-boot", "c"]
         args = [QEMU,
-                "-boot", "d",
-                "-cdrom", ISO,
+                *media,
                 *self.disk_args(),
                 "-m", self.mem,
                 "-serial", "file:%s" % self.serial_path,
@@ -808,7 +844,7 @@ def boot_to_shell(vm, timeout=60, require_disk=True):
         vm.press("esc")
         vm.wait_serial(r"raster: done", 10)
         vm.wait_prompt(10)
-    if require_disk and "[FAT16] Initializing... OK" not in vm.serial():
+    if require_disk and not re.search(r"\[FAT(16|32)\] Initializing\.\.\. OK", vm.serial()):
         raise NoDisk("boot: %s; FAT16 not mounted (see boot_flake)" % NO_DISK_MSG)
 
 

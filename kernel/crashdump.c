@@ -30,12 +30,12 @@ int crash_begin(void) {
 
 int crash_save(const crash_info_t *info) {
     // The config sector is usable only if the boot-time guard found it so
-    // (a disk with a FAT16 reserved region): nowhere else is safe to write.
+    // (a disk with a free sector in its reserved region): nowhere else is safe to write.
     if (!bootcfg_is_available()) return 0;
 
     // Start from the sector as it is on disk so boot_fail_count and any other
     // key survive; a sector without the magic line is a fresh config.
-    if (block_read_sector_polled(BOOTCFG_LBA, g_sector) < 0 || !bootcfg_buf_valid(g_sector))
+    if (block_read_sector_polled(bootcfg_lba(), g_sector) < 0 || !bootcfg_buf_valid(g_sector))
         bootcfg_buf_init(g_sector);
     g_sector[511] = '\0';
 
@@ -47,7 +47,7 @@ int crash_save(const crash_info_t *info) {
         bootcfg_buf_set_u32  (g_sector, K_TICKS,   info->ticks)   < 0)
         return 0;                                    // no room: better no record than a torn one
 
-    return block_write_sector_polled(BOOTCFG_LBA, g_sector) == 0;
+    return block_write_sector_polled(bootcfg_lba(), g_sector) == 0;
 }
 
 void crash_pause_ms(uint32_t ms) { timer_poll_delay_ms(ms); }

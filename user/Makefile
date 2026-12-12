@@ -22,7 +22,8 @@ CFLAGS = -m32 \
           -Wall \
           -Wextra \
           -I../kernel \
-          -Ilib/arch/$(ARCH)
+          -Ilib/arch/$(ARCH) \
+          -MMD -MP
 
 LIBNOS = $(BUILD)/lib/booleos.o
 # libgcc (Phase 29): the compiler's own helpers for 64-bit division and
@@ -40,7 +41,7 @@ LIBSTDIO = $(BUILD)/lib/nosstdio.o
 
 .PHONY: all clean
 
-all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(LIBSTDIO)
+all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(BUILD)/install.elf $(LIBSTDIO)
 
 $(LIBNOS): lib/booleos.c lib/booleos.h lib/arch/$(ARCH)/nos_arch.h ../kernel/abi_note.h
 	@mkdir -p $(BUILD)/lib
@@ -95,6 +96,11 @@ $(BUILD)/abicheck.elf: abicheck.c link.ld ../kernel/abi_note.h $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ abicheck.c $(LIBNOS) $(LDLIBS)
 
+# install (Phase 32-B): the installer, run from the install media.
+$(BUILD)/install.elf: install.c link.ld ../kernel/disk_api.h $(LIBNOS) $(LIBSTDIO)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -T link.ld -o $@ install.c $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
+
 $(BUILD)/forktest.elf: forktest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ forktest.c $(LIBNOS) $(LDLIBS)
@@ -123,3 +129,8 @@ $(BUILD)/cat.elf: cat.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 
 clean:
 	@rm -rf $(BUILD)
+
+# Header dependencies (0.32): -MMD in CFLAGS writes a .d file next to each
+# object or program with the headers it included, so a changed header
+# (kernel/abi_note.h, say) rebuilds what uses it.
+-include $(wildcard $(BUILD)/*.d $(BUILD)/lib/*.d)

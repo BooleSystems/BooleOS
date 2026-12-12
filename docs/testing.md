@@ -68,7 +68,11 @@ timer: 50 ticks done
 [FAULT] stopped selftest (pid 9): #GP General Protection at 0x...
 [PASS] a fault in a program ends only that program
 [PASS] two processes writing files at once do not mix them up
-Selftest: 48/48 passed
+[PASS] floating point survives a switch between programs
+[PASS] a program starts with argc, argv and clean flags
+[PASS] seek moves a file's position and refuses bad ones
+[PASS] disk calls: info, and raw I/O and format refused while mounted (32)
+Selftest: 49/49 passed
 ```
 
 A `[FAIL] <name>: <reason>` line pinpoints which subsystem broke without
@@ -76,10 +80,10 @@ needing to reproduce the bug by hand first.
 
 ## What each test checks
 
-**48 tests in total**; the cleanup (31) is a counted test too. Test 41
+**49 tests in total**; the cleanup (31) is a counted test too. Test 41
 (disk full) runs only on a disk that carries the marker file `FULLTEST.OK`
 (below); on any other disk it prints `[SKIP] disk full: ... (not counted)`
-and the total is 44. The harness always gives it a marked test disk.
+and the total is 48. The harness always gives it a marked test disk.
 
 1. **Memory** — calls `SYS_MEMINFO` and checks it returns a plausible
    process count. There is no userland-facing syscall that allocates a
@@ -379,6 +383,15 @@ and the total is 44. The harness always gives it a marked test disk.
     (-5); `XYZ` written after a seek to 100 must land there and nowhere else;
     a seek past the end, before the start, with an unknown `whence`, on the
     screen (fd 1) and on a pipe must fail with `-EINVAL` or `-ESPIPE`.
+49. **Disk calls of the installer** (Phase 32-B, [install.md](install.md),
+    [syscalls.md](syscalls.md) 46 to 49): `disk_info` reports a present
+    disk with a mounted FAT16 or FAT32 volume, its size and an ATA or AHCI
+    backend, and refuses a wrong `size`; a raw read of sector 0 is refused
+    with `-EBUSY` while the volume is mounted, and 0 sectors or an unknown
+    op with `-EINVAL`; a format with unknown flags is refused with
+    `-EINVAL`, and, on a disk with the `FULLTEST.OK` marker only, a valid
+    format with `-EBUSY` (a kernel that broke that check would erase the
+    volume); `boot_image` copies the start of the ramfs image.
 
 The disk-full test only runs when the root of the disk has a file
 `FULLTEST.OK` whose first line is `BooleOS selftest may fill this disk`,
@@ -601,7 +614,9 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | `net_ping_out` | `ping 10.0.2.2` over slirp (it answers ICMP echo for its gateway address itself). On the screen: four `Reply from` lines and `Packets: 4 sent, 4 received`. In `net.pcap` (plain pcap, read by hand): 1 to 3 who-has 10.0.2.2 from 10.0.2.15, broadcast, and the gateway's reply; four echo requests with seq 1 to 4, valid IPv4 and ICMP checksums, TTL 64, no options, no fragment bits, id `0x424F`, 32 data bytes, distinct IP identifications; exactly one matching reply per request, same data. |
 | `net_ping_in` | the guest's NIC on a `dgram` socket backend, the test being the other end of the wire (slirp never delivers ICMP from outside, and tap needs root). The test injects an ARP who-has for 10.0.2.15 and checks the reply field by field, then three echo requests (seq 1 to 3, 0, 56 and 1472 data bytes) and checks each reply: MACs, IPs, both checksums, id, seq, TTL 64, total length, data. No other frame may come back, no red cell on screen. |
 | `net_malformed` | same `dgram` setup. One valid echo request first (proves the path works), then 17 bad frames: bad IPv4 checksum, bad ICMP checksum, frame cut short, total length larger than the frame, MF set, non-zero offset, foreign destination, broadcast destination, IHL 4, version 6, total length below the header, ICMP shorter than 8 bytes, echo request with code 1, ICMP type 13, IP protocol 253, ethertype 0x88b5, an unsolicited echo reply. Then a valid request (seq 100). The only frame after the valid first one must be the reply to seq 100, and `uname` must still answer. Every wait is on the frame or the prompt, never on time. |
-| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 48/48 on it (disk-full test included), a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
+| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 49/49 on it (disk-full test included), a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
+| `fat32` | FAT32 (Phase 32-A, docs/filesystem.md "FAT32"): a 64 MB FAT32 disk on AHCI mounts (`[FAT32] Initializing... OK`), `run selftest` passes every test on it (disk-full test included), 20 files in the root (its chain has to grow) and a copy in a subdirectory; after power-off `fsck.vfat -n` is clean and mtools reads the files back; a second boot finds the boot config on LBA 2 with `boot_fail_count=0`; a 3 GB sparse FAT32 volume on IDE mounts, takes a directory and a file, and fsck is clean. A disk with an MBR and one FAT32 partition at sector 2048 (Phase 32-B) mounts through the partition table; fsck of the partition is clean, the boot config is on disk LBA 2050, and the MBR and the gap before the partition are untouched. |
+| `installer` | the installer (Phase 32-B, docs/install.md): the ISO boots with a blank 64 MB AHCI disk and `run install` partitions, formats and fills it; a second `install` is refused (`in use`). On the host: GRUB's `boot.img` in the MBR (drive fix-up NOPs at 0x66), one active 0x0C partition from 2048 to the end, `fsck.vfat -n` clean, `/boot/booleos.elf`, `/boot/ramfs.img` and `/boot/grub/grub.cfg` equal to the build's. Then that disk boots alone (`Vm(cdrom=False)`, QEMU `-boot c`), mounts its FAT32 volume and passes `run selftest` with every test. Last, `install` refuses a disk with a mounted FAT16 volume and a disk with data in sector 0, and leaves sector 0 unchanged. |
 | `usb_hid` | the xHCI driver and Deflection (Phase 26, docs/usb.md, docs/input.md): a boot with `qemu-xhci`, `usb-kbd` and `usb-mouse`. The serial log must show the controller and both devices enumerated; `lsusb` lists them; a shell command typed on the USB keyboard runs; `inputmon` reports key events with the USB device id (16 + slot) and PS/2 events with id 0; a key held for 0.8 s gives repeated key-down events; a mouse move and a button click arrive as one movement event and a button event; after `inputmon` exits, nothing typed during it shows up at the prompt. The USB keyboard is bound to the `vga0` display (`-vga none -device VGA,id=vga0`, `usb-kbd,display=vga0`), so QMP `input-send-event device=vga0` reaches only the USB keyboard while `send-key` reaches only PS/2. |
 | `ps2_mouse` | the PS/2 mouse (0.31, docs/input.md): a boot with no USB, so QMP pointer events reach QEMU's PS/2 mouse. The boot log must say `PS/2 mouse... OK`. In `inputmon`, after a key proves its first read has passed (that read empties the queue), a move of (10, 5) and one of (-7, -3) must add up to (3, 2) with device id 2, a left and a right click give button down and up with codes 1 and 2, a key pressed between the mouse events arrives once with device id 1, and nothing leaks into the shell after Esc. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |

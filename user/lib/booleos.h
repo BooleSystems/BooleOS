@@ -33,6 +33,7 @@
 #include "fb_info.h"
 #include "clock_ping.h"
 #include "file_seek.h"
+#include "disk_api.h"
 #include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */
@@ -162,6 +163,18 @@ int nos_icmp_echo(nos_echo_t *req);
    end of the file, -ESPIPE for a pipe or the keyboard/screen. */
 int nos_seek(int fd, int64_t *offset, int whence);
 
+/* Disk calls (Phase 32-B, the installer; kernel/disk_api.h). Each takes a
+   structure whose size field the caller sets. nos_disk_info() says what
+   disk there is and whether a volume is mounted. nos_disk_io() reads or
+   writes whole sectors and nos_disk_format() makes and mounts an empty
+   FAT32 volume; both return -EBUSY while a volume is mounted. nos_boot_image()
+   copies up to len bytes of the ramfs image the system booted with, from
+   offset, and returns how many (0 at the end). Negative NOS_E* on failure. */
+int nos_disk_info(nos_disk_info_t *info);
+int nos_disk_io(nos_disk_io_t *req);
+int nos_disk_format(nos_disk_format_t *req);
+int nos_boot_image(uint32_t offset, void *buf, unsigned len);
+
 /* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
    had no effect (the kernel prints why). */
 int nos_reboot(void);
@@ -185,6 +198,9 @@ int nos_shutdown(void);
 #define NOS_FAULT_PROTECTION   2
 int  nos_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c);
 void nos_debug_fault(int kind);
+/* nos_debug_flags() returns the CPU flags register as the program sees it
+   (EFLAGS on x86): selftest 47 checks the flags a program starts with. */
+uint32_t nos_debug_flags(void);
 
 /* ── string / memory helpers ──────────────────────────────────────
    Standard libc names and signatures on purpose (not "nos_"-prefixed):

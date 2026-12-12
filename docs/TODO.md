@@ -34,3 +34,11 @@ Known, NOT blocking any phase:
   (13 of 200, 5 of 60; median 6.07 s) are host disk latency (each guest
   FLUSH is an fdatasync on the host), not the guest.
   Related files: kernel/main.c, kernel/scheduler.c, kernel/drivers/ata.c.
+
+- TODO: an incremental `make` in `tools/` sometimes rebuilds a user program
+  (seen with `selftest.elf` and `install.elf`, 0.32 nightly) without
+  rebuilding `ramfs.img` and the ISO in the same run; a second `make` picks
+  it up. `make test`, `make test-stable` and CI build from scratch and are
+  not affected. Suspect: how the `$(USER_ELFS): | user` rule hands the new
+  timestamps from the `user/` sub-make back to the ramfs rule.
+  Related files: tools/Makefile, user/Makefile.

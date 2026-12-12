@@ -27,7 +27,7 @@ def run(ctx):
     for n in range(1, runs + 1):
         with Vm(ctx.name, subdir="boot", keep_dir=False) as vm:
             try:
-                m = vm.wait_serial(r"\[FAT16\] Initializing\.\.\. (OK|no FAT16 disk)", 60)
+                m = vm.wait_serial(r"\[FAT(?:16|32)\] Initializing\.\.\. (OK|.*no FAT16 or FAT32 disk)", 60)
                 ok, why = m.group(1) == "OK", "no disk"
             except Timeout:
                 ok, why = False, "timeout before the FAT16 line"

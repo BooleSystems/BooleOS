@@ -5,6 +5,9 @@
 #include "fb_info.h"
 #include "clock_ping.h"
 #include "file_seek.h"
+#include "disk_api.h"
+#include "fs/volume.h"
+#include "fs/fat_format.h"
 #include "drivers/cathode.h"
 #include "drivers/vga.h"
 #include "process.h"
@@ -1251,6 +1254,112 @@ static uint32_t sys_seek(uint32_t fd, uint32_t uoff, uint32_t whence) {
     return copy_to_user(cur, uoff, &np, sizeof np) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
 }
 
+/* ── Disk calls for the installer (Phase 32-B, kernel/disk_api.h) ──────
+   SYS_DISK_IO and SYS_DISK_FORMAT work only while no volume is mounted:
+   the FAT driver keeps the FAT and directory sectors it is using in memory
+   and serializes its own disk access under its lock, and raw sectors
+   moving under it would corrupt the volume. With nothing mounted, the two
+   calls take turns through g_disk_busy, so two processes never drive the
+   controller at the same time. */
+static volatile int g_disk_busy = 0;
+
+static int disk_claim(void) {
+    uint32_t f = irq_save();
+    int ok = !g_disk_busy;
+    if (ok) g_disk_busy = 1;
+    irq_restore(f);
+    return ok;
+}
+
+static void disk_release(void) { g_disk_busy = 0; }
+
+static uint32_t sys_disk_info(uint32_t uinfo) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    nos_disk_info_t info;
+    if (copy_from_user(cur, &info, uinfo, sizeof info) < 0) return NOS_ERR(NOS_EFAULT);
+    if (info.size != sizeof info || info.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    const char *name = block_backend_name();
+    uint32_t n = block_sector_count();
+    info.flags = 0;
+    if (name[0] != 'n') info.flags |= NOS_DISK_PRESENT;
+    if (fat16_available()) info.flags |= NOS_DISK_MOUNTED;
+    info.sectors = n;
+    info.volume_start = fat16_available() ? volume_base() : 0;
+    info.fat_type = (uint32_t)fat16_type();
+    int i = 0;
+    for (; i < 7 && name[i]; i++) info.backend[i] = name[i];
+    for (; i < 8; i++) info.backend[i] = 0;
+    return copy_to_user(cur, uinfo, &info, sizeof info) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
+}
+
+static uint8_t g_disk_sec[512];
+
+static uint32_t sys_disk_io(uint32_t ureq) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    nos_disk_io_t req;
+    if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
+    if (req.size != sizeof req || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    if (req.op != NOS_DISK_READ && req.op != NOS_DISK_WRITE) return NOS_ERR(NOS_EINVAL);
+    if (req.count == 0 || req.count > NOS_DISK_IO_MAX) return NOS_ERR(NOS_EINVAL);
+    uint64_t total = block_sector_count();
+    if (block_backend_name()[0] == 'n') return NOS_ERR(NOS_ENODEV);
+    if (req.lba >= total || req.count > total - req.lba) return NOS_ERR(NOS_EINVAL);
+    if (req.buf > 0xFFFFFFFFull) return NOS_ERR(NOS_EFAULT);
+    uaddr_t ubuf = (uaddr_t)req.buf;
+    if (!user_ptr_valid(cur, ubuf, req.count * 512u)) return NOS_ERR(NOS_EFAULT);
+    if (fat16_available()) return NOS_ERR(NOS_EBUSY);
+    if (!disk_claim()) return NOS_ERR(NOS_EBUSY);
+    uint32_t ret = 0;
+    for (uint32_t i = 0; i < req.count && ret == 0; i++) {
+        uint32_t lba = (uint32_t)req.lba + i;
+        uaddr_t u = ubuf + i * 512u;
+        if (req.op == NOS_DISK_READ) {
+            if (block_read_sector(lba, g_disk_sec) < 0) ret = NOS_ERR(NOS_EIO);
+            else if (copy_to_user(cur, u, g_disk_sec, 512) < 0) ret = NOS_ERR(NOS_EFAULT);
+        } else {
+            if (copy_from_user(cur, g_disk_sec, u, 512) < 0) ret = NOS_ERR(NOS_EFAULT);
+            else if (block_write_sector(lba, g_disk_sec) < 0) ret = NOS_ERR(NOS_EIO);
+        }
+    }
+    disk_release();
+    return ret;
+}
+
+static uint32_t sys_disk_format(uint32_t ureq) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    nos_disk_format_t req;
+    if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
+    if (req.size != sizeof req || req.flags != 0 || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    if (block_backend_name()[0] == 'n') return NOS_ERR(NOS_ENODEV);
+    uint64_t total = block_sector_count();
+    if (req.sectors == 0 || req.start >= total || req.sectors > total - req.start)
+        return NOS_ERR(NOS_EINVAL);
+    req.label[11] = 0;
+    if (fat16_available()) return NOS_ERR(NOS_EBUSY);
+    if (!disk_claim()) return NOS_ERR(NOS_EBUSY);
+    int e = fat_format32((uint32_t)req.start, (uint32_t)req.sectors, req.label);
+    if (e == 0 && !fat16_remount()) e = NOS_EIO;
+    disk_release();
+    return e ? NOS_ERR(e) : 0;
+}
+
+/* SYS_BOOT_IMAGE: the installer copies the ramfs image to the new disk; the
+   ramfs cannot hold a copy of itself, so the bytes come from the module the
+   bootloader loaded. */
+static uint32_t sys_boot_image(uint32_t off, uint32_t ubuf, uint32_t len) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    uint32_t size = ramfs_image_size();
+    if (!size) return NOS_ERR(NOS_ENOENT);
+    if (off >= size) return 0;
+    if (len > size - off) len = size - off;
+    if (len > 65536u) len = 65536u;
+    return copy_to_user(cur, ubuf, ramfs_base + off, len) < 0 ? NOS_ERR(NOS_EFAULT) : len;
+}
+
 /* SYS_ICMP_ECHO (Phase 29, R4): SYS_PING with milliseconds in and
    nanoseconds out, a size field (R5) and errno codes. */
 static uint32_t sys_icmp_echo(uint32_t ureq) {
@@ -1336,6 +1445,10 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_CLOCK:        return sys_clock(arg1, arg2);
         case SYS_ICMP_ECHO:    return sys_icmp_echo(arg1);
         case SYS_SEEK:         return sys_seek(arg1, arg2, arg3);
+        case SYS_DISK_INFO:    return sys_disk_info(arg1);
+        case SYS_DISK_IO:      return sys_disk_io(arg1);
+        case SYS_DISK_FORMAT:  return sys_disk_format(arg1);
+        case SYS_BOOT_IMAGE:   return sys_boot_image(arg1, arg2, arg3);
         default:
             /* Serial only: a program must not be able to write to the
                screen through a bad call (docs/compatibility.md, R5). */

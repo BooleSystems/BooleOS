@@ -83,6 +83,18 @@
                                   position (kernel/file_seek.h) → 0, or -EBADF, -EFAULT, -EINVAL
                                   (bad whence, or a position before 0 or past the end), -ESPIPE
                                   (a pipe or the keyboard/screen) (Phase 31) */
+#define SYS_DISK_INFO     46  /* disk_info(info) — fills a nos_disk_info_t (kernel/disk_api.h): disk size,
+                                  backend, mounted volume → 0, or -EINVAL (size/reserved), -EFAULT (Phase 32) */
+#define SYS_DISK_IO       47  /* disk_io(req) — reads or writes req->count whole sectors (nos_disk_io_t)
+                                  → 0, or -EINVAL, -EFAULT, -ENODEV (no disk), -EBUSY (any I/O while a
+                                  volume is mounted: reads too, since AHCI has no lock of its own),
+                                  -EIO (Phase 32) */
+#define SYS_DISK_FORMAT   48  /* disk_format(req) — writes an empty FAT32 volume (nos_disk_format_t) and
+                                  mounts it → 0, or -EINVAL (too small, over 32 GB, past the disk),
+                                  -EFAULT, -ENODEV, -EBUSY (a volume is mounted), -EIO (Phase 32) */
+#define SYS_BOOT_IMAGE    49  /* boot_image(offset, buf, len) — copies bytes of the ramfs image the system
+                                  booted with → bytes copied (0 at the end), or -EFAULT, -ENOENT (no
+                                  ramfs) (Phase 32) */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 

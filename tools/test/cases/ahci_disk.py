@@ -4,7 +4,7 @@ controller and there is no IDE disk, so the kernel has to find the controller
 on the PCI bus, bring up the port and mount FAT16 through it.
 
 1. Boot: the serial log has the `[AHCI] port N: SATA disk, 65536 sectors`
-   line and `[FAT16] Initializing... OK`, and `ls` lists readme.txt.
+   line and `[FAT16] Initializing... OK` (or `[FAT32]`), and `ls` lists readme.txt.
 2. `run selftest` passes every selftest on it (file create, write, read, delete and
    directories all go through the AHCI driver).
 3. Persistence: `mkdir`, `touch`, a clean power-off, and a second boot of the

@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-/* booleos/kernel/fs/fat16.c — FAT16 read/write, subdirectories, over ATA PIO */
+/* booleos/kernel/fs/fat16.c — FAT16 and FAT32 read/write, subdirectories,
+   over the HAL's block device. The file keeps its FAT16 name (and the
+   fat16_* API) from before Phase 32: one implementation serves both types,
+   picked at mount time from the cluster count, so a fix lands in both by
+   construction (docs/filesystem.md, "FAT32"). */
 #include "fat16.h"
 #include "../nos_errno.h"
 #include "../hal.h"
+#include "volume.h"
 #include "../messages.h"
 #include "../memory/heap.h"
 #include "../process.h"
@@ -28,12 +33,33 @@ typedef struct __attribute__((packed)) {
     uint32_t total_sectors_32;
 } bpb_t;
 
+/* FAT32's extended BPB, right after the common part (offset 36). */
+typedef struct __attribute__((packed)) {
+    uint32_t fat_size_32;
+    uint16_t ext_flags;      /* bit 7: only one FAT is active (not supported) */
+    uint16_t fs_version;     /* must be 0 */
+    uint32_t root_cluster;
+    uint16_t fsinfo_sector;
+    uint16_t backup_boot_sector;
+} bpb32_t;
+
+#define FSINFO_LEAD   0x41615252u
+#define FSINFO_STRUC  0x61417272u
+#define FSINFO_TRAIL  0xAA550000u
+#define FSINFO_UNKNOWN 0xFFFFFFFFu
+
+/* The whole FAT is cached in the kernel heap. Above this size the volume is
+   refused instead of eating the heap (a FAT32 volume with 4 KB clusters
+   reaches it at about 16 GB); docs/filesystem.md. */
+#define FAT_CACHE_MAX_BYTES (16u * 1024u * 1024u)
+
 /* ── FAT dir entry (32 bytes) ───────────────────────────────── */
 typedef struct __attribute__((packed)) {
     uint8_t  name[8];
     uint8_t  ext[3];
     uint8_t  attr;
-    uint8_t  reserved[10];
+    uint8_t  reserved[8];
+    uint16_t first_cluster_hi;   /* FAT32: high 16 bits of the first cluster; 0 on FAT16 */
     uint16_t time;
     uint16_t date;
     uint16_t first_cluster;
@@ -53,10 +79,65 @@ static uint32_t g_root_start_lba    = 0;
 static uint32_t g_data_start_lba    = 0;
 static uint32_t g_root_sector_count = 0;
 static uint32_t g_sectors_per_cluster = 0;
-static uint16_t *g_fat              = 0;   /* FAT cached in the heap */
+static void     *g_fat              = 0;   /* FAT cached in the heap: uint16_t or uint32_t entries */
 static uint32_t  g_fat_size_sectors = 0;
-static uint32_t  g_total_clusters   = 0;
+static uint32_t  g_total_clusters   = 0;   /* highest valid cluster number + 1 */
 static uint8_t   g_num_fats         = 0;
+static uint32_t  g_fat_type         = 0;   /* 16 or 32 */
+static uint32_t  g_eoc              = 0;   /* end-of-chain mark written: 0xFFFF / 0x0FFFFFFF */
+static uint32_t  g_root_clus        = 0;   /* FAT32: first cluster of the root directory */
+static uint32_t  g_fsinfo_lba       = 0;   /* FAT32: FSInfo sector, 0 if none */
+static uint32_t  g_free_count       = 0;   /* free clusters, kept current by alloc/free */
+static uint32_t  g_next_free        = 2;   /* where the next allocation starts looking */
+static uint8_t  *g_fat_dirty        = 0;
+static int       g_init_error       = -1;  /* msg id of why the last mount failed, -1 for none */   /* one bit per FAT sector changed since the last flush */
+
+/* FAT entry access. Everything in this file goes through these three, so
+   the 16/32-bit difference lives here only. FAT32 entries are 28 bits: the
+   top 4 are reserved and kept as they are on a write (FAT spec). */
+static uint32_t fat_get(uint32_t c) {
+    if (g_fat_type == 32) return ((uint32_t *)g_fat)[c] & 0x0FFFFFFFu;
+    return ((uint16_t *)g_fat)[c];
+}
+
+static void fat_mark_dirty(uint32_t c) {
+    uint32_t sector = (c * (g_fat_type == 32 ? 4u : 2u)) / 512u;
+    if (g_fat_dirty && sector < g_fat_size_sectors)
+        g_fat_dirty[sector / 8] |= (uint8_t)(1u << (sector % 8));
+}
+
+static void fat_set(uint32_t c, uint32_t v) {
+    if (g_fat_type == 32) {
+        uint32_t *e = &((uint32_t *)g_fat)[c];
+        *e = (*e & 0xF0000000u) | (v & 0x0FFFFFFFu);
+    } else {
+        ((uint16_t *)g_fat)[c] = (uint16_t)v;
+    }
+    fat_mark_dirty(c);
+}
+
+/* An entry value that ends a chain (or is the bad-cluster mark). */
+static int fat_is_end(uint32_t v) {
+    return g_fat_type == 32 ? v >= 0x0FFFFFF7u : v >= 0xFFF7u;
+}
+
+/* A directory entry's first cluster. On FAT32 a directory entry that names
+   the root directory's own cluster is read as 0, the same "root" value the
+   rest of the file uses on both types (a ".." of a child of the root holds 0
+   on disk already, as the spec says). */
+static uint32_t de_first(const fat16_dirent_t *e) {
+    uint32_t c = e->first_cluster;
+    if (g_fat_type == 32) {
+        c |= (uint32_t)e->first_cluster_hi << 16;
+        if (c == g_root_clus) c = 0;
+    }
+    return c;
+}
+
+static void de_set_first(fat16_dirent_t *e, uint32_t cluster) {
+    e->first_cluster    = (uint16_t)(cluster & 0xFFFFu);
+    e->first_cluster_hi = g_fat_type == 32 ? (uint16_t)(cluster >> 16) : 0;
+}
 
 /* ── helpers ────────────────────────────────────────────────── */
 
@@ -132,64 +213,135 @@ static void to_8_3(const char *name, uint8_t out[11]) {
 
 /* ── public API ────────────────────────────────────────────── */
 
+/* Frees what a failed or repeated mount left behind. */
+static void fat_release_cache(void) {
+    if (g_fat)       { kfree(g_fat);       g_fat = 0; }
+    if (g_fat_dirty) { kfree(g_fat_dirty); g_fat_dirty = 0; }
+}
+
 int fat16_init(void) {
     g_ready = 0;
+    g_init_error = -1;
+    fat_release_cache();
 
-    if (block_read_sector(0, sector_buf) < 0) return 0;
+    /* The volume may start inside an MBR partition (volume.h). */
+    uint32_t base = volume_base();
+    if (block_read_sector(base, sector_buf) < 0) return 0;
 
     bpb_t *bpb = (bpb_t *)sector_buf;
+    const bpb32_t *bpb32 = (const bpb32_t *)(sector_buf + 36);
 
     /* minimal sanity check */
     if (bpb->bytes_per_sector != 512) return 0;
-    if (bpb->fat_size_sectors == 0)   return 0;
     if (bpb->num_fats == 0)           return 0;
     if (bpb->sectors_per_cluster == 0) {
         /* would divide by zero in the cluster count below and break every
            cluster -> LBA computation afterward; fail before any state is
-           set. The caller prints "no FAT16 disk" right after this. */
-        console_puts(msg(MSG_FAT16_INVALID_BPB));
+           set. fat16_init_error() names it; kmain prints it before "no FAT16 or FAT32 disk". */
+        g_init_error = MSG_FAT16_INVALID_BPB;
         return 0;
     }
 
-    g_sectors_per_cluster = bpb->sectors_per_cluster;
-    g_num_fats            = bpb->num_fats;
-    g_fat_start_lba       = bpb->reserved_sectors;
-    g_fat_size_sectors    = bpb->fat_size_sectors;
-    g_root_start_lba      = g_fat_start_lba + (uint32_t)bpb->num_fats * bpb->fat_size_sectors;
-    g_root_sector_count   = ((uint32_t)bpb->root_entry_count * 32 + 511) / 512;
-    g_data_start_lba      = g_root_start_lba + g_root_sector_count;
-    {
-        uint32_t total_sec = bpb->total_sectors_16 ? bpb->total_sectors_16
-                                                    : bpb->total_sectors_32;
-        g_total_clusters = (total_sec - g_data_start_lba) / g_sectors_per_cluster + 2;
+    uint32_t fat_size = bpb->fat_size_sectors ? bpb->fat_size_sectors : bpb32->fat_size_32;
+    if (fat_size == 0) return 0;
+    uint32_t total_sec = bpb->total_sectors_16 ? bpb->total_sectors_16 : bpb->total_sectors_32;
+    uint32_t root_sectors = ((uint32_t)bpb->root_entry_count * 32 + 511) / 512;
+    uint32_t meta = (uint32_t)bpb->reserved_sectors + (uint32_t)bpb->num_fats * fat_size + root_sectors;
+    if (total_sec <= meta) return 0;
+    uint32_t data_clusters = (total_sec - meta) / bpb->sectors_per_cluster;
+
+    /* The FAT type comes from the cluster count alone, as the FAT spec says
+       (not from the label or from which size field is set). */
+    if (data_clusters < 4085) {
+        g_init_error = MSG_FAT_UNSUPPORTED_FAT12;
+        return 0;
+    }
+    uint32_t type = data_clusters < 65525 ? 16 : 32;
+    if (type == 32) {
+        if (bpb->root_entry_count != 0 || bpb->fat_size_sectors != 0 ||
+            bpb32->fs_version != 0 || bpb32->root_cluster < 2 ||
+            bpb32->root_cluster >= data_clusters + 2) {
+            g_init_error = MSG_FAT_INVALID_FAT32;
+            return 0;
+        }
+        if (bpb32->ext_flags & 0x80) {
+            /* Only one FAT active: every writer here keeps all copies the
+               same, so mounting this would turn the copies back into
+               mirrors behind the formatter's back. */
+            g_init_error = MSG_FAT_SINGLE_FAT;
+            return 0;
+        }
     }
 
+    uint32_t entry_bytes = type == 32 ? 4 : 2;
+    uint32_t fat_bytes = fat_size * 512;
+    if (fat_bytes > FAT_CACHE_MAX_BYTES) {
+        g_init_error = MSG_FAT_TOO_BIG;
+        return 0;
+    }
+
+    g_fat_type            = type;
+    g_eoc                 = type == 32 ? 0x0FFFFFFFu : 0xFFFFu;
+    g_sectors_per_cluster = bpb->sectors_per_cluster;
+    g_num_fats            = bpb->num_fats;
+    g_fat_start_lba       = base + bpb->reserved_sectors;
+    g_fat_size_sectors    = fat_size;
+    g_root_start_lba      = g_fat_start_lba + (uint32_t)bpb->num_fats * fat_size;
+    g_root_sector_count   = root_sectors;
+    g_data_start_lba      = g_root_start_lba + g_root_sector_count;
+    g_root_clus           = type == 32 ? bpb32->root_cluster : 0;
+    g_fsinfo_lba          = (type == 32 && bpb32->fsinfo_sector != 0 &&
+                             bpb32->fsinfo_sector != 0xFFFF &&
+                             bpb32->fsinfo_sector < bpb->reserved_sectors)
+                            ? base + bpb32->fsinfo_sector : 0;
+    g_total_clusters = data_clusters + 2;
+    if (g_total_clusters > fat_bytes / entry_bytes)   /* a FAT shorter than the volume */
+        g_total_clusters = fat_bytes / entry_bytes;
+
     /* cache the entire FAT in the heap */
-    uint32_t fat_bytes = g_fat_size_sectors * 512;
-    g_fat = (uint16_t *)kmalloc(fat_bytes);
-    if (!g_fat) return 0;
+    g_fat = kmalloc(fat_bytes);
+    g_fat_dirty = (uint8_t *)kmalloc((fat_size + 7) / 8);
+    if (!g_fat || !g_fat_dirty) { fat_release_cache(); return 0; }
+    for (uint32_t i = 0; i < (fat_size + 7) / 8; i++) g_fat_dirty[i] = 0;
 
     uint8_t *dst = (uint8_t *)g_fat;
     for (uint32_t s = 0; s < g_fat_size_sectors; s++) {
         if (block_read_sector(g_fat_start_lba + s, dst + s * 512) < 0) {
-            kfree(g_fat); g_fat = 0;
+            fat_release_cache();
             return 0;
         }
     }
+
+    /* The free count is counted here once (the FSInfo hint may be stale
+       after another system wrote the disk) and kept current afterwards. */
+    g_free_count = 0;
+    g_next_free = 2;
+    for (uint32_t c = 2; c < g_total_clusters; c++)
+        if (fat_get(c) == 0) g_free_count++;
 
     g_ready = 1;
     return 1;
 }
 
+int fat16_remount(void) {
+    if (g_ready) return 0;
+    volume_rescan();
+    return fat16_init();
+}
+
 int fat16_available(void) { return g_ready; }
+
+int fat16_type(void) { return g_ready ? (int)g_fat_type : 0; }
+
+int fat16_init_error(void) { return g_init_error; }
 
 uint32_t fat16_bytes_per_cluster(void) {
     return g_sectors_per_cluster * 512;
 }
 
 uint32_t fat16_next_cluster(uint32_t cluster) {
-    if (!g_fat || cluster < 2) return 0xFFFF;
-    return g_fat[cluster];
+    if (!g_fat || cluster < 2 || cluster >= g_total_clusters) return g_eoc;
+    return fat_get(cluster);
 }
 
 uint32_t fat16_cluster_to_lba(uint32_t cluster) {
@@ -199,15 +351,43 @@ uint32_t fat16_cluster_to_lba(uint32_t cluster) {
 /* ── write helpers (used by dir_insert/fat16_mkdir below, so they must
       come before those) ───────────────────────────────────────────── */
 
+/* FAT32: the FSInfo sector's free count and next-free hint. A hint only
+   (other systems recount when they doubt it), written with the FAT. */
+static int fat_write_fsinfo(void) {
+    if (g_fat_type != 32 || g_fsinfo_lba == 0) return 0;
+    static uint32_t w[128];   /* the sector as 32-bit words (little-endian) */
+    if (block_read_sector(g_fsinfo_lba, w) < 0) return -1;
+    if (w[0] != FSINFO_LEAD || w[121] != FSINFO_STRUC || w[127] != FSINFO_TRAIL)
+        return 0;   /* not a valid FSInfo: leave the sector alone */
+    uint32_t free_now = g_free_count, hint = g_next_free;
+    if (w[122] == free_now && w[123] == hint) return 0;
+    w[122] = free_now;
+    w[123] = hint;
+    return block_write_sector(g_fsinfo_lba, w) < 0 ? -1 : 0;
+}
+
+/* Writes the FAT sectors changed since the last flush to every FAT copy
+   (before Phase 32 every flush wrote the whole FAT: 128 sectors per copy on
+   the 32 MB test disk, thousands on a FAT32 volume). A sector's dirty bit
+   is cleared before it is written, with interrupts off, so a change made
+   while the write blocks marks it again and the next flush writes it. */
 static int fat16_flush_fat(void) {
     uint8_t *src = (uint8_t *)g_fat;
-    for (uint8_t f = 0; f < g_num_fats; f++) {
-        uint32_t base = g_fat_start_lba + (uint32_t)f * g_fat_size_sectors;
-        for (uint32_t s = 0; s < g_fat_size_sectors; s++) {
-            if (block_write_sector(base + s, src + s * 512) < 0) return -1;
+    for (uint32_t s = 0; s < g_fat_size_sectors; s++) {
+        uint32_t flags = irq_save();
+        int dirty = (g_fat_dirty[s / 8] >> (s % 8)) & 1;
+        if (dirty) g_fat_dirty[s / 8] &= (uint8_t)~(1u << (s % 8));
+        irq_restore(flags);
+        if (!dirty) continue;
+        for (uint8_t f = 0; f < g_num_fats; f++) {
+            uint32_t base = g_fat_start_lba + (uint32_t)f * g_fat_size_sectors;
+            if (block_write_sector(base + s, src + s * 512) < 0) {
+                fat_mark_dirty(s * 512 / (g_fat_type == 32 ? 4u : 2u));
+                return -1;
+            }
         }
     }
-    return 0;
+    return fat_write_fsinfo();
 }
 
 /* The FAT cache is shared by every process. Freeing a chain and claiming a
@@ -215,13 +395,19 @@ static int fat16_flush_fat(void) {
    off: a timer tick in the middle could otherwise let another process claim
    a cluster this one is freeing, or both claim the same free cluster. Only
    the in-memory cache is covered; writing it to disk (fat16_flush_fat())
-   blocks on the ATA IRQ and cannot run with interrupts off. */
+   blocks on the disk IRQ and cannot run with interrupts off. */
 static void fat16_free_chain(uint32_t cluster) {
     uint32_t flags = irq_save();
-    while (cluster >= 2 && cluster < 0xFFF8 && cluster < g_total_clusters) {
-        uint32_t next = g_fat[cluster];
-        g_fat[cluster] = 0x0000;
+    uint32_t n = 0;
+    while (cluster >= 2 && !fat_is_end(cluster) && cluster < g_total_clusters &&
+           n < g_total_clusters) {
+        uint32_t next = fat_get(cluster);
+        if (next == 0) break;          /* already free: a broken chain, stop */
+        fat_set(cluster, 0);
+        g_free_count++;
+        if (cluster < g_next_free) g_next_free = cluster;
         cluster = next;
+        n++;
     }
     irq_restore(flags);
 }
@@ -229,30 +415,33 @@ static void fat16_free_chain(uint32_t cluster) {
 /* Number of clusters in the chain starting at `cluster` (0 for none). */
 static uint32_t fat16_chain_length(uint32_t cluster) {
     uint32_t n = 0;
-    while (cluster >= 2 && cluster < 0xFFF8 && cluster < g_total_clusters && n < g_total_clusters) {
+    while (cluster >= 2 && !fat_is_end(cluster) && cluster < g_total_clusters && n < g_total_clusters) {
         n++;
-        cluster = g_fat[cluster];
+        cluster = fat_get(cluster);
     }
     return n;
 }
 
-/* Number of free clusters in the in-memory FAT. */
+/* Number of free clusters (kept current, no scan). */
 static uint32_t fat16_free_cluster_count(void) {
-    uint32_t n = 0;
-    for (uint32_t c = 2; c < g_total_clusters; c++)
-        if (g_fat[c] == 0x0000) n++;
-    return n;
+    return g_free_count;
 }
 
-/* allocates a free cluster, marks it as end-of-chain, returns the cluster or 0 */
+/* allocates a free cluster, marks it as end-of-chain, returns the cluster or 0.
+   The search starts at the next-free hint and wraps around once. */
 static uint32_t fat16_alloc_cluster(void) {
     uint32_t flags = irq_save();
-    for (uint32_t c = 2; c < g_total_clusters; c++) {
-        if (g_fat[c] == 0x0000) {
-            g_fat[c] = 0xFFFF;
+    uint32_t span = g_total_clusters > 2 ? g_total_clusters - 2 : 0;
+    uint32_t c = (g_next_free >= 2 && g_next_free < g_total_clusters) ? g_next_free : 2;
+    for (uint32_t i = 0; i < span; i++) {
+        if (fat_get(c) == 0) {
+            fat_set(c, g_eoc);
+            g_free_count--;
+            g_next_free = c + 1 < g_total_clusters ? c + 1 : 2;
             irq_restore(flags);
             return c;
         }
+        c = c + 1 < g_total_clusters ? c + 1 : 2;
     }
     irq_restore(flags);
     return 0;  /* disk full */
@@ -260,7 +449,9 @@ static uint32_t fat16_alloc_cluster(void) {
 
 /* ── directory iteration (shared between the root and subdirectories) ──
    The root directory is a fixed-size region at a fixed LBA with no
-   cluster chain and no "." / ".." entries. A normal subdirectory is an
+   cluster chain and no "." / ".." entries on FAT16; on FAT32 it is a
+   cluster chain like any directory, still without "." / "..", starting at
+   BPB_RootClus. A normal subdirectory is an
    entry with ATTR_DIRECTORY whose first_cluster starts a regular FAT
    chain, exactly like a file's data — it grows the same way a file's
    chain does. dir_cluster == 0 means "the root"; anything else is a
@@ -278,7 +469,9 @@ typedef struct {
 static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
     it->dir_cluster    = dir_cluster;
     it->root_sector    = 0;
-    it->cluster        = dir_cluster;
+    /* FAT32's root is an ordinary cluster chain starting at BPB_RootClus;
+       only FAT16 has the fixed root region. */
+    it->cluster        = (dir_cluster == 0 && g_fat_type == 32) ? g_root_clus : dir_cluster;
     it->cluster_sector = 0;
 }
 
@@ -288,7 +481,7 @@ static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
    it), 0 when the directory has no more sectors (root: fixed region
    exhausted; subdirectory: end of the FAT chain), -1 on I/O error. */
 static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba) {
-    if (it->dir_cluster == 0) {
+    if (it->dir_cluster == 0 && g_fat_type == 16) {
         if (it->root_sector >= g_root_sector_count) return 0;
         uint32_t lba = g_root_start_lba + it->root_sector;
         if (block_read_sector(lba, buf) < 0) return -1;
@@ -297,10 +490,10 @@ static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba)
         return 1;
     }
 
-    if (it->cluster < 2 || it->cluster >= 0xFFF8) return 0;
+    if (it->cluster < 2 || fat_is_end(it->cluster)) return 0;
     if (it->cluster_sector >= g_sectors_per_cluster) {
         uint32_t next = fat16_next_cluster(it->cluster);
-        if (next < 2 || next >= 0xFFF8) return 0;
+        if (next < 2 || fat_is_end(next)) return 0;
         it->cluster = next;
         it->cluster_sector = 0;
     }
@@ -392,7 +585,8 @@ static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *entry) {
         }
     }
     if (r < 0) return -NOS_EIO;           /* I/O error mid-scan */
-    if (dir_cluster == 0) return -NOS_ENOSPC;  /* root directory full, can't grow */
+    if (dir_cluster == 0 && g_fat_type == 16)
+        return -NOS_ENOSPC;  /* FAT16 root directory full, can't grow (FAT32's can) */
 
     /* subdirectory is full: allocate + zero a new cluster, link it at
        the end of the chain, and write the entry as its first slot. The
@@ -412,8 +606,8 @@ static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *entry) {
     if (block_write_sector(new_lba, dir_buf) < 0) return -NOS_EIO;
 
     uint32_t last_cluster = it.cluster;   /* last cluster visited above */
-    g_fat[last_cluster] = (uint16_t)new_cluster;
-    g_fat[new_cluster]  = 0xFFFF;
+    fat_set(last_cluster, new_cluster);
+    fat_set(new_cluster, g_eoc);
     return fat16_flush_fat() < 0 ? -NOS_EIO : 0;
 }
 
@@ -483,7 +677,7 @@ static int resolve_path(uint32_t cwd_cluster, const char *path,
         int r = dir_lookup(dir, name83, &e, 0, 0);
         if (r != 1) return r;
         if (!(e.attr & ATTR_DIRECTORY)) return 0;
-        dir = e.first_cluster;
+        dir = de_first(&e);
 
         path = path_next_component(path, comp, sizeof(comp));
     }
@@ -510,7 +704,7 @@ static int fat16_resolve_dir_l(uint32_t cwd_cluster, const char *path, uint32_t 
     if (r != 1) return r;
     if (!(e.attr & ATTR_DIRECTORY)) return -2;
 
-    if (out_cluster) *out_cluster = e.first_cluster;
+    if (out_cluster) *out_cluster = de_first(&e);
     return 1;
 }
 
@@ -530,7 +724,7 @@ static int fat16_find_l(uint32_t dir_cluster, const char *path,
     if (r != 1) return r;
     if (e.attr & (ATTR_VOLUME_ID | ATTR_DIRECTORY)) return 0;  /* not a plain file */
 
-    if (first_cluster)      *first_cluster      = e.first_cluster;
+    if (first_cluster)      *first_cluster      = de_first(&e);
     if (size)               *size               = e.size;
     if (out_parent_cluster) *out_parent_cluster = parent;
     return 1;
@@ -615,10 +809,11 @@ static int fat16_create_l(uint32_t dir_cluster, const char *path, uint32_t *out_
     for (int j = 0; j < 8; j++) e.name[j] = name83[j];
     for (int j = 0; j < 3; j++) e.ext[j]  = name83[8 + j];
     e.attr = ATTR_ARCHIVE;
-    for (int j = 0; j < 10; j++) e.reserved[j] = 0;
+    for (int j = 0; j < 8; j++) e.reserved[j] = 0;
+    e.first_cluster_hi = 0;
     e.time = 0;
     e.date = 0;
-    e.first_cluster = 0;
+    de_set_first(&e, 0);
     e.size = 0;
 
     r = dir_insert(parent, &e);
@@ -669,7 +864,7 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     for (int j = 1; j < 8; j++) entries[0].name[j] = ' ';
     for (int j = 0; j < 3; j++) entries[0].ext[j] = ' ';
     entries[0].attr = ATTR_DIRECTORY;
-    entries[0].first_cluster = (uint16_t)new_cluster;
+    de_set_first(&entries[0], new_cluster);
     entries[0].size = 0;
 
     entries[1].name[0] = '.';
@@ -677,7 +872,7 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     for (int j = 2; j < 8; j++) entries[1].name[j] = ' ';
     for (int j = 0; j < 3; j++) entries[1].ext[j] = ' ';
     entries[1].attr = ATTR_DIRECTORY;
-    entries[1].first_cluster = (uint16_t)parent;  /* 0 if parent is root */
+    de_set_first(&entries[1], parent);  /* 0 if parent is root */
     entries[1].size = 0;
 
     if (block_write_sector(new_lba, dir_buf) < 0) return -NOS_EIO;
@@ -686,10 +881,11 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     for (int j = 0; j < 8; j++) e.name[j] = name83[j];
     for (int j = 0; j < 3; j++) e.ext[j]  = name83[8 + j];
     e.attr = ATTR_DIRECTORY;
-    for (int j = 0; j < 10; j++) e.reserved[j] = 0;
+    for (int j = 0; j < 8; j++) e.reserved[j] = 0;
+    e.first_cluster_hi = 0;
     e.time = 0;
     e.date = 0;
-    e.first_cluster = (uint16_t)new_cluster;
+    de_set_first(&e, new_cluster);
     e.size = 0;
 
     r = dir_insert(parent, &e);
@@ -729,7 +925,7 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
        during that loop's blocking disk writes could still clobber it —
        known, tracked as Phase 30's whole-operation FAT16 lock.) */
     fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + index;
-    uint32_t old_first = entry->first_cluster;
+    uint32_t old_first = de_first(entry);
     uint32_t bpc = g_sectors_per_cluster * 512;
     uint32_t needed = (len + bpc - 1) / bpc;
 
@@ -761,8 +957,8 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
         if (c == 0) goto fail;  /* only if another writer took the space meanwhile */
 
         if (prev_cluster == 0) first_new = c;
-        else                   g_fat[prev_cluster] = (uint16_t)c;
-        g_fat[c] = 0xFFFF;     /* provisional end */
+        else                   fat_set(prev_cluster, c);
+        fat_set(c, g_eoc);     /* provisional end */
         prev_cluster = c;
 
         uint32_t clba = fat16_cluster_to_lba(c);
@@ -781,7 +977,7 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
     }
 
     /* update the dir entry: first_cluster and size */
-    entry->first_cluster = (len == 0) ? 0 : (uint16_t)first_new;
+    de_set_first(entry, (len == 0) ? 0 : first_new);
     entry->size          = len;
     if (block_write_sector(lba, dir_buf) < 0) goto fail;
 
@@ -821,7 +1017,7 @@ static int dir_find_child_name(uint32_t parent, uint32_t child, char name[13]) {
             if (e->attr & ATTR_VOLUME_ID)      continue;
             if (!(e->attr & ATTR_DIRECTORY))   continue;
             if (e->name[0] == '.')             continue;
-            if (e->first_cluster != child)     continue;
+            if (de_first(e) != child)     continue;
             dirent_display_name(e, name);
             return 1;
         }
@@ -858,11 +1054,11 @@ static int fat16_get_path_l(uint32_t dir_cluster, char *out, uint32_t out_size) 
     uint32_t cluster = dir_cluster;
     for (uint32_t depth = 0; cluster != 0; depth++) {
         if (depth >= FAT16_PATH_MAX_DEPTH) return -1;
-        if (cluster < 2 || cluster >= 0xFFF8) return -1;
+        if (cluster < 2 || fat_is_end(cluster)) return -1;
 
         fat16_dirent_t up;
         if (dir_lookup(cluster, dotdot83, &up, 0, 0) != 1) return -1;
-        uint32_t parent = up.first_cluster;
+        uint32_t parent = de_first(&up);
 
         char name[13];
         if (dir_find_child_name(parent, cluster, name) != 1) return -1;
@@ -920,7 +1116,7 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     if (dir_lookup(parent_cluster, name83, &existing, 0, 0) != 1) return -1;
     if (existing.attr & ATTR_DIRECTORY) return -1;
 
-    uint32_t first = existing.first_cluster;
+    uint32_t first = de_first(&existing);
     uint32_t size  = existing.size;
 
     if (pos > size) return -1;                 /* no sparse files */
@@ -951,8 +1147,8 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
         cluster = first;
         uint32_t target = pos / bpc;
         for (uint32_t idx = 0; idx < target; idx++) {
-            uint32_t next = g_fat[cluster];
-            if (next < 2 || next >= 0xFFF8) {
+            uint32_t next = fat_get(cluster);
+            if (next < 2 || fat_is_end(next)) {
                 /* chain ends exactly at pos (EOF on a cluster boundary):
                    grow it */
                 next = fat16_alloc_cluster();
@@ -960,7 +1156,7 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
                     if (fat_dirty) fat16_flush_fat();
                     return -1;
                 }
-                g_fat[cluster] = (uint16_t)next;
+                fat_set(cluster, next);
                 fat_dirty = 1;
                 fresh     = 1;
             } else {
@@ -995,11 +1191,11 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
         off     += n;
 
         if (off >= bpc && written < len) {
-            uint32_t next = g_fat[cluster];
-            if (next < 2 || next >= 0xFFF8) {
+            uint32_t next = fat_get(cluster);
+            if (next < 2 || fat_is_end(next)) {
                 next = fat16_alloc_cluster();
                 if (next == 0) break;          /* disk full: keep what we have */
-                g_fat[cluster] = (uint16_t)next;
+                fat_set(cluster, next);
                 fat_dirty = 1;
                 fresh     = 1;
             } else {
@@ -1016,12 +1212,12 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
 
     if (fat_dirty && fat16_flush_fat() < 0) return -1;
 
-    if (new_size != size || first != existing.first_cluster) {
+    if (new_size != size || first != de_first(&existing)) {
         fat16_dirent_t again;
         uint32_t dlba, dindex;
         if (dir_lookup(parent_cluster, name83, &again, &dlba, &dindex) != 1) return -1;
         fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + dindex;
-        entry->first_cluster = (uint16_t)first;
+        de_set_first(entry, first);
         entry->size          = new_size;
         if (block_write_sector(dlba, dir_buf) < 0) return -1;
     }
@@ -1047,7 +1243,7 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
 
     while (cluster_idx < target_idx) {
         uint32_t next = fat16_next_cluster(cluster);
-        if (next >= 0xFFF8) return (int)read;  /* premature end */
+        if (fat_is_end(next)) return (int)read;  /* premature end */
         cluster = next;
         cluster_idx++;
     }
@@ -1055,7 +1251,9 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
     /* offset within the current cluster */
     uint32_t cluster_off = pos % bpc;
 
-    while (read < len && cluster < 0xFFF8) {
+    /* cluster < 2 (a size with no chain) or past the volume: stop, never
+       turn it into an LBA before the data region */
+    while (read < len && cluster >= 2 && cluster < g_total_clusters && !fat_is_end(cluster)) {
         uint32_t lba = fat16_cluster_to_lba(cluster);
 
         /* sector within the cluster that contains cluster_off */
@@ -1129,7 +1327,7 @@ static int find_entry(uint32_t dir_cluster, const char *path, uint32_t *parent,
    reused), never a live entry pointing at clusters marked free. */
 static int delete_entry(uint32_t parent, const uint8_t name83[11], const fat16_dirent_t *found,
                         uint32_t lba, uint32_t idx, int is_dir, fat16_busy_fn busy) {
-    uint32_t first = found->first_cluster;
+    uint32_t first = de_first(found);
 
     if (busy) {
         uint32_t flags = irq_save();
@@ -1196,9 +1394,9 @@ static int fat16_rmdir_l(uint32_t dir_cluster, const char *path, fat16_busy_fn b
     int r = find_entry(dir_cluster, path, &parent, name83, &e, &lba, &idx);
     if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
     if (!(e.attr & ATTR_DIRECTORY)) return -NOS_ENOTDIR;   /* unlink, not rmdir */
-    if (e.first_cluster < 2) return -NOS_EINVAL;           /* a subdirectory always has a cluster */
+    if (de_first(&e) < 2) return -NOS_EINVAL;           /* a subdirectory always has a cluster */
 
-    r = dir_is_empty(e.first_cluster);
+    r = dir_is_empty(de_first(&e));
     if (r < 0) return -NOS_EIO;
     if (r == 0) return -NOS_ENOTEMPTY;
 

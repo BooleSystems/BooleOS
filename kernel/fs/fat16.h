@@ -8,6 +8,11 @@
    Returns 1 if a disk is present and FAT16 is valid, 0 otherwise. */
 int fat16_init(void);
 
+/* Looks for the volume again (volume_rescan()) and mounts it: after the
+   installer wrote a partition table and formatted it (Phase 32-B). Only
+   while nothing is mounted. Returns what fat16_init() returns. */
+int fat16_remount(void);
+
 /* Looks up a file by path (case-insensitive 8.3 components, "/"-separated,
    e.g. "docs/notes.txt"). dir_cluster is the base directory a relative
    path (one that doesn't start with "/") is resolved against — 0 means
@@ -30,7 +35,8 @@ int fat16_find(uint32_t dir_cluster, const char *path,
 int fat16_read_at(uint32_t first_cluster, uint32_t pos,
                   char *buf, uint32_t len, uint32_t file_size);
 
-/* Returns the next cluster in the chain (>= 0xFFF8 = end). */
+/* Returns the next cluster in the chain: an end-of-chain value (0xFFF7 and
+   up on FAT16, 0x0FFFFFF7 and up on FAT32) ends it. */
 uint32_t fat16_next_cluster(uint32_t cluster);
 
 /* Size of a cluster in bytes. */
@@ -38,6 +44,11 @@ uint32_t fat16_bytes_per_cluster(void);
 
 /* 1 if the driver initialized successfully. */
 int fat16_available(void);
+/* 16 or 32 once mounted (Phase 32), 0 if no volume is mounted. */
+int fat16_type(void);
+/* The msg() id of why the last fat16_init() failed, -1 if it did not fail
+   for a reason it can name (no disk, a read error). */
+int fat16_init_error(void);
 
 /* Creates an empty entry (size=0) for path, if it doesn't exist yet, in
    the directory it names (same dir_cluster/path convention as

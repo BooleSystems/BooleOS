@@ -18,9 +18,9 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.31.0"
-#define BOOLEOS_PHASE        "31"
-#define BOOLEOS_PHASE_DESC   "General polish"
+#define BOOLEOS_VERSION      "0.32.0"
+#define BOOLEOS_PHASE        "32"
+#define BOOLEOS_PHASE_DESC   "FAT32 and an installer"
 
 // Composed strings so callers don't have to concatenate these by hand.
 #define BOOLEOS_BANNER       "BooleOS v" BOOLEOS_VERSION " - Phase " BOOLEOS_PHASE ": " BOOLEOS_PHASE_DESC

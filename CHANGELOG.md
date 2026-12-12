@@ -22,6 +22,27 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.32.0] - 2026-12-12 - Phase 32: FAT32 and an installer
+
+The FAT driver reads and writes FAT32 next to FAT16, finds its volume inside an MBR partition, and an installer puts BooleOS on a blank disk that then boots alone, with GRUB and no ISO.
+
+### Added
+- **FAT32 (Phase 32-A, `docs/filesystem.md`).** The FAT driver (`kernel/fs/fat16.c`, name kept) mounts FAT16 and FAT32, picked from the cluster count as the FAT spec says: 28-bit FAT entries, the root directory as a cluster chain that grows when it is full, the high half of the first cluster in directory entries, the FSInfo free count and next-free hint kept up to date, and only the FAT sectors that changed written back (before, every flush wrote the whole FAT to every copy). On FAT32 the boot config sector moves to sector 2, because sector 1 is FSInfo. `tools/make_disk.sh` makes a 64 MB FAT32 disk and a 3 GB sparse one; new case `fat32` runs the selftest on FAT32, grows the root, checks the image with `fsck.vfat` and mounts the 3 GB volume. FAT16 disks work as before.
+- **Partitioned disks (Phase 32-B, first step).** `kernel/fs/volume.c` finds the FAT volume: at sector 0 as before (a "superfloppy"), or, when sector 0 is an MBR, in the first FAT partition of its table (types 0x04, 0x06, 0x0E, 0x0B, 0x0C) whose first sector is a FAT boot sector. The FAT driver, the boot config sector and the Safe Mode disk screen count from that start. `tools/make_disk.sh` makes a `fat32-mbr` disk (one FAT32 partition at sector 2048, as the installer will make), and the `fat32` case boots it on AHCI, checks the file it writes with mtools and `fsck.vfat`, and checks that the MBR and the gap before the partition are left alone.
+- **The installer (Phase 32-B, `docs/install.md`).** `run install` on the ISO puts BooleOS on a blank disk: GRUB's `boot.img` in the MBR with one active FAT32 partition from sector 2048, GRUB's `core.img` (made at build time by `grub-mkimage`) in the gap before it, then the kernel, the ramfs image and the GRUB menu on the new volume; the disk then boots alone, with no ISO. It refuses a disk with a mounted volume or with data in sector 0 (`--force` erases the second kind). New system calls 46 to 49 (`SYS_DISK_INFO`, `SYS_DISK_IO`, `SYS_DISK_FORMAT`, `SYS_BOOT_IMAGE`) with libnos wrappers and 64-bit structures in `kernel/disk_api.h`; the kernel formats FAT32 itself (`kernel/fs/fat_format.c`). New case `installer`: installs to a blank AHCI disk, checks it with `fsck.vfat` and mtools, boots it with no CD and runs the selftest there. Selftest at 49 tests: the new one checks `disk_info` and that raw I/O and a format are refused while the volume is mounted.
+- `tools/compat/0.32/`: the `abicheck` of this release, run by the `compat` case on every later kernel.
+
+### Changed
+- `kernel/version.h` is `0.32.0`, phase 32. The program ABI in `kernel/abi_note.h` is 0.32, for system calls 46 to 49.
+- `tools/prev/` holds the v0.31.0 snapshot (kernel and ramfs built from the `v0.31.0` tree in a clean worktree), so the GRUB "previous release" entry of 0.32.0 is v0.31.0.
+- The kernel and `user/` Makefiles track header dependencies (`-MMD -MP`): changing a header such as `kernel/abi_note.h` now rebuilds every object that includes it. Before, an incremental build kept stale objects (a kernel still on the old ABI with programs on the new one refused to start the shell); `make test` and `make test-stable` were not affected, since they build from scratch.
+- The SDK is called Anode (`docs/sdk.md`, `README.md`); `ROADMAP.md` plans its move to a repository of its own after 1.0, as a package with the cross-compiler, libnos and Balun.
+- `ROADMAP.md`: new Phase 35 between the DOOM port and 1.0: a full review of every system call and structure before the ABI is frozen (rules R1 to R13, errors, flags, sizes, 64-bit readiness, naming, documentation), fixing what DOOM showed, the freeze with the 1.0 `compat` programs as the suite every 1.x passes, a guide to writing apps, and a release candidate (`v1.0.0-rc.N`) that the owner tests with DOOM before `v1.0.0` is tagged. `docs/compatibility.md` follows.
+- `ROADMAP.md`: new sub-phase 34-A0, the C library the DOOM engine needs (stdio on files, string, ctype, stdlib, `malloc` over the 34-B reservation, a sleep), with the list taken from the engine source; the engine base is doomgeneric; the line that said the engine needs no `malloc` is corrected.
+
+### Fixed
+- Selftest 47 (start state) read EFLAGS with `__builtin_ia32_readeflags_u32()`, which some GCC 13 builds (Ubuntu 24.04's GCC 13.3 at `-O2`, found by Balun's thread) compile into a `pop` to an `esp`-relative slot 4 bytes away from where the test then reads it, so the test failed on a correct kernel. It now calls the new libnos helper `nos_debug_flags()`, whose machine code is in `user/lib/arch/<arch>/nos_arch.h` and returns the value in a register. The i686-elf GCC 13.2 that builds releases was not affected.
+
 ## [0.31.0] - 2026-12-12 - Phase 31: General polish
 
 Programs can use floating point, start in a known state with their arguments, and seek in a file, which the DOOM port needs. The shell gets the file commands it was missing and clearer errors, a PS/2 mouse works next to the USB one, and `exec()` no longer loses track of a program that ends at once.

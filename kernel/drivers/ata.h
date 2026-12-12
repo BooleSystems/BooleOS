@@ -12,6 +12,9 @@ int  ata_init(void);
 int  ata_read_sector (uint32_t lba, void *buf);
 int  ata_write_sector(uint32_t lba, const void *buf);
 
+/* Sectors on the disk (IDENTIFY words 60-61, LBA28) or 0 if none (Phase 32-B). */
+uint32_t ata_sector_count(void);
+
 /* Polling-only, interrupt-independent sector I/O for the CRASH path
    (crashdump.c): they touch no lock, no scheduler, no IRQ machinery and no heap,
    and every wait is bounded by a spin count, so they work inside an exception

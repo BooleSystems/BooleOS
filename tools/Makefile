@@ -87,6 +87,8 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/net/icmp.c \
             $(ROOT)/kernel/net/arp.c \
             $(ROOT)/kernel/fs/fat16.c \
+            $(ROOT)/kernel/fs/volume.c \
+            $(ROOT)/kernel/fs/fat_format.c \
             $(ROOT)/kernel/fs/vfs.c
 
 ASM_OBJS = $(patsubst $(ROOT)/%.asm, $(BUILD)/%.o, $(ASM_SRCS))
@@ -105,6 +107,7 @@ CAT_ELF      = $(BUILD)/user/cat.elf
 INPUTMON_ELF = $(BUILD)/user/inputmon.elf
 RASTER_ELF = $(BUILD)/user/raster.elf
 BIGMEM_ELF   = $(BUILD)/user/bigmem.elf
+INSTALL_ELF  = $(BUILD)/user/install.elf
 RAMFS_IMG    = $(BUILD)/ramfs.img
 DISK_IMG     = $(BUILD)/disk.img
 GRUB_CFG_IN  = $(ROOT)/tools/grub.cfg.in
@@ -118,6 +121,19 @@ PREV_RAMFS        = $(PREV_DIR)/ramfs.img
 PREV_VERSION_FILE = $(PREV_DIR)/VERSION
 VERSION_STR       = $(shell sed -n 's/^\#define BOOLEOS_VERSION *"\(.*\)"/\1/p' $(VERSION_H))
 GRUB_CFG     = $(BUILD)/grub.cfg
+
+# The installer's payload (Phase 32-B, docs/install.md), put in the ramfs:
+# GRUB's MBR boot code, GRUB's core image for a disk whose first partition
+# is FAT (prefix (hd0,msdos1)/boot/grub, with every module the menu needs
+# built in, since the disk has no module directory), and the disk's menu,
+# which is the ISO's without the previous-release entry (the snapshot is
+# not installed). Fedora names the tool grub2-mkimage, Debian grub-mkimage.
+GRUB_MKIMAGE      ?= $(shell command -v grub2-mkimage 2>/dev/null || command -v grub-mkimage 2>/dev/null)
+GRUB_PC_DIR       ?= $(firstword $(wildcard /usr/lib/grub/i386-pc /usr/lib/grub2/i386-pc /usr/share/grub2/i386-pc))
+GRUB_CORE_MODULES  = biosdisk part_msdos fat normal multiboot2 all_video boot
+INSTALL_BOOT_IMG   = $(BUILD)/install-boot.img
+INSTALL_CORE_IMG   = $(BUILD)/install-core.img
+INSTALL_GRUB_CFG   = $(BUILD)/install-grub.cfg
 VERSION_H    = $(ROOT)/kernel/version.h
 
 QEMU_FLAGS = -boot d \
@@ -162,7 +178,12 @@ $(BUILD)/%.o: $(ROOT)/%.asm
 $(BUILD)/%.o: $(ROOT)/%.c
 	@echo "  CC   $<"
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# Header dependencies (0.32): -MMD writes a .d file next to each object with
+# the headers it included, so changing a header (kernel/abi_note.h, say)
+# rebuilds every object that uses it instead of leaving a stale one behind.
+-include $(C_OBJS:.o=.d)
 
 $(KERNEL_ELF): $(ALL_OBJS)
 	@echo "  LD   $@"
@@ -175,13 +196,29 @@ $(KERNEL_ELF): $(ALL_OBJS)
 # prerequisite (after the |) on purpose: it always runs first, but being phony it
 # does not make the .elf files look "changed" — what triggers a ramfs/ISO rebuild
 # is still an .elf that user/ actually rewrote.
-USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF)
+USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF)
 $(USER_ELFS): | user
 	@true
 
-$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(ROOT)/user/raster.apps
+$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(KERNEL_ELF) $(INSTALL_BOOT_IMG) $(INSTALL_CORE_IMG) $(INSTALL_GRUB_CFG) $(ROOT)/user/raster.apps
 	@echo "  RAMFS $@"
-	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps
+	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps install=$(INSTALL_ELF) install-kernel=$(KERNEL_ELF) install-boot.img=$(INSTALL_BOOT_IMG) install-core.img=$(INSTALL_CORE_IMG) install-grub.cfg=$(INSTALL_GRUB_CFG)
+
+$(INSTALL_BOOT_IMG):
+	@echo "  GRUB $@"
+	@mkdir -p $(BUILD)
+	@if [ ! -f "$(GRUB_PC_DIR)/boot.img" ]; then echo "GRUB's i386-pc boot.img not found (GRUB_PC_DIR=$(GRUB_PC_DIR))" >&2; exit 1; fi
+	cp $(GRUB_PC_DIR)/boot.img $@
+
+$(INSTALL_CORE_IMG):
+	@echo "  GRUB $@"
+	@mkdir -p $(BUILD)
+	@if [ -z "$(GRUB_MKIMAGE)" ]; then echo "grub-mkimage (grub2-mkimage) not found" >&2; exit 1; fi
+	$(GRUB_MKIMAGE) -O i386-pc -d $(GRUB_PC_DIR) -p '(hd0,msdos1)/boot/grub' -o $@ $(GRUB_CORE_MODULES)
+
+$(INSTALL_GRUB_CFG): $(GRUB_CFG)
+	@echo "  GEN  $@"
+	@sed -e '/^menuentry .*(previous release)/,/^}/d' $(GRUB_CFG) > $@
 
 # Generates the GRUB menu config from the template, substituting the
 # version straight out of kernel/version.h — the single source of

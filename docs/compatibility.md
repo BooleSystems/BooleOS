@@ -161,8 +161,12 @@ fixed `USER_HZ` value. BooleOS should not expose its tick rate at all.
 through a pointer, from a 64-bit tick count that does not wrap, and
 `SYS_ICMP_ECHO` takes its timeout in milliseconds and gives the round trip in
 nanoseconds. `SYS_UPTIME` and `SYS_PING` are obsolete. The realtime clock id
-exists and returns `-ENODEV` until there is an RTC driver. Sizes and offsets
-come with `lseek` (Phase 31) and FAT32 (Phase 32).
+exists and returns `-ENODEV` until there is an RTC driver.
+
+*Done in 0.31 and 0.32:* `SYS_SEEK` takes and returns the position as an
+`int64_t` through a pointer, and the disk calls of 0.32 carry sector numbers
+and sizes as `uint64_t` in their structures. Inside the kernel, block sector
+numbers are still 32-bit (2 TB); that can widen without an ABI change.
 
 ### R5. Reject what is not known
 
@@ -486,17 +490,27 @@ with a bug must not take down a new system.
 of R11, FPU state saving.
 
 **Phase 32 (FAT32 and installer).** 64-bit sizes and LBAs in every call and
-structure that touches the disk.
+structure that touches the disk. Done for the installer's calls in 0.32:
+`SYS_DISK_INFO`, `SYS_DISK_IO` and `SYS_DISK_FORMAT` take structures that start
+with their own size, carry sector numbers, sizes and the buffer address as
+`uint64_t`, and have a reserved field that must be zero (R1, R4, R8).
 
 **Phase 33 (tests outside QEMU).** Run the `compat` programs on Bochs and
 VirtualBox too. Emulators differ in exactly the undefined corners (start
 registers, FPU state, timing) that programs end up depending on.
 
-**Phase 34 (DOOM, 1.0).** DOOM is the model of a portable program: no assembly,
+**Phase 34 (DOOM).** DOOM is the model of a portable program: no assembly,
 all platform code in its `i_*` files, those written only against libnos. Use an
 engine base that already builds as 64-bit on a normal host, and add DOOM to the
 second-architecture CI build (R9). If it builds there without changes, the
 rules work.
+
+**Phase 35 (review and freeze, 1.0).** Before anything is frozen, every
+system call and structure is checked against R1 to R13, its errors, flags,
+reserved fields, sizes, 64-bit readiness, naming and documentation, and what
+the check finds is fixed. Then the ABI is frozen, the `compat` programs of the
+release candidate become the suite every 1.x passes, and R10 becomes required.
+The owner tests the release candidate with DOOM before `v1.0.0` is tagged.
 
 **Before the freeze, minimal x86-64 boot** (already in ROADMAP): when it boots,
 run the portable selftests on it, not only the boot banner.
@@ -532,7 +546,7 @@ run the portable selftests on it, not only the boot banner.
 
 ## Where each rule stands
 
-As of 0.31.0. A phase named here is where the rule is applied; the ROADMAP
+As of 0.32.0. A phase named here is where the rule is applied; the ROADMAP
 entry of that phase points back to this file.
 
 | Rule | State | What is left, and where |
@@ -540,7 +554,7 @@ entry of that phase points back to this file.
 | R1 libnos only | enforced (`source_rules`) | nothing |
 | R2 fixed layouts | enforced (`ABI_SIZE`/`ABI_OFFSET`) | every new shared structure |
 | R3 64-bit pointers in structures | no structure holds a pointer today | Phase 29, when one does |
-| R4 64-bit time and sizes | done for time in 0.29: `SYS_CLOCK` and `SYS_ICMP_ECHO` in nanoseconds; `SYS_UPTIME`, `SYS_PING` obsolete | Phase 31 `lseek`; Phase 32 disk sizes; 1.0 removes the obsolete calls |
+| R4 64-bit time and sizes | time in 0.29 (`SYS_CLOCK`, `SYS_ICMP_ECHO` in nanoseconds; `SYS_UPTIME`, `SYS_PING` obsolete); file positions in 0.31 (`SYS_SEEK`, `int64_t`); disk sectors and sizes in 0.32 (calls 46 to 48, `uint64_t`) | a call that returns a file's size, when one is added (64-bit from the start); 1.0 removes the obsolete calls |
 | R5 unknown means error | numbers, every flag, mode, color and clock id (0.29), `fb_rect_t.reserved`, size field in `nos_echo_t` | every new call (`CLAUDE.md`) |
 | R6 error codes | done in 0.29: `nos_errno.h`, every call but the two obsolete ones | frozen at 1.0 |
 | R7 assembly in `arch/` | enforced (`source_rules`) | `crt0`, when there is one |

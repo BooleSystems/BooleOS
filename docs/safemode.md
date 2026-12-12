@@ -11,7 +11,7 @@ Before this, an unhandled CPU exception ended in a red screen and a `hlt` loop: 
 ### The flow
 
 1. **`exception_handler()`** (`arch/x86/idt.c`) runs with interrupts off (exception gates are interrupt gates; it also executes `cli`). First it calls `crash_begin()`: if a crash is *already* being handled — a second exception while saving or printing — it skips the dump and goes straight to the reset, so a fault during the dump cannot loop.
-2. **`crash_save()`** (`kernel/crashdump.c`) runs **first**, before any output: it saves the record into the boot configuration sector (LBA 1, the same sector as `boot_fail_count`).
+2. **`crash_save()`** (`kernel/crashdump.c`) runs **first**, before any output: it saves the record into the boot configuration sector (LBA 1 on FAT16, LBA 2 on FAT32: the same sector as `boot_fail_count`).
 3. The red screen is printed as before (also mirrored to serial), with "Crash information saved. Restarting into Safe Mode...".
 4. A 3-second pause (raw PIT polling) keeps the screen readable, then **`crash_reset()`**.
 5. On the next boot `kmain` sees `crash_pending=1` and goes straight to Safe Mode (reason *crash*, whatever the failure counter says).
@@ -139,11 +139,12 @@ The temporary `[BOOTCFG]` serial dump was removed from `kmain`; nothing extra is
 
 ### The config sector (`kernel/bootcfg.h/.c`)
 
-A tiny `key=value` store in **one raw sector, LBA 1**, outside the filesystem, accessed only through the HAL's `block_read_sector()`/`block_write_sector()`. It does not use FAT16, the VFS or the heap, so it works when those are broken. One sector also makes a write atomic (it lands whole or not at all); if the config ever outgrows a sector, that is the signal to solve atomic writes properly.
+A tiny `key=value` store in **one raw sector, LBA 1** (LBA 2 on a FAT32 disk, Phase 32), outside the filesystem, accessed only through the HAL's `block_read_sector()`/`block_write_sector()`. It does not use FAT16, the VFS or the heap, so it works when those are broken. One sector also makes a write atomic (it lands whole or not at all); if the config ever outgrows a sector, that is the signal to solve atomic writes properly.
 
 - **Format** (text, NUL-padded to 512 bytes): the magic line `# booleos-config v1`, then `key=value` lines (`boot_fail_count=0`). Keys are `[a-z0-9_]{1,31}`; values cannot contain a newline. A sector that does not start with the magic line — a never-written disk, garbage, corruption — is read as an **empty config** (every get returns its default), never as an error; the terminator is forced so an unterminated sector can't be over-read.
 - **API:** `bootcfg_read()` (1 valid / 0 empty-or-invalid / -1 unavailable), `bootcfg_write()`, `bootcfg_get_u32(key, default)`, `bootcfg_get()`, `bootcfg_set()`, `bootcfg_set_u32()`, `bootcfg_is_available()`. `set` only changes memory; nothing reaches the disk until `bootcfg_write()`. A `set` that would not fit in the sector fails and leaves the config untouched.
 - **Availability guard:** LBA 1 is used only if the disk's boot sector (LBA 0, bytes/sector at offset 11, reserved sectors at offset 14) says the FAT16 reserved region is at least 2 sectors, i.e. sector 1 belongs to no filesystem structure. Otherwise the store is *unavailable*: gets return defaults and writes fail, so a foreign or unformatted disk is never written to.
+- **FAT32 (Phase 32):** sector 1 is FSInfo there. The store uses sector 2 when it is reserved, is neither FSInfo nor the backup boot sector or the one after it, and is all zero or already a config; otherwise it is unavailable (some formatters keep boot code in sector 2). `bootcfg_lba()` returns the sector in use, and the Safe Mode disk screen prints it (docs/filesystem.md, "FAT32").
 - **Why LBA 1 works on existing disks:** FAT16's first FAT starts at LBA `reserved_sectors` (`fat16.c`: `g_fat_start_lba = bpb->reserved_sectors`). The disks made before this pass have 4 reserved sectors (the `mkfs.vfat` default here) and sector 1 is zero on them, so no disk needs to be recreated. `tools/make_disk.sh` now passes `-R 8` explicitly (the default varies by dosfstools version); `fsck.vfat` accepts the result.
 - **Known caveat:** if a disk ever becomes a GRUB boot disk, GRUB's embedded core image lives right after the MBR and would collide with LBA 1. Boot is by ISO today.
 
@@ -168,7 +169,7 @@ The kernel used to ignore the Multiboot2 command line (the `debug` word of the "
 ## Files
 
 ```
-kernel/bootcfg.h/.c     config sector (LBA 1), BOOTCFG_FAIL_THRESHOLD
+kernel/bootcfg.h/.c     config sector (LBA 1, or 2 on FAT32), BOOTCFG_FAIL_THRESHOLD
 kernel/safemode.h/.c    Safe Mode (tier-1 TUI; menu item 5 initializes tier 2 on demand, item 6 shows the last crash)
 kernel/crashdump.h/.c   the crash path: save the record, reset; load/acknowledge/clear on the boot side
 kernel/safeshell.h/.c   Safe Mode restricted shell (tier 2)

@@ -31,7 +31,7 @@ def run(ctx):
             raise TestFailure("missing boot line: 'Kernel ready in N ms'")
         ctx.note("kernel ready in %s ms (guest timer); host wall time to the prompt %.1f s"
                  % (m.group(1), wall))
-        if "[FAT16] Initializing... OK" not in log:
+        if not re.search(r"\[FAT(16|32)\] Initializing\.\.\. OK", log):
             ctx.note("this boot found no disk (known intermittent, see boot_flake)")
         bad = [l for l in log.splitlines() if "ERROR" in l or "PANIC" in l]
         if bad:

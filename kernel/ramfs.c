@@ -57,3 +57,5 @@ int ramfs_find(const char *name, uint32_t *out_offset, uint32_t *out_size) {
 
     return 0;
 }
+
+uint32_t ramfs_image_size(void) { return ramfs_base ? ramfs_size : 0; }
