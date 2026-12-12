@@ -9,6 +9,7 @@
 #include "arch/context.h"
 #include "memory/heap.h"
 #include "drivers/ata.h"
+#include "drivers/vga.h"
 #include <stdint.h>
 
 static process_t process_table[PROCESS_MAX];
@@ -264,6 +265,11 @@ void process_set_current(process_t *process) {
 }
 
 void process_exit(process_t *process) {
+    /* A program that took the screen (SYS_FB_TAKE) gives it back when it
+       exits, however it exits, so the console is drawn again. */
+    if (process && vga_fb_owner() == (int)process->pid)
+        vga_fb_release((int)process->pid);
+
     /* Frees the whole address space right here (Phase 23-B): the process's
        reference to each user page (a page still shared copy-on-write with
        another process stays allocated), its page tables and its directory,

@@ -17,6 +17,7 @@ usable FAT16 disk" and fails the case."""
 from qemu_driver import Vm, TestFailure
 
 ORDER = 70
+COST = 10   # seconds on CI, for run.py --shard
 
 MENU = r"Select an option \(1-6\):"
 KEY_WAIT = 10   # seconds for a screen to answer a key

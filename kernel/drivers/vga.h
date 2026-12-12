@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/drivers/vga.h
-// VGA text mode 80x25 driver — public interface
+// The 80x25 console (VGA text mode or framebuffer) — public interface
 
 #ifndef VGA_H
 #define VGA_H
@@ -55,5 +55,24 @@ void vga_puthex(uint32_t value);
 
 // Prints an integer in decimal
 void vga_putdec(uint32_t value);
+
+// ── Framebuffer console (Phase 28-A, docs/graphics.md) ──
+
+// 1 when the console is drawn on a framebuffer (Cathode), 0 in text mode.
+int  vga_framebuffer_mode(void);
+int  vga_font_scale(void);    // how many screen pixels per font pixel (framebuffer only)
+
+// Draws the whole console again from its cells.
+void vga_repaint(void);
+
+// A program takes the screen (SYS_FB_TAKE): the console keeps its cells but
+// stops drawing until vga_fb_release() with the same pid, which draws it
+// again. 0 on success, -1 in text mode or when another pid has it.
+int  vga_fb_take(int pid);
+void vga_fb_release(int pid);
+int  vga_fb_owner(void);   // 0 when the console has the screen
+// Takes the screen back from whatever program has it and draws the console
+// again (the crash path: the error must be on screen, not under a picture).
+void vga_fb_reclaim(void);
 
 #endif // VGA_H

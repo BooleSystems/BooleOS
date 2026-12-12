@@ -12,6 +12,7 @@
 #define INPUT_EVENT_H
 
 #include <stdint.h>
+#include "abi.h"
 
 /* 16 bytes, no implicit padding. */
 typedef struct {
@@ -22,6 +23,13 @@ typedef struct {
     uint32_t device_id;  /* which device sent it: 1 = PS/2 keyboard, USB from 16 up */
     uint32_t modifiers;  /* INPUT_MOD_* held when the event happened */
 } input_event_t;
+ABI_SIZE(input_event_t, 16);
+ABI_OFFSET(input_event_t, type, 0);
+ABI_OFFSET(input_event_t, code, 2);
+ABI_OFFSET(input_event_t, dx, 4);
+ABI_OFFSET(input_event_t, dy, 6);
+ABI_OFFSET(input_event_t, device_id, 8);
+ABI_OFFSET(input_event_t, modifiers, 12);
 
 #define INPUT_EV_KEY_DOWN    1
 #define INPUT_EV_KEY_UP      2

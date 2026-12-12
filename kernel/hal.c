@@ -20,6 +20,7 @@ void console_put_hex(uint32_t value)     { vga_puthex(value); }
 void console_put_dec(uint32_t value)     { vga_putdec(value); }
 void console_clear(void)                 { vga_clear(); }
 void console_set_cursor(uint8_t col, uint8_t row) { vga_set_cursor(col, row); }
+void console_reclaim_screen(void)        { vga_fb_reclaim(); }
 
 void console_set_color(console_color_t fg, console_color_t bg) {
     vga_set_color((vga_color_t)fg, (vga_color_t)bg);

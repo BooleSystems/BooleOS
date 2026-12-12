@@ -21,6 +21,7 @@ import re
 from qemu_driver import booted_vm, BUILD, TestFailure
 
 ORDER = 3
+COST = 50   # seconds on CI, for run.py --shard
 LOOPS = 3
 CYCLES = 20
 RESULT_RE = r"bigprog: (OK|FAIL)[^\n]*"

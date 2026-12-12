@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
+# booleos/user/raster.apps - the system programs Raster shows, in order.
+# Packed into the ramfs as raster.apps. Programs added by the user go in
+# /apps.txt on the disk instead, same format (docs/graphics.md):
+#   program|label|description
+# label is cut at 12 characters, description at 38; a missing label is the
+# program name. Raster adds the exit tile itself, always last.
+edit|edit|text editor
+inputmon|inputmon|keyboard and mouse events
+selftest|selftest|regression tests
+forktest|forktest|fork() demo
+shell|shell|a second shell

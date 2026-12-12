@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/syscall.c
 #include "syscall.h"
+#include "fb_info.h"
+#include "drivers/cathode.h"
+#include "drivers/vga.h"
 #include "process.h"
 #include "scheduler.h"
 #include "timer.h"
@@ -20,6 +23,7 @@
 #include "net/icmp.h"
 #include "drivers/xhci.h"
 #include "input.h"
+#include "serial.h"
 #include "arch/cpu.h"
 #include "arch/context.h"
 #include <stdint.h>
@@ -995,6 +999,9 @@ static uint32_t sys_pageref(uint32_t uaddr) {
 static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     process_t *cur = process_current();
     if (!cur || !user_ptr_valid(cur, uev, sizeof(input_event_t))) return (uint32_t)-1;
+    /* Unknown bits fail, so they can be given a meaning later
+       (docs/compatibility.md, R5). */
+    if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return (uint32_t)-1;
     if (flags & INPUT_EV_FLUSH) input_flush_events();
     input_event_t ev;
     while (!input_read_event(&ev)) {
@@ -1004,6 +1011,87 @@ static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     input_flush_text();
     if (copy_to_user(cur, uev, &ev, sizeof ev) < 0) return (uint32_t)-1;
     return 1;
+}
+
+static void serial_puts_s(const char *t) { while (*t) serial_putchar(*t++); }
+
+static void serial_put_dec_s(uint32_t v) {
+    char b[11];
+    int n = 0;
+    do { b[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n) serial_putchar(b[--n]);
+}
+
+static void serial_log_unknown_syscall(uint32_t num) {
+    process_t *cur = process_current();
+    serial_puts_s(msg(MSG_SYS_UNKNOWN_SYSCALL));
+    serial_put_dec_s(num);
+    serial_puts_s(" (pid ");
+    serial_put_dec_s(cur ? (uint32_t)cur->pid : 0);
+    serial_puts_s(")\n");
+}
+
+/* ── Framebuffer (Phase 28-B, docs/graphics.md) ─────────────────── */
+
+static uint32_t sys_fb_info(uint32_t uinfo) {
+    process_t *cur = process_current();
+    const cathode_info_t *fi = cathode_info();
+    if (!cur || !fi || !vga_framebuffer_mode()) return (uint32_t)-1;
+    fb_info_t info = { fi->width, fi->height, fi->bpp, (uint32_t)vga_fb_owner() };
+    return copy_to_user(cur, uinfo, &info, sizeof info) < 0 ? (uint32_t)-1 : 0;
+}
+
+static uint32_t sys_fb_take(uint32_t on) {
+    process_t *cur = process_current();
+    if (!cur || !vga_framebuffer_mode() || on > 1) return (uint32_t)-1;
+    if (on) return vga_fb_take((int)cur->pid) == 0 ? 0 : (uint32_t)-1;
+    if (vga_fb_owner() != (int)cur->pid) return (uint32_t)-1;
+    vga_fb_release((int)cur->pid);
+    return 0;
+}
+
+/* Copies len bytes from user space a page at a time (copy_from_user()
+   looks the page up for every byte, too slow for a screen of pixels).
+   The whole range is checked first, like copy_from_user(). */
+static int copy_from_user_pages(process_t *cur, void *kdst, uint32_t usrc, uint32_t len) {
+    if (!user_ptr_valid(cur, usrc, len)) return -1;
+    uint8_t *dst = (uint8_t *)kdst;
+    while (len) {
+        uint32_t chunk = 0x1000u - (usrc & 0xFFFu);
+        if (chunk > len) chunk = len;
+        const uint8_t *src = (const uint8_t *)user_kptr(cur, usrc);
+        if (!src) return -1;
+        for (uint32_t i = 0; i < chunk; i++) dst[i] = src[i];
+        dst += chunk; usrc += chunk; len -= chunk;
+    }
+    return 0;
+}
+
+static uint32_t g_blit_row[FB_BLIT_MAX_W];   /* only the screen's owner blits */
+
+static uint32_t sys_fb_blit(uint32_t urect, uint32_t upixels) {
+    process_t *cur = process_current();
+    fb_rect_t r;
+    if (!cur || vga_fb_owner() != (int)cur->pid) return (uint32_t)-1;
+    if (copy_from_user(cur, &r, urect, sizeof r) < 0) return (uint32_t)-1;
+    if (r.reserved != 0) return (uint32_t)-1;   /* docs/compatibility.md, R5 */
+    if (r.w == 0 || r.h == 0) return 0;
+    if (r.w > FB_BLIT_MAX_W || r.h > FB_BLIT_MAX_H || r.pitch > FB_BLIT_MAX_W
+        || (r.pitch != 0 && r.pitch < r.w))
+        return (uint32_t)-1;
+    if (r.pitch == 0) {   /* one row, repeated h times: a fill */
+        if (copy_from_user_pages(cur, g_blit_row, upixels, r.w * 4) < 0) return (uint32_t)-1;
+        for (uint32_t row = 0; row < r.h; row++)
+            cathode_blit_row(r.x, r.y + (int32_t)row, g_blit_row, (int)r.w);
+        return 0;
+    }
+    for (uint32_t row = 0; row < r.h; row++) {
+        uint32_t src = upixels + row * r.pitch * 4;
+        if (src < upixels) return (uint32_t)-1;   /* wrapped */
+        if (copy_from_user_pages(cur, g_blit_row, src, r.w * 4) < 0) return (uint32_t)-1;
+        cathode_blit_row(r.x, r.y + (int32_t)row, g_blit_row, (int)r.w);
+    }
+    return 0;
 }
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
@@ -1055,12 +1143,13 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
             xhci_print_list();
             return (uint32_t)xhci_device_count();
         case SYS_INPUT_EVENT:  return sys_input_event(arg1, arg2);
+        case SYS_FB_INFO:      return sys_fb_info(arg1);
+        case SYS_FB_TAKE:      return sys_fb_take(arg1);
+        case SYS_FB_BLIT:      return sys_fb_blit(arg1, arg2);
         default:
-            console_set_color(CONSOLE_YELLOW, CONSOLE_BLACK);
-            console_puts(msg(MSG_SYS_UNKNOWN_SYSCALL));
-            console_put_dec(num);
-            console_puts("\n");
-            console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
+            /* Serial only: a program must not be able to write to the
+               screen through a bad call (docs/compatibility.md, R5). */
+            serial_log_unknown_syscall(num);
             return (uint32_t)-1;
     }
 }

@@ -127,6 +127,7 @@ void exception_handler(uint32_t int_no, uint32_t err_code, uint32_t eip) {
     crash_info_t info = { int_no, eip, err_code, cr2, timer_get_ticks() };
     int saved = crash_save(&info);          // first: nothing else has run yet
 
+    console_reclaim_screen();               // a program may have the framebuffer
     console_set_color(CONSOLE_WHITE, CONSOLE_RED);
     console_puts(msg(MSG_IDT_KERNEL_EXCEPTION));
 

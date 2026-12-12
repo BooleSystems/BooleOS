@@ -15,15 +15,21 @@
 # is duplicated on purpose — if the format ever changes, only user/ changes.
 #
 # (-I$(ROOT)/kernel is only for kernel/syscall.h: libnos takes the syscall
-# numbers from there.) Needs the i686-elf-gcc cross-compiler (docs/setup.md).
+# numbers from there. user/lib/arch/$(ARCH) holds the only machine code of
+# libnos, see docs/compatibility.md.) Needs the i686-elf-gcc cross-compiler (docs/setup.md).
 
 ROOT  ?= ..
 USER   = $(ROOT)/user
 BUILD  = build
 
+ARCH   = x86
 CC     = i686-elf-gcc
+# -mno-sse -mno-mmx -mno-80387: integer code only until the kernel saves the
+# FPU/SSE registers between processes (docs/compatibility.md, R11).
 CFLAGS = -m32 -std=c99 -ffreestanding -fno-stack-protector -fno-builtin \
-         -nostdlib -O2 -Wall -Wextra -I$(USER)/lib -I$(ROOT)/kernel
+         -mno-sse -mno-mmx -mno-80387 \
+         -nostdlib -O2 -Wall -Wextra -I$(USER)/lib -I$(ROOT)/kernel \
+         -I$(USER)/lib/arch/$(ARCH)
 
 LINK   = $(USER)/link.ld
 # libnos: the syscall wrappers + string helpers (always linked); the printf
@@ -37,7 +43,7 @@ ELFS  = $(patsubst %.c,$(BUILD)/%.elf,$(SRCS))
 .PHONY: all clean inject
 all: $(ELFS)
 
-$(LIBNOS): $(USER)/lib/booleos.c $(USER)/lib/booleos.h
+$(LIBNOS): $(USER)/lib/booleos.c $(USER)/lib/booleos.h $(USER)/lib/arch/$(ARCH)/nos_arch.h $(ROOT)/kernel/abi_note.h
 	@mkdir -p $(BUILD)/lib
 	$(CC) $(CFLAGS) -c -o $@ $<
 

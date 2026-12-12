@@ -12,6 +12,11 @@ import re
 from qemu_driver import Vm, TestFailure
 
 ORDER = 75
+COST = 1   # seconds on CI, for run.py --shard
+
+# Position of the previous-release entry in tools/grub.cfg.in, counted from
+# 0: default, serial debug, Safe Mode, text mode (Phase 28), previous.
+PREV_ENTRY = 4
 
 PREV_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "prev")
 
@@ -26,7 +31,7 @@ def run(ctx):
         vm.wait_screen(r"\(previous release\)", 30)
         if ("BooleOS v%s (previous release)" % prev) not in vm.last_screen:
             raise TestFailure("GRUB entry does not name v%s" % prev)
-        for _ in range(3):
+        for _ in range(PREV_ENTRY):
             vm.press("down")
         vm.press("ret")
         vm.wait_serial(r"BooleOS v" + re.escape(prev) + r" - Phase", 60)

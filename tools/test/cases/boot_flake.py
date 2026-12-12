@@ -14,6 +14,7 @@ import shutil
 from qemu_driver import Vm, TestFailure, Timeout, TEST_DIR
 
 ORDER = 9
+COST = 120   # seconds on CI, for run.py --shard
 DEFAULT_RUNS = 30
 
 

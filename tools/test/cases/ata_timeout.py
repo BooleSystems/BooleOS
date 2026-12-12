@@ -11,6 +11,7 @@ import re
 from qemu_driver import booted_vm, TestFailure
 
 ORDER = 5
+COST = 10   # seconds on CI, for run.py --shard
 
 
 def pic(vm):

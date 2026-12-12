@@ -13,6 +13,7 @@ import re
 from qemu_driver import booted_vm, TestFailure
 
 ORDER = 4
+COST = 14   # seconds on CI, for run.py --shard
 KILLS = 12
 
 

@@ -8,6 +8,7 @@ only reported."""
 from qemu_driver import Vm, boot_to_shell, TestFailure
 
 ORDER = 1
+COST = 4   # seconds on CI, for run.py --shard
 
 
 def run(ctx):

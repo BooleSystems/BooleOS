@@ -61,6 +61,9 @@ void console_put_dec(uint32_t value);
 void console_set_color(console_color_t fg, console_color_t bg);
 void console_clear(void);
 void console_set_cursor(uint8_t col, uint8_t row);
+// The console gets the screen back from a program that took it (SYS_FB_TAKE),
+// so what is printed next is seen. For the crash path.
+void console_reclaim_screen(void);
 
 // ── input (keyboard) ─────────────────────────────────────────────────
 // All non-blocking: the caller decides how to wait.
@@ -117,6 +120,20 @@ int hal_boot_init(uint32_t boot_magic, uintptr_t boot_info);
 // information must still be readable (x86: the identity-mapped low memory
 // where GRUB puts it).
 int boot_get_memory_map(boot_mem_region_t *out, int max);
+
+// A linear framebuffer the bootloader set up (Phase 28-A, x86: the
+// Multiboot2 framebuffer tag). Only direct-color modes are reported.
+typedef struct {
+    uint32_t phys;      // physical address of the first pixel (below 4 GB)
+    uint32_t pitch;     // bytes per row
+    uint32_t width, height;
+    uint32_t bpp;       // bits per pixel: 32 (24 is reported but not drawn on)
+    uint8_t  red_pos, green_pos, blue_pos;   // bit position of each 8-bit channel
+} boot_fb_t;
+
+// Fills *fb and returns 1 if the bootloader left a direct-color linear
+// framebuffer; 0 for text mode, an indexed mode, or one above 4 GB.
+int boot_get_framebuffer(boot_fb_t *fb);
 
 // The module the bootloader loaded next to the kernel (x86: the ramfs image
 // GRUB passes with module2). Returns 1 and fills [*start, *end) (physical

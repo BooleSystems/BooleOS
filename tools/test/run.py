@@ -50,10 +50,28 @@ class Ctx:
         print("    " + text, flush=True)
 
 
+def shard_cases(mods, n):
+    """Split the cases into n groups of about the same time: the longest case
+    first, each into the group with the least time so far (COST in a case is
+    its time on CI, in seconds; 10 when missing). Depends only on the case
+    names and COSTs, so every job of a CI run computes the same groups."""
+    groups = [set() for _ in range(n)]
+    load = [0] * n
+    for cost, name in sorted(((getattr(m, "COST", 10), name) for _, name, m in mods),
+                             key=lambda c: (-c[0], c[1])):
+        i = load.index(min(load))
+        groups[i].add(name)
+        load[i] += cost
+    return groups
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("case", nargs="?", default="")
     ap.add_argument("--runs", type=int, default=0)
+    ap.add_argument("--shard", default=os.environ.get("BOOLEOS_TEST_SHARD", ""),
+                    help="K/N: run only the K-th of N groups of cases (CI runs the "
+                         "groups as parallel jobs; every case is in exactly one group)")
     a = ap.parse_args()
 
     files = sorted(glob.glob(os.path.join(HERE, "cases", "*.py")))
@@ -79,6 +97,16 @@ def main():
             continue
         mods.append((getattr(mod, "ORDER", 100), name, mod))
     mods.sort(key=lambda m: (m[0], m[1]))
+    if a.shard and not a.case:
+        try:
+            k, n = (int(x) for x in a.shard.split("/"))
+            assert 1 <= k <= n
+        except (ValueError, AssertionError):
+            print("bad --shard %r, want K/N with 1 <= K <= N" % a.shard)
+            return 2
+        groups = shard_cases(mods, n)
+        mods = [m for m in mods if m[1] in groups[k - 1]]
+        print("shard %d/%d: %s" % (k, n, " ".join(m[1] for m in mods)), flush=True)
 
     results = []
     t_all = time.monotonic()

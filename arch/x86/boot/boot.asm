@@ -25,6 +25,26 @@ mb2_header:
     dd MB2_HEADER_LEN
     dd MB2_CHECKSUM
 
+    ; Console flags tag (Phase 28-A): the kernel can also run in EGA text
+    ; mode, so GRUB may leave the screen in text mode (the "text mode" and
+    ; Safe Mode entries set gfxpayload=text).
+    align 8
+    dw 4        ; type = 4 (console flags)
+    dw 0        ; flags
+    dd 12       ; size
+    dd 2        ; console_flags: bit 1 = EGA text supported
+
+    ; Framebuffer tag (Phase 28-A): ask GRUB for a linear framebuffer,
+    ; 1024x768 at 32 bits per pixel. Optional (flags bit 0): with no
+    ; such mode the kernel boots in text mode as before.
+    align 8
+    dw 5        ; type = 5 (framebuffer)
+    dw 1        ; flags: optional
+    dd 20       ; size
+    dd 1024     ; width
+    dd 768      ; height
+    dd 32       ; depth
+
     ; End tag (mandatory)
     align 8
     dw 0        ; type = 0 (end tag)

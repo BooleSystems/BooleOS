@@ -11,7 +11,11 @@
  *   - randomly corrupted headers never crash;
  *   - crafted hostile headers are rejected;
  *   - a pure .bss segment whose file offset is past the end of the file (what
- *     the linker produces) loads — a regression test: once rejected selftest.
+ *     the linker produces) loads — a regression test: once rejected selftest;
+ *   - the BooleOS ABI note (Phase 28, kernel/abi_note.h): every program
+ *     carries the current one, elf_abi_check() applies the policy to hand-
+ *     built notes (newer, older, missing, damaged), and every truncated or
+ *     fuzzed image above also goes through elf_abi_check() without a fault.
  * Linux only (MAP_32BIT gives pages whose address fits in the loader's uint32).
  */
 #define _GNU_SOURCE
@@ -21,6 +25,7 @@
 #include <stdint.h>
 #include <sys/mman.h>
 #include "elf.h"
+#include "abi_note.h"
 #include "memory/pmm.h"
 #include "memory/vmm.h"
 
@@ -83,6 +88,11 @@ static int try_load(const unsigned char *img, uint32_t size, uint32_t *entry) {
     g_img_base = g + size - data_pages * pg;
     g_img_len  = (data_pages + 1) * pg;
     memcpy(g, img, size);
+    {   /* the ABI note reader sees the same guarded image first, as in exec() */
+        static const elf_abi_policy_t pol = { BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR, 0, 0, 1 };
+        uint32_t mj, mn;
+        (void)elf_abi_check(g, size, &pol, &mj, &mn);
+    }
     g_pages_left = MAXMAP;   /* bigprog.elf needs ~1300 pages */
     return elf_load(1, g, size, entry);
 }
@@ -104,6 +114,15 @@ int main(int argc, char **argv) {
         int r = try_load(img, (uint32_t)n, &entry);
         printf("%s: %s\n", argv[a], r == 0 ? "loads" : "REJECTED");
         EXPECT(r == 0, "a valid program was rejected");
+        {
+            static const elf_abi_policy_t now = { BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR,
+                                                  BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR, 1 };
+            uint32_t mj = 99, mn = 99;
+            int ar = elf_abi_check(img, (uint32_t)n, &now, &mj, &mn);
+            EXPECT(ar == ELF_ABI_OK && mj == BOOLEOS_ABI_MAJOR && mn == BOOLEOS_ABI_MINOR,
+                   "%s: ABI note check gave %d (%u.%u), want the current note %u.%u",
+                   argv[a], ar, mj, mn, (unsigned)BOOLEOS_ABI_MAJOR, (unsigned)BOOLEOS_ABI_MINOR);
+        }
 
         if (r == 0) {
             const elf32_ehdr_t *eh = (const void *)img;
@@ -209,6 +228,76 @@ int main(int argc, char **argv) {
         HOSTILE("not ET_EXEC", E->e_type = 3);
         HOSTILE("not i386", E->e_machine = 62);
         EXPECT(try_load(f, 10, &entry) != 0, "an image shorter than an ELF header was accepted");
+    }
+
+    /* ABI note (kernel/abi_note.h): a minimal ELF with one PT_NOTE segment */
+    {
+        int before = fails;
+        unsigned char f[0x100];
+        memset(f, 0, sizeof(f));
+        elf32_ehdr_t *e = (void *)f;
+        e->e_ident[0] = 0x7F; e->e_ident[1] = 'E'; e->e_ident[2] = 'L'; e->e_ident[3] = 'F';
+        e->e_ident[4] = 1; e->e_ident[5] = 1; e->e_type = 2; e->e_machine = 3;
+        e->e_entry = 0x01000000; e->e_phoff = 52; e->e_phentsize = 32; e->e_phnum = 2;
+        elf32_phdr_t *p = (void *)(f + 52);
+        p[0].p_type = 1; p[0].p_offset = 0xC0; p[0].p_vaddr = 0x01000000; p[0].p_filesz = 16; p[0].p_memsz = 16;
+        /* an unrelated note first (GNU-style, odd name length), then ours */
+        uint32_t *w = (uint32_t *)(f + 0x80);
+        w[0] = 5; w[1] = 4; w[2] = 3; memcpy(f + 0x8C, "GNU\0x", 5); w[5] = 0xDEADBEEF;
+        booleos_abi_note_t *nt = (void *)(f + 0x98);
+        nt->namesz = sizeof(BOOLEOS_NOTE_NAME); nt->descsz = 8; nt->type = NT_BOOLEOS_ABI;
+        memcpy(nt->name, BOOLEOS_NOTE_NAME, sizeof(BOOLEOS_NOTE_NAME));
+        nt->abi_major = 0; nt->abi_minor = 28;
+        p[1].p_type = PT_NOTE; p[1].p_offset = 0x80; p[1].p_filesz = 0x18 + sizeof(*nt);
+
+        /* kernel 0.28, oldest accepted 0.0, note optional (before 1.0) */
+        const elf_abi_policy_t pre = { 0, 28, 0, 0, 0 };
+        /* kernel 1.0, oldest accepted 1.0, note required (from 1.0) */
+        const elf_abi_policy_t v1 = { 1, 0, 1, 0, 1 };
+        uint32_t mj, mn;
+        int r;
+
+        r = elf_abi_check(f, sizeof(f), &pre, &mj, &mn);
+        EXPECT(r == ELF_ABI_OK && mj == 0 && mn == 28, "note 0.28 under 0.28: got %d (%u.%u)", r, mj, mn);
+        r = elf_abi_check(f, sizeof(f), &v1, &mj, &mn);
+        EXPECT(r == ELF_ABI_TOO_OLD, "note 0.28 under 1.0 should be too old, got %d", r);
+        nt->abi_minor = 27;
+        EXPECT(elf_abi_check(f, sizeof(f), &pre, &mj, &mn) == ELF_ABI_OK_OLDER, "note 0.27 under 0.28 should load as older");
+        nt->abi_minor = 29;
+        EXPECT(elf_abi_check(f, sizeof(f), &pre, &mj, &mn) == ELF_ABI_TOO_NEW, "note 0.29 under 0.28 should be too new");
+        nt->abi_major = 255; nt->abi_minor = 0;
+        r = elf_abi_check(f, sizeof(f), &pre, &mj, &mn);
+        EXPECT(r == ELF_ABI_TOO_NEW && mj == 255 && mn == 0, "note 255.0 under 0.28: got %d (%u.%u)", r, mj, mn);
+        nt->abi_major = 1; nt->abi_minor = 0;
+        EXPECT(elf_abi_check(f, sizeof(f), &v1, &mj, &mn) == ELF_ABI_OK, "note 1.0 under 1.0 should load");
+        nt->abi_minor = 3;
+        EXPECT(elf_abi_check(f, sizeof(f), &v1, &mj, &mn) == ELF_ABI_TOO_NEW, "note 1.3 under 1.0 should be too new");
+        nt->abi_major = 0; nt->abi_minor = 28;
+
+#define ABI_CASE(desc, stmt, want, pol) do { unsigned char g[sizeof(f)]; memcpy(g, f, sizeof(f)); \
+            elf32_ehdr_t *E = (void *)g; elf32_phdr_t *P = (void *)(g + 52); \
+            booleos_abi_note_t *N = (void *)(g + 0x98); (void)E; (void)P; (void)N; stmt; \
+            int got = elf_abi_check(g, sizeof(g), &(pol), &mj, &mn); \
+            EXPECT(got == (want), "ABI note, %s: got %d, want %d", desc, got, want); } while (0)
+        ABI_CASE("no PT_NOTE, optional", P[1].p_type = 0, ELF_ABI_NO_NOTE, pre);
+        ABI_CASE("no PT_NOTE, required", P[1].p_type = 0, ELF_ABI_MISSING, v1);
+        ABI_CASE("other owner only", N->name[0] = 'X', ELF_ABI_NO_NOTE, pre);
+        ABI_CASE("other owner, required", N->name[0] = 'X', ELF_ABI_MISSING, v1);
+        ABI_CASE("other note type", N->type = 2, ELF_ABI_NO_NOTE, pre);
+        ABI_CASE("desc too short", N->descsz = 4; P[1].p_filesz -= 4, ELF_ABI_BAD, pre);
+        ABI_CASE("namesz past segment", N->namesz = 0x1000, ELF_ABI_BAD, pre);
+        ABI_CASE("descsz wraps", N->descsz = 0xFFFFFFFEu, ELF_ABI_BAD, pre);
+        ABI_CASE("segment past the end", P[1].p_offset = sizeof(g) - 8, ELF_ABI_BAD, pre);
+        ABI_CASE("offset+filesz wraps", P[1].p_offset = 0xFFFFFFF0u, ELF_ABI_BAD, pre);
+        ABI_CASE("segment cut inside our note", P[1].p_filesz = 0x18 + 20, ELF_ABI_BAD, pre);
+        ABI_CASE("segment ends before our note", P[1].p_filesz = 0x18, ELF_ABI_NO_NOTE, pre);
+        ABI_CASE("phoff past the end", E->e_phoff = sizeof(g), ELF_ABI_BAD, pre);
+        ABI_CASE("phnum too large", E->e_phnum = 0xFFFF, ELF_ABI_BAD, pre);
+        ABI_CASE("not an ELF", E->e_ident[1] = 'X', ELF_ABI_BAD, pre);
+        EXPECT(elf_abi_check(f, 10, &pre, &mj, &mn) == ELF_ABI_BAD, "a 10-byte image was not refused");
+        EXPECT(elf_abi_check(0, 0, &pre, &mj, &mn) == ELF_ABI_BAD, "a null image was not refused");
+        printf("hand-built: ABI note policy (newer, older, missing, damaged) -> %s\n",
+               fails == before ? "as expected" : "see above");
     }
 
     printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "version.h"
 #include "drivers/vga.h"
+#include "drivers/cathode.h"
 #include "messages.h"
 #include "hal.h"
 #include "bootcfg.h"
@@ -109,6 +110,10 @@ static void print_separator(void) {
 
 void kmain(uint32_t boot_magic, uint32_t boot_info) {
     serial_init();
+    // The boot information first: it says whether GRUB left a framebuffer,
+    // and the console draws on it from the first line (Phase 28-A).
+    int boot_ok = hal_boot_init(boot_magic, boot_info);
+    if (boot_ok == 0) cathode_init();
     vga_init();
 
     // Banner
@@ -125,13 +130,29 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
 
     // Multiboot
     print_tag(msg(MSG_TAG_BOOT));
-    if (hal_boot_init(boot_magic, boot_info) < 0) {
+    if (boot_ok < 0) {
         console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
         console_puts(msg(MSG_BOOT_INVALID_MULTIBOOT2_MAGIC));
         goto hang;
     }
     console_puts(msg(MSG_BOOT_MULTIBOOT2_OK_PREFIX)); print_ok();
     debug_boot_info();
+
+    // Screen (Phase 28-A)
+    print_tag(msg(MSG_TAG_FB));
+    if (cathode_present()) {
+        const cathode_info_t *fi = cathode_info();
+        console_puts(msg(MSG_FB_FRAMEBUFFER));
+        console_put_dec(fi->width);  console_puts(msg(MSG_FB_X));
+        console_put_dec(fi->height); console_puts(msg(MSG_FB_X));
+        console_put_dec(fi->bpp);    console_puts(msg(MSG_FB_AT));
+        console_put_hex(fi->phys);
+        console_puts(msg(MSG_FB_SCALE));
+        console_put_dec(vga_font_scale());
+        console_puts("\n");
+    } else {
+        console_puts(msg(MSG_FB_TEXT_MODE));
+    }
 
     // ramfs module (optional)
     uint32_t mod_start = 0, mod_end = 0;
@@ -271,8 +292,13 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     // VMM
     print_tag(msg(MSG_TAG_VMM));
     console_puts(msg(MSG_BOOT_ENABLING_PAGING));
+    cathode_suspend();      // the framebuffer's physical address stops working when paging starts
     vmm_init();
     block_vmm_ready();
+    if (cathode_present()) {
+        if (cathode_map()) vga_repaint();
+        else console_puts(msg(MSG_FB_MAP_FAILED));
+    }
     print_tag("       ");
     print_ok();
     vmm_dump();

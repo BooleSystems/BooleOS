@@ -28,6 +28,7 @@ The rules:
 - The program **must end with `nos_exit()`**: `_start` has nowhere to return to.
 - No dynamic memory: there is no `malloc()`. Use fixed-size arrays (globals or locals). The stack is small (8 KB), so keep big buffers `static`.
 - Programs are 32-bit x86 ELF executables linked at `0x01000000`; the `sdk/Makefile` produces exactly that, so you never deal with the format yourself.
+- Every program built with libnos carries a small note with the BooleOS ABI version it was built for (since 0.28, `kernel/abi_note.h`). You do nothing for it: linking libnos adds it. A program built for a newer BooleOS is refused with "needs BooleOS X.Y or later"; from 1.0, a program built before 1.0 is refused with "recompile it" (docs/compatibility.md R10).
 
 ## Build it
 
@@ -38,6 +39,12 @@ make hello.elf       # or just one
 ```
 
 To write your own program, add `myprog.c` next to `hello.c` and run `make` again. The Makefile reuses the same compiler flags, linker script and library sources as the programs shipped with the system, so nothing needs to be copied or configured.
+
+Write programs in plain C. They reach the kernel only through the functions of
+`booleos.h`; there is no assembly in a program, so the same source will build
+for every architecture BooleOS supports. The one file that knows the machine is
+`user/lib/arch/<arch>/nos_arch.h` (the Makefile's `ARCH`, `x86` today), used by
+libnos itself. The rules are in CLAUDE.md, "Portability rules".
 
 ## Run it without rebuilding the ISO
 
@@ -68,6 +75,19 @@ The edit-run loop is: change the `.c` file, `make inject PROG=...`, start QEMU, 
 
 If the shell says `[EXEC] not found: name`, the file is not on the disk (or the name is wrong). `[EXEC] elf_load failed: name` means the file is not a valid BooleOS program (for example it was built with the wrong compiler or flags, or it is cut short).
 
+## Put it in Raster
+
+Raster, the graphical launcher, shows one tile per line of `/apps.txt` on
+the disk, after its own list. Add a line with your program, a short label
+and a description:
+
+```
+hello|hello|my first program
+```
+
+The next `raster` shows it. The format and the paging are in
+`docs/graphics.md`, section Raster.
+
 ## The library (`sdk` programs include `booleos.h`)
 
 The header `user/lib/booleos.h` is the reference; what each system call does is described in [syscalls.md](syscalls.md). In short:
@@ -81,6 +101,10 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 **Files and directories:** `nos_open(name)`, `nos_create(name)`, `nos_close(fd)`, `nos_read`/`nos_write` on file descriptors, `nos_write_file(fd, buf, len)` (replace the whole file), `nos_readdir(path)` (prints a listing), `nos_chdir(path)`, `nos_mkdir(path)`, `nos_unlink(path)` (delete a file; fails if it is open anywhere), `nos_rmdir(path)` (delete an empty directory; fails if it is some process's cwd), `nos_getcwd(buf, len)`.
 
 **System:** `nos_getarg(buf, len)`, `nos_pci_list()`, `nos_pci_find(vendor, device)`, `nos_reboot()`, `nos_shutdown()`.
+
+**Screen (framebuffer, 0.28+):** `nos_fb_info(&info)`, `nos_fb_take(1)` / `nos_fb_take(0)`, `nos_fb_blit(&rect, pixels)`. See [graphics.md](graphics.md).
+
+**Tests only:** `nos_syscall(num, a, b, c)` (a raw system call with chosen arguments) and `nos_debug_fault(NOS_FAULT_DIVIDE | NOS_FAULT_BAD_ADDRESS | NOS_FAULT_PROTECTION)` (a CPU exception on purpose, for the crash handler).
 
 **Strings and memory** (standard names): `memcpy`, `memset`, `memmove`, `memcmp`, `strlen`, `strcmp`, `strncmp`, plus `nos_uitoa(value, buf, size)`.
 

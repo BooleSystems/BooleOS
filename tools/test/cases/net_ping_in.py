@@ -14,6 +14,7 @@ from qemu_driver import booted_vm, TestFailure
 import netpkt as n
 
 ORDER = 4
+COST = 5   # seconds on CI, for run.py --shard
 WAIT = 20   # seconds; QEMU's e1000 may hold the first frames ~1 s
 
 

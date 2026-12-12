@@ -16,6 +16,7 @@ import re
 from qemu_driver import booted_vm, BUILD, TestFailure
 
 ORDER = 3
+COST = 10   # seconds on CI, for run.py --shard
 PMM_LIMIT_KB = 512 * 1024
 # (QEMU -m, lowest and highest acceptable [PMM] Total in KB). The low end
 # leaves room for the BIOS areas and ACPI tables below the end of RAM.

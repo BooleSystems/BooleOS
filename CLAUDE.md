@@ -225,6 +225,49 @@ does not replace reading this section.
   through the scheduler — the purpose of Safe Mode is to survive bugs in
   exactly those subsystems.
 
+## Portability rules (Phase 28, docs/compatibility.md)
+
+These hold for every commit; `make test` fails when one is broken.
+
+- Machine code lives only in `arch/` (the kernel, split in 27-B) and in
+  `user/lib/arch/<arch>/` (libnos). No inline assembly and no `.asm` file
+  anywhere else, in the kernel, `user/` or `sdk/` (case `source_rules`).
+- Programs reach the kernel only through libnos: no hand-made `int $0x80`,
+  no syscall numbers used directly in a program. A test that needs a raw
+  call or a CPU fault on purpose uses `nos_syscall()` or `nos_debug_fault()`.
+  Porting the programs to another architecture is then porting libnos.
+- Every structure a system call exchanges (today `kernel/input_event.h` and
+  `kernel/fb_info.h`) uses fixed-size fields only (`uint32_t`, `int16_t`
+  and so on): no `int`, `long`, `size_t`, enum or pointer in the layout, no
+  implicit padding. Its size and every field's offset are stated with
+  `ABI_SIZE`/`ABI_OFFSET` (`kernel/abi.h`) right after the definition, so
+  a change to the layout fails the build. A field is never moved or
+  removed; a new one goes at the end, in a new version of the call.
+- libnos passes system call arguments as `uintptr_t`, never `uint32_t`, so a
+  pointer keeps its width. Programs never keep a pointer in a 32-bit integer.
+- libnos, every program and the SDK sample also build for x86-64 with the
+  host gcc and `-Werror` (case `portable_build`), against
+  `user/lib/arch/x86_64/`, even though no 64-bit kernel exists yet. That
+  build also uses `-funsigned-char` (plain `char` is unsigned on ARM and
+  RISC-V) and fails on casts that raise alignment or change pointer width.
+- A system call refuses what it does not know: an unknown number returns -1
+  (logged on serial only, never on the screen), an unknown flag bit makes
+  the call return -1. A new call that takes flags does the same from day one
+  and gets a selftest for it.
+- Every program carries the BooleOS ABI note (`kernel/abi_note.h`, defined
+  once in libnos) and `exec()` checks it before loading. When a change adds,
+  removes or changes a system call, a flag or a shared structure, set
+  `BOOLEOS_ABI_MAJOR`/`BOOLEOS_ABI_MINOR` to the release that makes the
+  change, in the same commit. At 1.0 set `BOOLEOS_ABI_NOTE_REQUIRED` to 1 and
+  the oldest accepted ABI to 1.0 (no pre-1.0 programs after 1.0).
+- Integer code only, kernel and programs (`-mno-sse -mno-mmx -mno-80387` in
+  every Makefile), until the kernel saves the FPU/SSE registers on a context
+  switch. Do not remove those flags before that change.
+
+The full list (R1 to R13), the reasons behind each rule and the phase that
+applies the ones not enforced yet are in `docs/compatibility.md`. A rule
+there that a check enforces belongs in this list too.
+
 ## Hardware abstraction layers (HAL)
 
 - General principle: a hardware access function becomes a candidate for
