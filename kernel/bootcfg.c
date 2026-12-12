@@ -2,6 +2,7 @@
 // booleos/kernel/bootcfg.c — boot configuration sector (see bootcfg.h).
 
 #include "bootcfg.h"
+#include "fs/volume.h"
 #include "hal.h"
 
 #define SECTOR_SIZE 512
@@ -73,7 +74,8 @@ static int cfg_used(const char *cfg) {
 
 // ── availability guard ───────────────────────────────────────────────
 
-// The config sector's LBA for the disk found at boot (0 when there is none).
+// The config sector's LBA on the disk (absolute: the volume base of
+// fs/volume.h included), 0 when there is none.
 static uint32_t g_lba = 0;
 
 uint32_t bootcfg_lba(void) { return g_lba; }
@@ -92,25 +94,26 @@ uint32_t bootcfg_lba(void) { return g_lba; }
 static int guard_ok(void) {
     uint8_t s0[SECTOR_SIZE];
     g_lba = 0;
-    if (block_read_sector(0, s0) < 0) return 0;
+    uint32_t base = volume_base();   /* the volume may be an MBR partition */
+    if (block_read_sector(base, s0) < 0) return 0;
     uint32_t bps      = (uint32_t)s0[11] | ((uint32_t)s0[12] << 8);
     uint32_t reserved = (uint32_t)s0[14] | ((uint32_t)s0[15] << 8);
     uint32_t fatsz16  = (uint32_t)s0[22] | ((uint32_t)s0[23] << 8);
     if (bps != SECTOR_SIZE) return 0;
     if (fatsz16 != 0) {
         if (reserved <= 1) return 0;
-        g_lba = 1;
+        g_lba = base + 1;
         return 1;
     }
     uint32_t fsinfo = (uint32_t)s0[48] | ((uint32_t)s0[49] << 8);
     uint32_t backup = (uint32_t)s0[50] | ((uint32_t)s0[51] << 8);
     uint32_t lba = 2;
     if (reserved <= lba || fsinfo == lba || backup == lba || backup + 1 == lba) return 0;
-    if (block_read_sector(lba, s0) < 0) return 0;
+    if (block_read_sector(base + lba, s0) < 0) return 0;
     if (!has_magic((const char *)s0)) {
         for (int i = 0; i < SECTOR_SIZE; i++) if (s0[i]) return 0;
     }
-    g_lba = lba;
+    g_lba = base + lba;
     return 1;
 }
 

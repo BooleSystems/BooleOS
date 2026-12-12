@@ -16,6 +16,7 @@
 #include "hal.h"
 #include "arch/cpu.h"
 #include "bootcfg.h"
+#include "fs/volume.h"
 #include "messages.h"
 #include "safeshell.h"
 #include "crashdump.h"
@@ -152,7 +153,7 @@ static void put_text_field(uint32_t off, uint32_t n) {
 static void screen_disk_info(void) {
     put_title(MSG_SAFE_DISK_TITLE);
 
-    if (block_read_sector(0, g_sector) < 0) {
+    if (block_read_sector(volume_base(), g_sector) < 0) {
         console_puts(msg(MSG_SAFE_DISK_READ_FAILED));
     } else {
         uint32_t total = le16(&g_sector[19]);

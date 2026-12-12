@@ -15,14 +15,20 @@ cluster count (docs/filesystem.md, "FAT32").
 3. A second boot of that image: the boot config sector is on LBA 2 (FSInfo
    is LBA 1 on FAT32), and boot_fail_count is back to 0 there.
 4. A 3 GB FAT32 volume (past FAT16's 2 GB limit; a sparse file on the host)
-   on IDE: it mounts, a file and a directory are written, and fsck is clean."""
+   on IDE: it mounts, a file and a directory are written, and fsck is clean.
+5. Phase 32-B: a partitioned disk, as the installer makes one (an MBR with
+   one FAT32 partition at LBA 2048) on AHCI: the volume is found through the
+   partition table, a file written on it is seen by mtools, fsck of the
+   partition is clean, the boot config lands in the partition's LBA 2 (disk
+   LBA 2050) with boot_fail_count=0, and the MBR sector and the gap before
+   the partition (where the installer puts GRUB's core.img) are untouched."""
 
 import os
 import re
 import shutil
 import subprocess
 
-from qemu_driver import booted_vm, full_marker_file, TestFailure, TEST_DIR
+from qemu_driver import booted_vm, full_marker_file, make_disk_template, mtools_target, TestFailure, TEST_DIR
 
 ORDER = 3
 COST = 60   # seconds on CI, for run.py --shard
@@ -137,3 +143,35 @@ def run(ctx):
         vm.quit()
         _fsck(vm.disk_path, "3 GB FAT32")
     ctx.note("a 3 GB FAT32 volume mounts, takes a directory and a file, and fsck is clean")
+
+    with booted_vm(ctx, subdir="mbr", ahci=True, disk="fat32-mbr") as vm:
+        if FAT32_OK not in vm.serial():
+            raise TestFailure("partitioned disk: no %r line" % FAT32_OK)
+        out = vm.command("ls").lower()
+        if "readme.txt" not in out:
+            raise TestFailure("partitioned disk: ls does not list readme.txt: %r" % out)
+        out = vm.command("cp readme.txt part.txt")
+        if out.strip():
+            raise TestFailure("cp on the partitioned disk printed: %r" % out)
+        vm.quit()
+        img = vm.disk_path
+        with open(make_disk_template("fat32-mbr"), "rb") as f:
+            before = f.read(2048 * 512)
+        with open(img, "rb") as f:
+            after = f.read(2048 * 512)
+        if after[:512] != before[:512]:
+            raise TestFailure("the MBR sector changed")
+        if after[512:] != before[512:]:
+            raise TestFailure("the gap between the MBR and the partition was written")
+        part = os.path.join(base, "partition.img")
+        subprocess.run(["dd", "if=" + img, "of=" + part, "bs=1M", "skip=1", "status=none"], check=True)
+        _fsck(part, "partitioned FAT32")
+        listing = subprocess.run(["mdir", "-b", "-i", mtools_target(img, "fat32-mbr"), "::/"],
+                                 stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout.upper()
+        if "PART.TXT" not in listing:
+            raise TestFailure("mtools does not see PART.TXT in the partition:\n%s" % listing)
+        cfg = _bootcfg(img, 2048 + 2)
+        if not re.search(r"^boot_fail_count=0$", cfg, re.M):
+            raise TestFailure("partition LBA 2 (disk LBA 2050) lacks boot_fail_count=0:\n%s" % cfg)
+    ctx.note("partitioned disk (MBR, FAT32 at LBA 2048): mounts, file seen by mtools, fsck clean, "
+             "config on disk LBA 2050, MBR and gap untouched")

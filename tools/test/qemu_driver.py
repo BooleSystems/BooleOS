@@ -140,12 +140,25 @@ def process_h_sizes():
             int(re.search(r"#define PROCESS_NAME_MAX (\d+)", text).group(1)))
 
 
-DISK_KINDS = ("fat16", "fat32", "fat32-big")
+DISK_KINDS = ("fat16", "fat32", "fat32-big", "fat32-mbr")
+
+# Where the FAT volume starts inside each kind of disk, in bytes: 0 for a
+# superfloppy, 1 MiB (LBA 2048) for "fat32-mbr", the partitioned disk the
+# installer makes (Phase 32-B).
+DISK_OFFSETS = {"fat32-mbr": 2048 * 512}
+
+
+def mtools_target(img, kind="fat16"):
+    """The -i argument mtools needs to reach the FAT volume of a disk of this
+    kind: the image itself, or img@@offset on a partitioned disk."""
+    off = DISK_OFFSETS.get(kind, 0)
+    return "%s@@%d" % (img, off) if off else img
 
 
 def make_disk_template(kind="fat16"):
     """A pristine disk (tools/make_disk.sh), built once per run: 32 MB FAT16
-    by default; "fat32" (64 MB) and "fat32-big" (3 GB sparse) since Phase 32.
+    by default; "fat32" (64 MB) and "fat32-big" (3 GB sparse) since Phase 32; "fat32-mbr" (64 MB, one
+    FAT32 partition at LBA 2048) since Phase 32-B.
     Tests never touch the developer's build/ (nor its disk.img). TEST_DISK=<img> uses
     that image as the FAT16 template instead (it is copied, never written)."""
     if kind not in DISK_KINDS:
@@ -252,10 +265,10 @@ class Vm:
             for k in range(1, len(parts)):     # "APP.APP/I686.ELF": make APP.APP first
                 d = "/".join(parts[:k])
                 if d not in made:
-                    subprocess.run(["mmd", "-i", self.disk_path, "::/" + d],
+                    subprocess.run(["mmd", "-i", mtools_target(self.disk_path, self.disk_kind), "::/" + d],
                                    check=True, stdout=subprocess.DEVNULL)
                     made.add(d)
-            subprocess.run(["mcopy", "-o", "-i", self.disk_path, host_path, "::/" + name],
+            subprocess.run(["mcopy", "-o", "-i", mtools_target(self.disk_path, self.disk_kind), host_path, "::/" + name],
                            check=True, stdout=subprocess.DEVNULL)
         for p in (self.serial_path, self.pcap_path):
             if os.path.exists(p):

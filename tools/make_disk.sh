@@ -48,15 +48,36 @@ truncate -s 3G "$IMG"
 mkfs.vfat -F 32 -s 8 -R 32 -n BOOLEOS "$IMG" >/dev/null
 SIZE="3GB"
 ;;
+fat32-mbr)
+# Phase 32-B: a partitioned disk, as the installer makes one. An MBR with
+# one FAT32 partition (type 0x0C) from LBA 2048 to the end, no boot code;
+# the FAT volume starts at that sector (kernel/fs/volume.c finds it).
+rm -f "$IMG"
+truncate -s 64M "$IMG"
+python3 - "$IMG" <<'PY'
+import struct, sys
+total = 64 * 1024 * 1024 // 512
+start = 2048
+entry = struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", 0x0C, b"\xfe\xff\xff", start, total - start)
+mbr = bytearray(512)
+mbr[446:462] = entry
+mbr[510:512] = b"\x55\xaa"
+with open(sys.argv[1], "r+b") as f:
+    f.write(mbr)
+PY
+mkfs.vfat --offset=2048 -F 32 -s 1 -R 32 -n BOOLEOS "$IMG" $(( (131072 - 2048) / 2 )) >/dev/null
+SIZE="64MB"
+IMG_AT="$IMG@@1M"
+;;
 *)
-echo "make_disk.sh: unknown kind $KIND (fat16, fat32, fat32-big)" >&2
+echo "make_disk.sh: unknown kind $KIND (fat16, fat32, fat32-big, fat32-mbr)" >&2
 exit 1
 ;;
 esac
 
 # Copy readme.txt to the root of the disk
 if [ -f "$README" ]; then
-    mcopy -i "$IMG" "$README" "::/readme.txt"
+    mcopy -i "${IMG_AT:-$IMG}" "$README" "::/readme.txt"
 fi
 
 echo "  disk: $SIZE $KIND → $IMG"

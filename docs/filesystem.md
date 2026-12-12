@@ -173,10 +173,35 @@ and be forgotten in the other.
   FAT32 (disk-full test included), grows the root, checks the image with
   `fsck.vfat -n` and mtools, and mounts the 3 GB volume.
 
+## Partitioned disks (Phase 32-B)
+
+A disk made by `mkfs.vfat` on the whole device has the FAT boot sector at
+sector 0 (a "superfloppy"); the disk an installer makes, like every disk a
+PC ships with, has an MBR there and the volume in a partition.
+`kernel/fs/volume.c` tells them apart once per boot, on the first read:
+
+- If sector 0 is a FAT boot sector (jump instruction, 512 bytes per sector,
+  a power-of-two cluster size, reserved sectors, one or two FATs), the
+  volume starts at 0.
+- Otherwise, if sector 0 ends in 0x55AA, the four MBR entries are read in
+  order and the first one with a FAT type (0x04, 0x06, 0x0E FAT16; 0x0B,
+  0x0C FAT32) whose first sector is a FAT boot sector is the volume.
+- Otherwise the volume starts at 0 and the FAT driver refuses it as before.
+
+`volume_base()` returns that start; the FAT driver, the boot config sector
+(sector 1 or 2 of the volume, not of the disk) and Safe Mode's disk screen add
+it to every sector they address. The MBR, and the gap before the first
+partition where GRUB's core image goes on an installed disk, are never
+written by the file system. Extended partitions and GPT are not read; the
+installer makes neither. `tools/make_disk.sh <img> fat32-mbr` makes a 64 MB
+disk with one FAT32 partition at sector 2048, and the harness reaches it with
+`mtools_target()`.
+
 ## Relevant files
 
 ```
 kernel/
+  fs/volume.c/h       where the FAT volume starts: sector 0 or an MBR partition (Phase 32-B)
   drivers/ata.c/h     ATA PIO driver (LBA28, IRQ14/15-driven waits + exclusion gate)
   fs/fat16.c/h        FAT16 and FAT32 read/write over the HAL's block device
   fs/vfs.c/h          ramfs + FAT16 dispatcher

@@ -7,6 +7,7 @@
 #include "fat16.h"
 #include "../nos_errno.h"
 #include "../hal.h"
+#include "volume.h"
 #include "../messages.h"
 #include "../memory/heap.h"
 #include "../process.h"
@@ -223,7 +224,9 @@ int fat16_init(void) {
     g_init_error = -1;
     fat_release_cache();
 
-    if (block_read_sector(0, sector_buf) < 0) return 0;
+    /* The volume may start inside an MBR partition (volume.h). */
+    uint32_t base = volume_base();
+    if (block_read_sector(base, sector_buf) < 0) return 0;
 
     bpb_t *bpb = (bpb_t *)sector_buf;
     const bpb32_t *bpb32 = (const bpb32_t *)(sector_buf + 36);
@@ -281,7 +284,7 @@ int fat16_init(void) {
     g_eoc                 = type == 32 ? 0x0FFFFFFFu : 0xFFFFu;
     g_sectors_per_cluster = bpb->sectors_per_cluster;
     g_num_fats            = bpb->num_fats;
-    g_fat_start_lba       = bpb->reserved_sectors;
+    g_fat_start_lba       = base + bpb->reserved_sectors;
     g_fat_size_sectors    = fat_size;
     g_root_start_lba      = g_fat_start_lba + (uint32_t)bpb->num_fats * fat_size;
     g_root_sector_count   = root_sectors;
@@ -290,7 +293,7 @@ int fat16_init(void) {
     g_fsinfo_lba          = (type == 32 && bpb32->fsinfo_sector != 0 &&
                              bpb32->fsinfo_sector != 0xFFFF &&
                              bpb32->fsinfo_sector < bpb->reserved_sectors)
-                            ? bpb32->fsinfo_sector : 0;
+                            ? base + bpb32->fsinfo_sector : 0;
     g_total_clusters = data_clusters + 2;
     if (g_total_clusters > fat_bytes / entry_bytes)   /* a FAT shorter than the volume */
         g_total_clusters = fat_bytes / entry_bytes;

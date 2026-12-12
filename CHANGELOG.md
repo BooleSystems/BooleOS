@@ -26,6 +26,7 @@ at the time.
 
 ### Added
 - **FAT32 (Phase 32-A, `docs/filesystem.md`).** The FAT driver (`kernel/fs/fat16.c`, name kept) mounts FAT16 and FAT32, picked from the cluster count as the FAT spec says: 28-bit FAT entries, the root directory as a cluster chain that grows when it is full, the high half of the first cluster in directory entries, the FSInfo free count and next-free hint kept up to date, and only the FAT sectors that changed written back (before, every flush wrote the whole FAT to every copy). On FAT32 the boot config sector moves to sector 2, because sector 1 is FSInfo. `tools/make_disk.sh` makes a 64 MB FAT32 disk and a 3 GB sparse one; new case `fat32` runs the selftest on FAT32, grows the root, checks the image with `fsck.vfat` and mounts the 3 GB volume. FAT16 disks work as before.
+- **Partitioned disks (Phase 32-B, first step).** `kernel/fs/volume.c` finds the FAT volume: at sector 0 as before (a "superfloppy"), or, when sector 0 is an MBR, in the first FAT partition of its table (types 0x04, 0x06, 0x0E, 0x0B, 0x0C) whose first sector is a FAT boot sector. The FAT driver, the boot config sector and the Safe Mode disk screen count from that start. `tools/make_disk.sh` makes a `fat32-mbr` disk (one FAT32 partition at sector 2048, as the installer will make), and the `fat32` case boots it on AHCI, checks the file it writes with mtools and `fsck.vfat`, and checks that the MBR and the gap before the partition are left alone.
 
 ### Changed
 - `kernel/version.h` is `0.32.0-nightly`.
