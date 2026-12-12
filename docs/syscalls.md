@@ -58,8 +58,9 @@ before the kernel touches it, see [security.md](security.md).
 ## Relevant files
 
 ```
-kernel/
+arch/x86/
   isr.asm             Exception stubs and the syscall gate (isr128)
+kernel/
   syscall.c/h         Syscall dispatcher
 ```
 

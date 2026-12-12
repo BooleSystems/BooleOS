@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
+// booleos/arch/x86/boot_info.c — the boot-information half of the HAL (hal.h)
+// on x86: what GRUB passes through Multiboot2 (magic, info block, module,
+// command line, memory map).
+
+#include "hal.h"
+#include "multiboot2.h"
+
+#define MULTIBOOT2_BOOT_MAGIC 0x36d76289
+
+static uintptr_t g_boot_info = 0;   // 0 = not initialized / invalid
+
+int hal_boot_init(uint32_t boot_magic, uintptr_t boot_info) {
+    if (boot_magic != MULTIBOOT2_BOOT_MAGIC) {
+        g_boot_info = 0;
+        return -1;
+    }
+    g_boot_info = boot_info;
+    g_debug_boot = boot_has_flag("debug");   // needs g_boot_info, set just above
+    return 0;
+}
+
+int boot_get_module(uint32_t *start, uint32_t *end) {
+    if (!g_boot_info || !start || !end) return 0;
+    return multiboot2_find_module((void *)g_boot_info, start, end);
+}
+
+int boot_get_info_region(uint32_t *addr, uint32_t *size) {
+    if (!g_boot_info || !addr || !size) return 0;
+    *addr = (uint32_t)g_boot_info;
+    *size = ((const mb2_header_t *)g_boot_info)->total_size;
+    return 1;
+}
+
+int boot_get_cmdline(char *out, int max) {
+    if (!g_boot_info || !out || max <= 0) return -1;
+
+    mb2_tag_cmdline_t *tag = multiboot2_find_cmdline((void *)g_boot_info);
+    if (!tag || tag->size <= sizeof(mb2_tag_t)) return -1;
+
+    int room = (int)(tag->size - sizeof(mb2_tag_t));   // bytes of string in the tag
+    int n = 0;
+    while (n < room && n < max - 1 && tag->string[n]) {
+        out[n] = tag->string[n];
+        n++;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+int boot_get_memory_map(boot_mem_region_t *out, int max) {
+    if (!g_boot_info || !out || max <= 0) return -1;
+
+    mb2_tag_mmap_t *tag = multiboot2_find_mmap((void *)g_boot_info);
+    if (!tag || tag->entry_size < sizeof(mb2_mmap_entry_t)) return -1;
+
+    uint8_t *p   = (uint8_t *)tag + sizeof(mb2_tag_mmap_t);
+    uint8_t *end = (uint8_t *)tag + tag->size;
+    int n = 0;
+
+    while (p + tag->entry_size <= end && n < max) {
+        const mb2_mmap_entry_t *e = (const mb2_mmap_entry_t *)p;
+        out[n].base   = e->base_addr;
+        out[n].length = e->length;
+        out[n].type   = e->type;
+        n++;
+        p += tag->entry_size;
+    }
+    return n;
+}

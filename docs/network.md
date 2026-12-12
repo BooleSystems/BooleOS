@@ -182,7 +182,7 @@ kernel/syscall.c/h         SYS_PING (37)
 kernel/main.c              net_service() in the idle loop
 user/shell.c               ping command
 kernel/drivers/pci.c/h     config writes, BAR sizing
-kernel/memory/vmm.c        kernel PDEs copied into every new directory
+arch/x86/vmm.c             kernel PDEs copied into every new directory
 tools/Makefile             run-net target
 tools/test/netpkt.py       frame builders and parsers for the net_* cases
 ```

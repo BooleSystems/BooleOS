@@ -458,7 +458,7 @@ class Vm:
 
     def red_cells(self):
         """Cells with a red background (the crash handler paints its banner
-        white-on-red, kernel/idt.c)."""
+        white-on-red, arch/x86/idt.c)."""
         raw = self.screen_raw()
         return sum(1 for i in range(1, 4000, 2) if (raw[i] >> 4) & 0x7 == 4)
 

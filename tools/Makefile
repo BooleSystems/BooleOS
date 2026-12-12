@@ -19,19 +19,21 @@ CFLAGS  = -m32 \
            -Wall \
            -Wextra \
            -I$(ROOT)/kernel \
+           -I$(ROOT)/include \
+           -I$(ROOT)/arch/x86/include \
            -I$(ROOT)
 
 ASMFLAGS = -f elf32
 
 LDFLAGS  = -m elf_i386 \
-            -T $(ROOT)/boot/linker.ld \
+            -T $(ROOT)/arch/x86/boot/linker.ld \
             --no-undefined
 
-ASM_SRCS = $(ROOT)/boot/boot.asm \
-            $(ROOT)/kernel/gdt_flush.asm \
-            $(ROOT)/kernel/isr.asm \
-            $(ROOT)/kernel/context_switch.asm \
-            $(ROOT)/kernel/usermode.asm
+ASM_SRCS = $(ROOT)/arch/x86/boot/boot.asm \
+            $(ROOT)/arch/x86/gdt_flush.asm \
+            $(ROOT)/arch/x86/isr.asm \
+            $(ROOT)/arch/x86/context_switch.asm \
+            $(ROOT)/arch/x86/usermode.asm
 
 C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/serial.c \
@@ -39,12 +41,17 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/ramfs.c \
             $(ROOT)/kernel/elf.c \
             $(ROOT)/kernel/exec.c \
-            $(ROOT)/kernel/gdt.c \
-            $(ROOT)/kernel/idt.c \
-            $(ROOT)/kernel/pic.c \
+            $(ROOT)/arch/x86/gdt.c \
+            $(ROOT)/arch/x86/idt.c \
+            $(ROOT)/arch/x86/pic.c \
             $(ROOT)/kernel/timer.c \
             $(ROOT)/kernel/keyboard.c \
-            $(ROOT)/kernel/tss.c \
+            $(ROOT)/arch/x86/tss.c \
+            $(ROOT)/arch/x86/interrupts.c \
+            $(ROOT)/arch/x86/context.c \
+            $(ROOT)/arch/x86/pit.c \
+            $(ROOT)/arch/x86/boot_info.c \
+            $(ROOT)/arch/x86/cpu.c \
             $(ROOT)/kernel/process.c \
             $(ROOT)/kernel/scheduler.c \
             $(ROOT)/kernel/pipe.c \
@@ -56,7 +63,7 @@ C_SRCS   = $(ROOT)/kernel/main.c \
             $(ROOT)/kernel/safeshell.c \
             $(ROOT)/kernel/messages.c \
             $(ROOT)/kernel/memory/pmm.c \
-            $(ROOT)/kernel/memory/vmm.c \
+            $(ROOT)/arch/x86/vmm.c \
             $(ROOT)/kernel/memory/heap.c \
             $(ROOT)/kernel/drivers/vga.c \
             $(ROOT)/kernel/drivers/ata.c \
@@ -125,7 +132,7 @@ all: dirs user $(KERNEL_ISO) $(DISK_IMG)
 	@echo ""
 
 dirs:
-	@mkdir -p $(BUILD)/boot
+	@mkdir -p $(BUILD)/arch/x86/boot
 	@mkdir -p $(BUILD)/kernel/drivers
 	@mkdir -p $(BUILD)/kernel/memory
 	@mkdir -p $(BUILD)/kernel/fs

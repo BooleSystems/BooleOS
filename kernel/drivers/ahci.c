@@ -13,6 +13,7 @@
 #include "pci.h"
 #include "../serial.h"
 #include "../memory/vmm.h"
+#include "arch/cpu.h"
 
 /* ── HBA registers (byte offsets from ABAR) ─────────────────────────── */
 #define HBA_GHC        0x04
@@ -99,14 +100,6 @@ static inline uint32_t rd(uint32_t off) { return *(volatile uint32_t *)(g_abar +
 static inline void     wr(uint32_t off, uint32_t v) { *(volatile uint32_t *)(g_abar + off) = v; }
 #define PRD(off) (HBA_PORT((uint32_t)g_port) + (off))
 
-static inline uint32_t irq_save_off(void) {
-    uint32_t f;
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(f) :: "memory");
-    return f;
-}
-static inline void irq_restore_flags(uint32_t f) {
-    __asm__ volatile ("pushl %0; popfl" :: "r"(f) : "memory", "cc");
-}
 
 /* ── port control ───────────────────────────────────────────────────── */
 
@@ -143,7 +136,7 @@ static void port_recover(void) {
 /* Runs one DMA command on slot 0 with g_bounce as the data buffer. Interrupts
    are off for the whole call. Returns 0 or -1. */
 static int run_command(uint8_t ata_cmd, uint32_t lba, int write, int count) {
-    uint32_t flags = irq_save_off();
+    uint32_t flags = irq_save();
     int rc = -1;
 
     for (uint32_t i = 0; i < SPIN_LIMIT; i++) {
@@ -173,7 +166,7 @@ static int run_command(uint8_t ata_cmd, uint32_t lba, int write, int count) {
 
     wr(PRD(P_IS), 0xFFFFFFFFu);
     wr(PRD(P_SERR), 0xFFFFFFFFu);
-    __asm__ volatile ("" ::: "memory");
+    cpu_compiler_barrier();
     wr(PRD(P_CI), 1u);
 
     for (uint32_t i = 0; i < SPIN_LIMIT; i++) {
@@ -192,7 +185,7 @@ out_recover:
     log_s("): port reset\n");
     port_recover();
 out:
-    irq_restore_flags(flags);
+    irq_restore(flags);
     return rc;
 }
 
@@ -292,22 +285,22 @@ uint32_t ahci_sector_count(void) { return g_ready ? g_sectors : 0; }
 
 int ahci_read_sector(uint32_t lba, void *buf) {
     if (!g_ready || !buf || lba >= g_sectors) return -1;
-    uint32_t flags = irq_save_off();
+    uint32_t flags = irq_save();
     int rc = run_command(ATA_CMD_READ_DMA_EXT, lba, 0, 1);
     if (rc == 0) {
         uint8_t *d = (uint8_t *)buf;
         for (int i = 0; i < 512; i++) d[i] = g_bounce[i];
     }
-    irq_restore_flags(flags);
+    irq_restore(flags);
     return rc;
 }
 
 int ahci_write_sector(uint32_t lba, const void *buf) {
     if (!g_ready || !buf || lba >= g_sectors) return -1;
-    uint32_t flags = irq_save_off();
+    uint32_t flags = irq_save();
     const uint8_t *s = (const uint8_t *)buf;
     for (int i = 0; i < 512; i++) g_bounce[i] = s[i];
     int rc = run_command(ATA_CMD_WRITE_DMA_EXT, lba, 1, 1);
-    irq_restore_flags(flags);
+    irq_restore(flags);
     return rc;
 }

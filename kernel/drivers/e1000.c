@@ -24,6 +24,7 @@
 #include "../memory/pmm.h"
 #include "../memory/vmm.h"
 #include "../serial.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 /* ── supported devices: add a line to support another 8254x ─────────── */
@@ -452,7 +453,7 @@ int e1000_poll_rx(uint8_t *out, uint16_t max) {
     /* d is volatile, so every poll reads the status from memory. The
        barrier keeps the compiler from reading the length or the buffer
        before the DD check (x86 does not reorder loads with loads). */
-    __asm__ volatile ("" : : : "memory");
+    cpu_compiler_barrier();
 
     uint32_t len    = d[2] & 0xFFFF;
     uint32_t errors = (st >> 8) & 0xFF;

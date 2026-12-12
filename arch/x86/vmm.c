@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-// booleos/kernel/memory/vmm.c
-#include "vmm.h"
-#include "pmm.h"
-#include "../hal.h"
-#include "../messages.h"
-#include "../irq.h"
+// booleos/arch/x86/vmm.c - x86 32-bit paging behind kernel/memory/vmm.h
+#include "memory/vmm.h"
+#include "memory/pmm.h"
+#include "hal.h"
+#include "messages.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 typedef uint32_t pde_t;
@@ -367,4 +367,43 @@ void vmm_dump(void) {
     console_puts(msg(MSG_VMM_PTS_USED));
     console_put_dec((pt_next - PAGE_TABLE_START) / PAGE_SIZE);
     console_puts("\n");
+}
+
+/* Shares every present user page of parent_dir with child_dir, copy-on-write
+   (see vmm.h). Called by process_fork() with interrupts off. User PDEs only:
+   a kernel PDE (MMIO mapped at boot) is already in the child from
+   vmm_create_directory(), and its frames are not PMM pages. */
+int vmm_share_user_cow(uint32_t parent_dir, uint32_t child_dir) {
+    uint32_t *parent_pd = (uint32_t *)phys_to_virt(parent_dir);
+    uint32_t cur_cr3 = read_cr3();
+
+    for (uint32_t di = 2; di < 1024; di++) {
+        if (!(parent_pd[di] & VMM_PRESENT)) continue;
+        if (!(parent_pd[di] & VMM_USER)) continue;
+        uint32_t *parent_pt = (uint32_t *)phys_to_virt(parent_pd[di] & 0xFFFFF000);
+
+        for (uint32_t ti = 0; ti < 1024; ti++) {
+            uint32_t pte = parent_pt[ti];
+            if (!(pte & VMM_PRESENT)) continue;
+
+            uint32_t virt  = (di << 22) | (ti << 12);
+            uint32_t frame = pte & 0xFFFFF000;
+            uint32_t share = pte & 0xFFF;
+            if (share & VMM_WRITABLE)
+                share = (share & ~VMM_WRITABLE) | VMM_COW;
+
+            if (pmm_page_ref(frame) != 0) return -1;
+            if (vmm_map_user_page_flags(child_dir, virt, frame, share) != 0) {
+                pmm_free_page(frame);   /* undo the reference: not mapped, the unwind can't see it */
+                return -1;
+            }
+
+            if (share != (pte & 0xFFF)) {
+                parent_pt[ti] = frame | share;
+                if (parent_dir == cur_cr3)
+                    __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
+            }
+        }
+    }
+    return 0;
 }

@@ -11,6 +11,7 @@
 #include "pipe.h"
 #include "process.h"
 #include "scheduler.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 typedef struct {
@@ -47,7 +48,7 @@ int pipe_read(uint32_t pipe_idx, char *buf, uint32_t len) {
     pipe_t *p = &pipe_table[pipe_idx];
 
     for (;;) {
-        __asm__ volatile ("cli");
+        cpu_irq_disable();
 
         if (p->count > 0) {
             uint32_t read = 0;
@@ -62,21 +63,21 @@ int pipe_read(uint32_t pipe_idx, char *buf, uint32_t len) {
                 p->write_waiter = 0;
                 if (w->state == PROCESS_BLOCKED) w->state = PROCESS_READY;
             }
-            __asm__ volatile ("sti");
+            cpu_irq_enable();
             return (int)read;
         }
 
         if (p->write_refs == 0) {
-            __asm__ volatile ("sti");
+            cpu_irq_enable();
             return 0;   /* EOF: empty, and no writer left to fill it */
         }
 
         process_t *self = process_current();
-        if (!self) { __asm__ volatile ("sti"); return 0; }
+        if (!self) { cpu_irq_enable(); return 0; }
 
         p->read_waiter = self;
         self->state = PROCESS_BLOCKED;
-        __asm__ volatile ("sti");
+        cpu_irq_enable();
 
         scheduler_block_current();   /* resumes once a writer or pipe_release_write() wakes us */
     }
@@ -88,10 +89,10 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
 
     uint32_t written = 0;
     for (;;) {
-        __asm__ volatile ("cli");
+        cpu_irq_disable();
 
         if (p->read_refs == 0) {
-            __asm__ volatile ("sti");
+            cpu_irq_enable();
             return -1;   /* broken pipe: no reader left, even mid-write */
         }
 
@@ -113,17 +114,17 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
                 if (r->state == PROCESS_BLOCKED) r->state = PROCESS_READY;
             }
 
-            if (written == len) { __asm__ volatile ("sti"); return 0; }
-            __asm__ volatile ("sti");
+            if (written == len) { cpu_irq_enable(); return 0; }
+            cpu_irq_enable();
             continue;   /* buffer is full again (or read_refs dropped) — recheck at the top */
         }
 
         process_t *self = process_current();
-        if (!self) { __asm__ volatile ("sti"); return -1; }
+        if (!self) { cpu_irq_enable(); return -1; }
 
         p->write_waiter = self;
         self->state = PROCESS_BLOCKED;
-        __asm__ volatile ("sti");
+        cpu_irq_enable();
 
         scheduler_block_current();   /* resumes once a reader or pipe_release_read() wakes us */
     }
@@ -131,23 +132,23 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
 
 void pipe_add_read_ref(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
-    __asm__ volatile ("cli");
+    cpu_irq_disable();
     pipe_table[pipe_idx].read_refs++;
-    __asm__ volatile ("sti");
+    cpu_irq_enable();
 }
 
 void pipe_add_write_ref(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
-    __asm__ volatile ("cli");
+    cpu_irq_disable();
     pipe_table[pipe_idx].write_refs++;
-    __asm__ volatile ("sti");
+    cpu_irq_enable();
 }
 
 void pipe_release_read(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
     pipe_t *p = &pipe_table[pipe_idx];
 
-    __asm__ volatile ("cli");
+    cpu_irq_disable();
     if (p->read_refs > 0) p->read_refs--;
 
     if (p->read_refs == 0) {
@@ -159,14 +160,14 @@ void pipe_release_read(uint32_t pipe_idx) {
         }
     }
     if (p->read_refs == 0 && p->write_refs == 0) p->used = 0;
-    __asm__ volatile ("sti");
+    cpu_irq_enable();
 }
 
 void pipe_release_write(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
     pipe_t *p = &pipe_table[pipe_idx];
 
-    __asm__ volatile ("cli");
+    cpu_irq_disable();
     if (p->write_refs > 0) p->write_refs--;
 
     if (p->write_refs == 0) {
@@ -178,5 +179,5 @@ void pipe_release_write(uint32_t pipe_idx) {
         }
     }
     if (p->read_refs == 0 && p->write_refs == 0) p->used = 0;
-    __asm__ volatile ("sti");
+    cpu_irq_enable();
 }

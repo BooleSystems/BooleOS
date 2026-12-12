@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/memory/vmm.h
-// Virtual Memory Manager — public interface
+// Virtual Memory Manager — public interface. The kernel calls these; the
+// implementation is the architecture's (arch/x86/vmm.c since Phase 27-B).
+// The VMM_* flag values below are the x86 PTE bits, so the x86 code uses them
+// as they are; another architecture translates them in its own vmm.c.
 
 #ifndef VMM_H
 #define VMM_H
@@ -116,6 +119,15 @@ uint32_t *vmm_get_user_pte(uint32_t pd_phys, uint32_t virt);
 // Returns 1 if a copy-on-write page was resolved, 0 if virt is not one (not
 // mapped, or not VMM_COW), -1 if out of memory for the copy.
 int vmm_cow_break(uint32_t pd_phys, uint32_t virt);
+
+// fork(): maps every present user page of parent_dir into child_dir at the
+// same frame, with one more reference on each frame; a writable page becomes
+// read-only + VMM_COW in both. A page already read-only stays so, one already
+// VMM_COW just gains a sharer. Call with interrupts off. Returns 0, or -1 if
+// a reference or a page table could not be had; the caller then destroys
+// child_dir (pages the parent already turned VMM_COW come back writable on
+// its next write, vmm_cow_break()).
+int vmm_share_user_cow(uint32_t parent_dir, uint32_t child_dir);
 
 // Resolves virt->phys in an arbitrary page directory (4 MB pages included)
 uint32_t vmm_get_phys_from_dir(uint32_t pd_phys, uint32_t virt);

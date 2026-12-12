@@ -5,7 +5,8 @@
 
 #include "vga.h"
 #include "../serial.h"
-#include "../irq.h"
+#include "arch/cpu.h"
+#include "arch/io.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -26,11 +27,6 @@ static uint8_t  term_color = 0;
 // ============================================================
 // Internal functions
 // ============================================================
-
-// Writes to an I/O port (needed to move the cursor)
-static inline void outb(uint16_t port, uint8_t val) {
-    __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
-}
 
 // Builds the VGA attribute byte: [bg(4) | fg(4)]
 static inline uint8_t vga_make_attr(vga_color_t fg, vga_color_t bg) {

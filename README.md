@@ -63,6 +63,7 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/filesystem.md](docs/filesystem.md) — ATA PIO driver, FAT16, VFS
 - [docs/pipes.md](docs/pipes.md) — in-kernel pipes, `SYS_EXEC_PIPE`, the shell's `cmd1 | cmd2`
 - [docs/hal.md](docs/hal.md) — hardware abstraction layer (console, input, block I/O, power, boot memory map)
+- [docs/arch.md](docs/arch.md) — what is specific to x86 (`arch/x86/`), the neutral interfaces in `include/arch/`, and how a port is added
 - [docs/safemode.md](docs/safemode.md) — Safe Mode: boot failure counter, config sector, text UI, restricted shell, previous-release entry, and the crash handler
 - [docs/security.md](docs/security.md) — userland pointer validation, Phase 14 bug history
 - [docs/pci.md](docs/pci.md) — PCI bus enumeration
@@ -83,18 +84,29 @@ memory: non-obvious architecture decisions and known technical debt.
 
 ```
 .github/workflows/test.yml   CI: `make test` on `nightly` and `current`, `make test-stable` on `stable`
-boot/
-  boot.asm            Multiboot2 header + _start
-  linker.ld           Memory layout (kernel @ 0x100000)
+arch/x86/             everything specific to x86 32-bit (Phase 27-B, see docs/arch.md)
+  boot/boot.asm       Multiboot2 header + _start
+  boot/linker.ld      Memory layout (kernel @ 0x100000)
+  include/            arch_cpu.h, arch_io.h, arch_context.h: the x86 side of include/arch/
+  gdt.c/h, gdt_flush.asm  Global Descriptor Table
+  tss.c/h             Task State Segment
+  idt.c/h             Interrupt Descriptor Table + exception handler
+  isr.asm             Exception stubs, IRQ stubs and the syscall gate (isr128)
+  pic.c/h             8259 PIC
+  pit.c               PIT 100 Hz tick source
+  interrupts.c        arch_irq_install() and the boot steps (GDT, PIC, IDT)
+  context.c           kernel stacks for new and forked processes, user entry
+  context_switch.asm  ESP context switch
+  usermode.asm/h      jump_to_usermode
+  vmm.c               paging: Virtual Memory Manager (vmm_cow_break(), vmm_share_user_cow())
+  boot_info.c         Multiboot2 side of the HAL's boot information
+  multiboot2.h        Multiboot2 tag parser
+  cpu.c               cpu_force_reset()
+include/arch/         architecture-neutral interfaces: cpu.h, io.h, interrupts.h, timer.h, context.h
 kernel/
   main.c              kmain: initialization and the scheduler loop
   version.h           Single source of truth for the version string
-  irq.h               irq_save()/irq_restore(): interrupt-off critical sections
-  gdt.c/asm           Global Descriptor Table
-  idt.c               Interrupt Descriptor Table + exception handler
-  isr.asm             Exception stubs and the syscall gate (isr128)
-  pic.c               8259 PIC
-  timer.c             PIT 100 Hz
+  timer.c             tick count, sleeping and preemption (the PIT is in arch/x86)
   keyboard.c          PS/2 keyboard (scan codes to key codes)
   input.c/h           Deflection input queue (all keyboards and mice) — see docs/input.md
   input_event.h       input_event_t and key codes, shared with userland
@@ -105,13 +117,9 @@ kernel/
   crashdump.c/h       the crash path: save the crash record, reset — see docs/safemode.md
   messages.c/h        msg(ID): central table of kernel output text — see docs/hal.md
   pipe.c/h            Inter-process pipes (fixed pool)
-  tss.c               Task State Segment
   process.c/h         Process table + process_fork()
   scheduler.c/h       Cooperative round-robin
-  context_switch.asm  ESP context switch
-  usermode.asm        jump_to_usermode
   syscall.c/h         Syscall dispatcher
-  multiboot2.h        Multiboot2 tag parser
   ramfs.c/h           Flat ramfs (find by name)
   elf.c/h             ELF32 loader
   exec.c/h            exec(): ramfs → ELF → spawn
@@ -133,7 +141,7 @@ kernel/
     vfs.c/h           ramfs + FAT16 dispatcher
   memory/
     pmm.c             Physical Memory Manager (per-page reference count)
-    vmm.c             Virtual Memory Manager (vmm_cow_break())
+    vmm.h             Virtual Memory Manager interface (the code is arch/x86/vmm.c)
     heap.c            kmalloc/kfree
 user/
   lib/messages.c/h    msg(ID): userland output-text table (shell, edit, cat) — see docs/hal.md

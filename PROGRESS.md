@@ -16,8 +16,9 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 Current version: **0.26.0** (`kernel/version.h`). Last closed phase:
 **Phase 26** (USB keyboard and mouse through xHCI, Deflection input queue,
 `lsusb`/`inputmon`), released as `0.26.0`, tagged `v0.26.0`.
-Next: Phase 27 (heap and identity-map redesign, `arch/x86`). `nightly`
-carries `0.27.0-nightly` work from here on.
+Phase 27 in progress on `nightly` (`0.27.0-nightly`): 27-A (kernel memory
+above 8 MB) and 27-B (`arch/x86` split) done; next, six more selftest cases
+(approved by the owner on 2026-12-12), then the 0.27.0 release.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 LGPL-3.0-or-later for `user/lib/`, MIT for `sdk/`, from 0.25.0-nightly; releases
@@ -275,6 +276,11 @@ package manager phase was deliberately decided against — don't add one.
   the heap has its own 64 MB virtual range at 0xE0000000, devices are mapped at
   0xE4000000, and the PMM manages RAM up to 512 MB. All kernel page tables are
   made in `vmm_init()` so every directory shares them. See `docs/memory.md`.
+- **x86 code lives in `arch/x86/`, behind `include/arch/*.h` (0.27):** code
+  outside `arch/` has no assembly, no inline asm and no x86 header; it calls
+  `irq_save`/`cpu_*`, `arch/io.h`, `arch_irq_install`, `arch_stack_for_*`.
+  The PC drivers stay in `kernel/`. `source_rules` enforces it. See
+  `docs/arch.md`.
 - **HAL (`kernel/hal.h`) is a forwarding layer, not a rewrite**: the
   interface is arch-neutral, `hal.c` just calls the existing drivers; the
   exception handler (`idt.c`) and driver bring-up deliberately bypass it.

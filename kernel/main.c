@@ -11,16 +11,14 @@
 #include "safemode.h"
 #include "crashdump.h"
 #include "serial.h"
-#include "gdt.h"
-#include "idt.h"
-#include "pic.h"
+#include "arch/cpu.h"
+#include "arch/interrupts.h"
 #include "timer.h"
 #include "keyboard.h"
 #include "memory/pmm.h"
 #include "memory/vmm.h"
 #include "memory/heap.h"
 #include "scheduler.h"
-#include "multiboot2.h"
 #include "ramfs.h"
 #include "exec.h"
 #include "drivers/ata.h"
@@ -109,7 +107,7 @@ static void print_separator(void) {
 }
 
 
-void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
+void kmain(uint32_t boot_magic, uint32_t boot_info) {
     serial_init();
     vga_init();
 
@@ -127,7 +125,7 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
 
     // Multiboot
     print_tag(msg(MSG_TAG_BOOT));
-    if (hal_boot_init(multiboot_magic, multiboot_info_addr) < 0) {
+    if (hal_boot_init(boot_magic, boot_info) < 0) {
         console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
         console_puts(msg(MSG_BOOT_INVALID_MULTIBOOT2_MAGIC));
         goto hang;
@@ -137,8 +135,7 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
 
     // ramfs module (optional)
     uint32_t mod_start = 0, mod_end = 0;
-    int has_module = multiboot2_find_module((void *)multiboot_info_addr,
-                                            &mod_start, &mod_end);
+    int has_module = boot_get_module(&mod_start, &mod_end);
     {
         print_tag(msg(MSG_TAG_BOOT));
         if (has_module) {
@@ -157,20 +154,19 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     // GDT
     print_tag(msg(MSG_TAG_GDT));
     console_puts(msg(MSG_BOOT_GDT_INITIALIZING));
-    gdt_init();
+    arch_cpu_tables_init();
     print_ok();
 
     // PIC
     print_tag(msg(MSG_TAG_PIC));
     console_puts(msg(MSG_BOOT_REMAPPING_IRQS));
-    pic_init();
-    for (int i = 0; i < 16; i++) pic_mask_irq((uint8_t)i);
+    arch_irq_controller_init();
     print_ok();
 
     // IDT
     print_tag(msg(MSG_TAG_IDT));
     console_puts(msg(MSG_BOOT_INSTALLING_VECTORS));
-    idt_init();
+    arch_interrupts_init();
     print_tag("       ");
     print_ok();
 
@@ -186,7 +182,7 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
     keyboard_init();
     print_ok();
 
-    __asm__ volatile ("sti");
+    cpu_irq_enable();
 
     // ATA + boot failure counter (Phase 18-B). The disk comes up right after the
     // interrupts are on and BEFORE the PMM/VMM/heap/scheduler, so the counter can
@@ -263,8 +259,9 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
         // addresses, not because they happen to sit inside the 1-4MB reservation.
         if (has_module)
             pmm_mark_used(mod_start, mod_end - mod_start);
-        pmm_mark_used(multiboot_info_addr,
-                      ((const mb2_header_t *)multiboot_info_addr)->total_size);
+        uint32_t info_addr, info_size;
+        if (boot_get_info_region(&info_addr, &info_size))
+            pmm_mark_used(info_addr, info_size);
     }
     print_tag("       ");
     print_ok();
@@ -368,10 +365,11 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
        on, including right after a process blocked and switched back here.
        Checked with interrupts on, such a wakeup was missed and the CPU sat
        in hlt until the next PIT tick (10 ms per disk wait, ~120 s per
-       headless selftest; docs/scheduler.md, "Idle loop"). "sti; hlt" must
-       stay one asm statement with nothing in between: sti only lets
-       interrupts in after the NEXT instruction, so an IRQ pending from the
-       check on is taken by the hlt itself and wakes it, never lost. */
+       headless selftest; docs/scheduler.md, "Idle loop"). Enabling interrupts
+       and halting must be one step (cpu_irq_enable_and_wait(); on x86 one
+       "sti; hlt" statement: sti only lets interrupts in after the NEXT
+       instruction), so an IRQ pending from the check on is taken by the
+       halt itself and wakes it, never lost. */
     for (;;) {
         scheduler_run_once();
         /* Network step (Phase 24-C): receive, answer, move the pending ping
@@ -382,14 +380,13 @@ void kmain(uint32_t multiboot_magic, uint32_t multiboot_info_addr) {
            result when the timer wakes it. With nothing READY the hlt below
            lasts until the next IRQ, so a frame waits at most one tick. */
         net_service();
-        __asm__ volatile ("cli" ::: "memory");
+        cpu_irq_disable();
         if (scheduler_has_ready())
-            __asm__ volatile ("sti" ::: "memory");
+            cpu_irq_enable();
         else
-            __asm__ volatile ("sti; hlt" ::: "memory");
+            cpu_irq_enable_and_wait();
     }
 
 hang:
-    __asm__ volatile ("cli");
-    for (;;) __asm__ volatile ("hlt");
+    cpu_halt_forever();
 }

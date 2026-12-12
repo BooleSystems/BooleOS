@@ -4,7 +4,7 @@
 #include "vmm.h"
 #include "../hal.h"
 #include "../messages.h"
-#include "../irq.h"
+#include "arch/cpu.h"
 #include "../process.h"
 #include "../serial.h"
 #include <stdint.h>

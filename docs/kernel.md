@@ -33,7 +33,7 @@
 
 ## Exceptions: the crash handler (Phase 20)
 
-An unhandled CPU exception is fatal (there is no per-process fault isolation yet). `exception_handler()` (`kernel/idt.c`) no longer just halts: with interrupts off it saves a crash record into the boot config sector through polling-only ATA I/O, prints the red screen, and resets the machine (8042 pulse, then a triple fault), after which Safe Mode shows the crash. If the record cannot be saved it halts with the screen readable instead. The full description, the record format and how to test it are in `docs/safemode.md`. Supporting pieces: `timer_poll_delay_ms()` (a delay that reads the PIT counter directly, usable with interrupts off) and `power_reboot_request()` (the reset pulse without the wait or the message).
+An unhandled CPU exception is fatal (there is no per-process fault isolation yet). `exception_handler()` (`arch/x86/idt.c`) no longer just halts: with interrupts off it saves a crash record into the boot config sector through polling-only ATA I/O, prints the red screen, and resets the machine (8042 pulse, then a triple fault), after which Safe Mode shows the crash. If the record cannot be saved it halts with the screen readable instead. The full description, the record format and how to test it are in `docs/safemode.md`. Supporting pieces: `timer_poll_delay_ms()` (a delay that reads the PIT counter directly, usable with interrupts off) and `power_reboot_request()` (the reset pulse without the wait or the message).
 
 ## Power: reboot and shutdown (`kernel/power.c/h`)
 
@@ -71,21 +71,19 @@ To add a new user program to the ramfs (the same steps used to add
 ## Relevant files
 
 ```
-boot/
-  boot.asm            Multiboot2 header + _start
-  linker.ld           Memory layout (kernel @ 0x100000)
+arch/x86/             x86 32-bit code (boot, GDT/IDT/PIC/PIT/TSS, paging, context switch), see docs/arch.md
+  boot/boot.asm       Multiboot2 header + _start
+  boot/linker.ld      Memory layout (kernel @ 0x100000)
+  idt.c, isr.asm      Interrupt Descriptor Table, exception handler, syscall gate (isr128)
+  multiboot2.h        Multiboot2 tag parser
+include/arch/         architecture-neutral interfaces the kernel includes instead
 kernel/
   main.c              kmain: initialization and the scheduler loop
   version.h           Single source of truth for the version string
   serial.c/h          Serial driver (initialized before VGA; mirrored by vga_putchar())
-  gdt.c/asm           Global Descriptor Table
-  idt.c               Interrupt Descriptor Table + exception handler
-  isr.asm             Exception stubs and the syscall gate (isr128)
-  pic.c               8259 PIC
-  timer.c             PIT 100 Hz
+  timer.c             tick count, sleeping and preemption
   keyboard.c          PS/2 keyboard (scan codes to key codes)
   input.c/h           Deflection input queue, see docs/input.md
-  multiboot2.h        Multiboot2 tag parser
   ramfs.c/h           Flat ramfs (find by name)
   elf.c/h             ELF32 loader
   exec.c/h            exec(): vfs_open() (ramfs, then FAT16) → ELF → spawn

@@ -4,7 +4,7 @@
 #include "../hal.h"
 #include "../messages.h"
 #include "../memory/heap.h"
-#include "../irq.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 /* ── BPB (BIOS Parameter Block) — fixed on-disk layout ─────── */

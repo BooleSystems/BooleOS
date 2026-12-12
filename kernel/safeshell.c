@@ -6,6 +6,7 @@
 
 #include "safeshell.h"
 #include "hal.h"
+#include "arch/cpu.h"
 #include "messages.h"
 #include "fs/fat16.h"
 
@@ -21,17 +22,17 @@ static uint32_t g_cwd = 0;            // current directory cluster (0 = root)
 // ── helpers ──────────────────────────────────────────────────────────
 
 // Same pattern as safemode.c's read_key(): check with interrupts off, then
-// "sti; hlt" as one statement, so a key landing in between is not left
+// enable interrupts and wait as one step, so a key landing in between is not left
 // waiting for the next timer tick.
 static int read_key(void) {
     for (;;) {
-        __asm__ volatile ("cli" ::: "memory");
+        cpu_irq_disable();
         int c = input_poll_key();
         if (c != -1) {
-            __asm__ volatile ("sti" ::: "memory");
+            cpu_irq_enable();
             return c;
         }
-        __asm__ volatile ("sti; hlt" ::: "memory");   // the keyboard IRQ wakes us
+        cpu_irq_enable_and_wait();   // the keyboard IRQ wakes us
     }
 }
 

@@ -29,6 +29,7 @@
 #include "../timer.h"
 #include "../memory/vmm.h"
 #include "../memory/pmm.h"
+#include "arch/cpu.h"
 
 /* ── register offsets ──────────────────────────────────────────────── */
 /* capability registers */
@@ -182,7 +183,7 @@ static void log_x(uint32_t v, int digits) {
 static inline uint32_t rd(uint32_t addr) { return *(volatile uint32_t *)addr; }
 static inline void wr(uint32_t addr, uint32_t v) { *(volatile uint32_t *)addr = v; }
 static inline uint8_t rd8(uint32_t addr) { return *(volatile uint8_t *)addr; }
-static inline void barrier(void) { __asm__ volatile ("" ::: "memory"); }
+static inline void barrier(void) { cpu_compiler_barrier(); }
 
 static void zero(void *p, uint32_t n) {
     uint8_t *b = (uint8_t *)p;

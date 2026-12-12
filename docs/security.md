@@ -11,7 +11,7 @@ memory read/write bugs (`sys_write`, `sys_read`, `sys_write_file`,
 `user_kptr()`) the same gap in `sys_open`/`sys_create`/`sys_exec`/
 `sys_getarg`. Leftover debug output was also removed from `sys_open`.
 
-The key mechanism is `vmm_get_user_phys_from_dir()` (`kernel/memory/vmm.c`),
+The key mechanism is `vmm_get_user_phys_from_dir()` (`arch/x86/vmm.c`),
 deliberately stricter than the pre-existing `vmm_get_phys_from_dir()`: it
 also requires `VMM_USER` on both the PDE and PTE, not just "present". This
 distinction is the whole fix — every process's page directory clones the
@@ -46,7 +46,7 @@ Since Phase 21, `fork()` maps the parent's user pages into the child at the same
 
 - It is bounded by `PROCESS_MAX` (16), because a process maps a given page at most once. `uint16_t` is far more than that needs, a compile-time check in `pmm.c` fails the build if `PROCESS_MAX` reaches 65535, and `pmm_page_ref()` returns -1 instead of wrapping (`process_fork()` then fails and unwinds).
 - A page that is marked used but has a count of 0 was reserved with `pmm_mark_used()` and never allocated. `pmm_free_page()` frees it directly, and `pmm_page_ref()` counts it as having one owner first, so sharing it cannot make it look free.
-- Allocation, reference and free run with interrupts off (`irq_save()`/`irq_restore()`, `kernel/irq.h`), so a timer tick cannot interleave two read-modify-writes of the same count. The `fork()` sharing pass, `vmm_cow_break()` and `release_user_pages()` are interrupt-off sections as well, for the same reason.
+- Allocation, reference and free run with interrupts off (`irq_save()`/`irq_restore()`, `include/arch/cpu.h`), so a timer tick cannot interleave two read-modify-writes of the same count. The `fork()` sharing pass, `vmm_cow_break()` and `release_user_pages()` are interrupt-off sections as well, for the same reason.
 - `process_exit()` releases the process's pages, clears `cr3` and marks the slot unused in one interrupt-off section. A tick in between could otherwise switch to the process with a released address space, or let a second exit of the same process release the pages again. A slot claimed by `fork()` or a spawn starts with `cr3 = 0`, so killing a half-built process releases nothing.
 
 **The kernel breaks copy-on-write before writing user memory.** The kernel writes user memory through the physical address (the first 8 MB are identity-mapped), not through the process's page tables. A read-only PTE does not stop such a write, so a `copy_to_user()` into a buffer on a shared page would change the frame the other process still maps. `user_kptr_write()` (`kernel/syscall.c`) calls `vmm_cow_break()` for the target address first, then resolves the pointer as `user_kptr()` does. It is used by:
@@ -69,10 +69,12 @@ Known limits:
 ```
 kernel/
   syscall.c/h         user_ptr_valid(), copy_from_user(), copy_to_user(), user_kptr(), user_kptr_write(), sys_pageref()
-  memory/vmm.c        vmm_get_user_phys_from_dir(), vmm_cow_break(), CR0.WP in vmm_init()
   memory/pmm.c/h      per-page reference count (pmm_page_ref(), pmm_free_page())
-  process.c           process_fork() sharing pass, release_user_pages(), process_exit()
-  idt.c               exception_handler(): copy-on-write fault check
-  irq.h               irq_save()/irq_restore()
+  process.c           process_fork(), release_user_pages(), process_exit()
   elf.c/h             elf_load(): validates the program file against its size
+arch/x86/
+  vmm.c               vmm_get_user_phys_from_dir(), vmm_cow_break(), vmm_share_user_cow(), CR0.WP in vmm_init()
+  idt.c               exception_handler(): copy-on-write fault check
+include/arch/
+  cpu.h               irq_save()/irq_restore()
 ```

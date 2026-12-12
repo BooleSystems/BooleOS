@@ -27,6 +27,7 @@ at the time.
 ### Added
 - **Kernel memory above 8 MB (Phase 27-A).** The kernel now has a direct map of physical RAM at `0xC0000000` (4 MB pages, up to 512 MB), a 64 MB heap at `0xE0000000` and an MMIO window at `0xE4000000` (`vmm_map_mmio()`). The PMM manages up to 512 MB and hands out high frames first; `pmm_alloc_page_low()` gives frames below 16 MB for drivers that need them (e1000 rings). The address space table is in `docs/memory.md`.
 - `exec()` takes programs up to 16 MB (it stopped at 192 KB). Test case `bigprog`: a program with 1 MB of initialized data and 4 MB of `.bss` is copied to the disk and run four times; every byte is checked and `Heap`/`PMM` must not move after the first run. Test case `heap`: after one such run `Heap` free is above 1 MB, and rounds of short programs plus another big one leave `Heap` and `PMM` unchanged.
+- `docs/arch.md`: what is specific to x86 and the interfaces a port implements.
 - Test case `mem_sizes`: boots with 32 MB and with 1 GB of RAM; the PMM manages what is there up to its 512 MB limit and `bigprog` runs on both.
 - `Vm(disk_files=...)` in the test driver copies host files onto the VM's FAT16 disk before boot, and `Vm(mem=...)` sets the RAM size.
 
@@ -36,6 +37,7 @@ at the time.
 - `tools/verify_release.sh` reads the Release and downloads its zip through GitHub's REST API (`gh api`) instead of `gh release view`/`gh release download`, so it also runs where the GraphQL API is not available.
 - `CLAUDE.md`: after the Release is published, the release checklist runs the website's `update.yml` workflow so the site shows the new version.
 - Page tables, user frames, the AHCI and xHCI rings and the ELF loader reach physical memory through `phys_to_virt()` instead of relying on identity-mapped frames. The identity map now covers only the first 8 MB, which the boot code and the legacy drivers use.
+- **x86 code moved to `arch/x86/` (Phase 27-B).** The boot code, GDT/IDT/PIC/TSS/PIT, the context switch, the user-mode entry, the Multiboot2 parsing and the paging code now live in `arch/x86/`. The rest of the kernel uses small neutral interfaces in `include/arch/` (`cpu.h`, `io.h`, `interrupts.h`, `timer.h`, `context.h`) instead of inline `cli`/`sti`/`hlt`, copied port I/O helpers and a hand-built x86 stack frame in `process.c`. No change in behavior. The `source_rules` test case now fails on assembly or an `arch/` header used outside `arch/`.
 - `make test-elf` checks big programs with coarser truncation steps and 200 fuzz rounds, so it still runs in seconds.
 
 ### Fixed

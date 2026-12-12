@@ -6,6 +6,7 @@
 #include "bootcfg.h"
 #include "power.h"
 #include "timer.h"
+#include "arch/cpu.h"
 
 #define K_PENDING "crash_pending"
 #define K_TYPE    "crash_type"
@@ -51,20 +52,11 @@ int crash_save(const crash_info_t *info) {
 
 void crash_pause_ms(uint32_t ms) { timer_poll_delay_ms(ms); }
 
-// With the IDT empty the CPU cannot deliver the interrupt below (nor the fault
-// that raises, nor the double fault after it): a triple fault, which resets it.
-static void triple_fault(void) {
-    static const struct { uint16_t limit; uint32_t base; } __attribute__((packed)) empty_idt = { 0, 0 };
-    __asm__ volatile ("lidt %0\n\tint3" : : "m"(empty_idt));
-    for (;;) __asm__ volatile ("hlt");
-}
-
 void crash_reset(void) {
-    __asm__ volatile ("cli");
+    cpu_irq_disable();
     power_reboot_request();          // the 8042 reset pulse (what `reboot` uses)
     timer_poll_delay_ms(500);        // give it time, counted without IRQs
-    triple_fault();                  // still here: force the reset
-    for (;;) __asm__ volatile ("hlt");
+    cpu_force_reset();               // still here: fault the CPU into a reset
 }
 
 // ── boot / Safe Mode side ────────────────────────────────────────────

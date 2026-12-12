@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
-// booleos/kernel/tss.c
+// booleos/arch/x86/tss.c
 #include "tss.h"
 #include <stdint.h>
 

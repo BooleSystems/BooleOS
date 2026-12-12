@@ -5,8 +5,8 @@
 #include "messages.h"
 #include "memory/vmm.h"
 #include "memory/pmm.h"
-#include "tss.h"
-#include "irq.h"
+#include "arch/cpu.h"
+#include "arch/context.h"
 #include "memory/heap.h"
 #include "drivers/ata.h"
 #include <stdint.h>
@@ -24,24 +24,6 @@ static uint32_t alloc_pid(void) {
     uint32_t pid = next_pid++;
     irq_restore(flags);
     return pid;
-}
-
-static uint32_t *stack_push(uint32_t *stack, uint32_t value) {
-    stack--;
-    *stack = value;
-    return stack;
-}
-
-static uint32_t build_initial_stack(void *stack_mem, uint32_t stack_size, void (*bootstrap)(void)) {
-    uint32_t *stack = (uint32_t *)((uint8_t *)stack_mem + stack_size);
-
-    stack = stack_push(stack, (uint32_t)bootstrap);
-    stack = stack_push(stack, 0);
-    stack = stack_push(stack, 0);
-    stack = stack_push(stack, 0);
-    stack = stack_push(stack, 0);
-
-    return (uint32_t)stack;
 }
 
 static void copy_name(char *dst, const char *src) {
@@ -124,7 +106,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     p->arg        = (void *)user_entry;  /* user process's EIP */
     p->stack      = process_stacks[slot];
     p->stack_size = PROCESS_STACK_SIZE;
-    p->esp        = build_initial_stack(p->stack, p->stack_size, bootstrap);
+    p->esp        = arch_stack_for_new((uint8_t *)p->stack + p->stack_size, bootstrap);
     p->cr3        = cr3;
     p->user_esp   = user_esp;
     p->user_stack = 0;
@@ -173,7 +155,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
        preemptive timer can't both pick the same slot —
        process_spawn_user() claims its slot the same way. */
     int slot = -1;
-    __asm__ volatile ("cli");
+    cpu_irq_disable();
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
         if (process_table[i].state == PROCESS_UNUSED) {
             slot = (int)i;
@@ -187,13 +169,13 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
             break;
         }
     }
-    __asm__ volatile ("sti");
+    cpu_irq_enable();
     if (slot < 0)
         return 0;   /* table full — nothing allocated yet, nothing to undo */
 
     process_t *child = &process_table[slot];
     copy_name(child->name, parent->name);
-    child->entry      = 0;    /* unused: the child resumes via isr128_resume, not a bootstrap */
+    child->entry      = 0;    /* unused: the child resumes from its syscall frame, not a bootstrap */
     child->arg        = 0;
     child->stack       = process_stacks[slot];
     child->stack_size  = PROCESS_STACK_SIZE;
@@ -237,43 +219,8 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
         return 0;
     }
 
-    uint32_t *parent_pd = (uint32_t *)phys_to_virt(parent->cr3);
-    uint32_t cur_cr3;
-    __asm__ volatile ("mov %%cr3, %0" : "=r"(cur_cr3));
-    int failed = 0;
-
     uint32_t flags = irq_save();
-    for (uint32_t di = 2; di < 1024 && !failed; di++) {
-        if (!(parent_pd[di] & VMM_PRESENT)) continue;
-        /* A kernel PDE (MMIO mapped at boot): the child already has it from
-           vmm_create_directory(), and its frames are not PMM pages. */
-        if (!(parent_pd[di] & VMM_USER)) continue;
-        uint32_t *parent_pt = (uint32_t *)phys_to_virt(parent_pd[di] & 0xFFFFF000);
-
-        for (uint32_t ti = 0; ti < 1024; ti++) {
-            uint32_t pte = parent_pt[ti];
-            if (!(pte & VMM_PRESENT)) continue;
-
-            uint32_t virt  = (di << 22) | (ti << 12);
-            uint32_t frame = pte & 0xFFFFF000;
-            uint32_t share = pte & 0xFFF;
-            if (share & VMM_WRITABLE)
-                share = (share & ~VMM_WRITABLE) | VMM_COW;
-
-            if (pmm_page_ref(frame) != 0) { failed = 1; break; }
-            if (vmm_map_user_page_flags(child_cr3, virt, frame, share) != 0) {
-                pmm_free_page(frame);   /* undo the reference: not mapped, the unwind can't see it */
-                failed = 1;
-                break;
-            }
-
-            if (share != (pte & 0xFFF)) {
-                parent_pt[ti] = frame | share;
-                if (parent->cr3 == cur_cr3)
-                    __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
-            }
-        }
-    }
+    int failed = vmm_share_user_cow(parent->cr3, child_cr3) != 0;
 
     if (failed) {
         /* Drops the child's references and frees its page tables and
@@ -291,29 +238,12 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
     child->cr3 = child_cr3;
 
     /* ── 3. fabricate the child's kernel stack ─────────────────────
-       Lays out, from the top of the child's stack down: the 13-word
-       frame captured from the parent's syscall entry (with eax
-       already zeroed by the caller — see sys_fork() in syscall.c),
-       then the same 4-dummy-words-plus-return-address prologue
-       build_initial_stack() uses for brand-new processes, except the
-       "return address" is isr128_resume instead of a bootstrap
-       function. The first time the scheduler runs this process,
-       context_switch()'s pop/ret lands on isr128_resume, which does
-       'popa; iret' using the frame right above it — resuming exactly
-       where the parent's fork() syscall was, with eax=0. */
-    extern void isr128_resume(void);
-
-    uint32_t *top   = (uint32_t *)((uint8_t *)child->stack + child->stack_size);
-    uint32_t *frame = top - 13;
-    for (int i = 0; i < 13; i++) frame[i] = saved_frame[i];
-
-    uint32_t *sp = frame;
-    sp = stack_push(sp, (uint32_t)isr128_resume);
-    sp = stack_push(sp, 0);   /* edi */
-    sp = stack_push(sp, 0);   /* esi */
-    sp = stack_push(sp, 0);   /* ebx */
-    sp = stack_push(sp, 0);   /* ebp */
-    child->esp = (uint32_t)sp;
+       The first time the scheduler runs this process it returns to user
+       mode exactly where the parent's fork() syscall was, with the return
+       value already zeroed by the caller (sys_fork() in syscall.c). The
+       stack layout that makes this happen belongs to the architecture
+       (arch_stack_for_fork(), include/arch/context.h). */
+    child->esp = arch_stack_for_fork((uint8_t *)child->stack + child->stack_size, saved_frame);
 
     child->state = PROCESS_READY;
     return child;

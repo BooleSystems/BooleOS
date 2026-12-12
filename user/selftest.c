@@ -256,7 +256,7 @@ void _start(void) {
 
     /* 6. Security: an obviously-invalid pointer must be rejected by the
        syscall, not crash the kernel. 0x1000 falls inside the kernel's
-       shared 0-8MB identity map (kernel/memory/vmm.c: vmm_init() maps
+       shared 0-8MB identity map (arch/x86/vmm.c: vmm_init() maps
        0-8MB with VMM_KERNEL, never VMM_USER, and every process's own
        directory clones those same two PDEs) — present in this
        process's page directory, but not VMM_USER, so

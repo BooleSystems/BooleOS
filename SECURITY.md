@@ -57,11 +57,14 @@ The kernel writes user memory through the physical address, not through the proc
 ```
 kernel/
   memory/pmm.c/h      per-page reference count: pmm_page_ref(), pmm_page_refcount(), pmm_free_page()
-  memory/vmm.c/h      VMM_COW, vmm_cow_break(), vmm_get_user_pte(), CR0.WP in vmm_init()
-  process.c           process_fork() (sharing pass), release_user_pages(), process_exit()
-  idt.c               exception_handler(): copy-on-write fault check before the fatal path
+  memory/vmm.h        VMM_COW and the VMM interface
+  process.c           process_fork(), release_user_pages(), process_exit()
   syscall.c           user_kptr_write(), copy_to_user(), sys_getarg(), sys_pageref()
-  irq.h               irq_save()/irq_restore()
+arch/x86/
+  vmm.c               vmm_cow_break(), vmm_share_user_cow() (the fork sharing pass), vmm_get_user_pte(), CR0.WP in vmm_init()
+  idt.c               exception_handler(): copy-on-write fault check before the fatal path
+include/arch/
+  cpu.h               irq_save()/irq_restore()
 user/
   selftest.c          tests 22 to 24: private writes, three generations, preemption
 ```

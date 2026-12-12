@@ -103,7 +103,8 @@ VMM (`vmm_get_user_phys_from_dir()`, `user_ptr_valid()`, `copy_from_user()`/
 ```
 kernel/memory/
   pmm.c             Physical Memory Manager, per-page reference count
-  vmm.c             Virtual Memory Manager, vmm_cow_break()
+  vmm.h             Virtual Memory Manager interface
   heap.c            kmalloc/kfree
-kernel/irq.h        irq_save()/irq_restore()
+arch/x86/vmm.c      Virtual Memory Manager (x86 paging), vmm_cow_break(), vmm_share_user_cow()
+include/arch/cpu.h  irq_save()/irq_restore()
 ```

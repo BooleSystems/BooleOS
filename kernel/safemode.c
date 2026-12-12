@@ -14,11 +14,12 @@
 
 #include "safemode.h"
 #include "hal.h"
+#include "arch/cpu.h"
 #include "bootcfg.h"
 #include "messages.h"
 #include "safeshell.h"
 #include "crashdump.h"
-#include "idt.h"
+#include "arch/interrupts.h"   // exception_name()
 #include "memory/pmm.h"
 #include "memory/vmm.h"
 #include "memory/heap.h"
@@ -34,18 +35,18 @@ static safemode_reason_t g_reason;
 // ── small helpers ────────────────────────────────────────────────────
 
 // Blocks until a key is available; hlt wakes on the keyboard IRQ (or the
-// timer). The check runs with interrupts off and "sti; hlt" is one asm
-// statement, so a key that arrives between the check and the hlt wakes the hlt
+// timer). The check runs with interrupts off and cpu_irq_enable_and_wait() is
+// one step, so a key that arrives between the check and the hlt wakes the hlt
 // instead of waiting for the next timer tick (docs/scheduler.md, "Idle loop").
 static int read_key(void) {
     for (;;) {
-        __asm__ volatile ("cli" ::: "memory");
+        cpu_irq_disable();
         int c = input_poll_key();
         if (c != -1) {
-            __asm__ volatile ("sti" ::: "memory");
+            cpu_irq_enable();
             return c;
         }
-        __asm__ volatile ("sti; hlt" ::: "memory");
+        cpu_irq_enable_and_wait();
     }
 }
 
