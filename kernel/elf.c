@@ -83,6 +83,12 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
         uint32_t page_end   = (vaddr + memsz + 0xFFF) & ~0xFFFu;
 
         for (uint32_t va = page_start; va < page_end; va += PAGE_SIZE) {
+            /* A page an earlier segment already mapped (two PT_LOAD segments
+               sharing a page) is reused as it is: mapping a fresh frame over
+               it would leak the first one and wipe that segment's data. */
+            if (vmm_get_phys_from_dir(cr3, va))
+                continue;
+
             uint32_t phys = pmm_alloc_page();
             if (!phys)
                 return -1;

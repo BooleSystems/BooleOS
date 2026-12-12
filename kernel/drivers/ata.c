@@ -31,6 +31,7 @@
 
 /* status bits */
 #define ATA_SR_BSY  0x80
+#define ATA_SR_DRDY 0x40
 #define ATA_SR_DRQ  0x08
 #define ATA_SR_ERR  0x01
 
@@ -238,17 +239,19 @@ static int ata_wait_irq(const char *what) {
 static volatile int g_ata_busy               = 0;
 static process_t   *g_gate_waiters[PROCESS_MAX];
 static uint32_t     g_gate_waiter_count      = 0;
+static process_t   *g_gate_owner             = 0;   /* who holds the gate (0: nobody, or the boot path) */
 
 static void ata_gate_acquire(void) {
     for (;;) {
         __asm__ volatile ("cli");
+        process_t *self = process_current();
         if (!g_ata_busy) {
             g_ata_busy = 1;
+            g_gate_owner = self;
             __asm__ volatile ("sti");
             return;
         }
 
-        process_t *self = process_current();
         if (!self) {
             /* boot path: single-threaded at this point, so this is not
                expected to actually happen — but don't hot-spin if it does */
@@ -268,6 +271,7 @@ static void ata_gate_acquire(void) {
 static void ata_gate_release(void) {
     __asm__ volatile ("cli");
     g_ata_busy = 0;
+    g_gate_owner = 0;
     for (uint32_t i = 0; i < g_gate_waiter_count; i++) {
         /* same guard as ata_irq_handler: don't resurrect a killed/reused slot */
         if (g_gate_waiters[i] && g_gate_waiters[i]->state == PROCESS_BLOCKED)
@@ -320,38 +324,51 @@ static int wait_bsy_clear_after_reset(uint16_t ctrl) {
     }
 }
 
-/* TEMP-DEBUG(ata-probe): serial-only trace of every probe() step, to catch the
-   intermittent "no disk" (see PROGRESS.md). Remove once the cause is found. */
-static void dbg_s(const char *s) { while (*s) serial_putchar(*s++); }
-static void dbg_h(uint32_t v) {
-    static const char d[] = "0123456789ABCDEF";
-    serial_putchar('0'); serial_putchar('x');
-    for (int i = 28; i >= 0; i -= 4) serial_putchar(d[(v >> i) & 0xF]);
-}
-#define DBG(tag, val) do { dbg_s("[ATADBG] "); dbg_s(tag); dbg_s(" "); dbg_h(val); dbg_s("\n"); } while (0)
+/* How long probe() waits for a freshly reset drive to report DRDY. A present
+   drive takes a few ms in QEMU; 30 ticks (300 ms) is a wide margin for real
+   hardware and costs only the empty slots (three of four on a typical box). */
+#define ATA_READY_TIMEOUT_TICKS 30u
+static void ata_delay_probe(uint16_t ctrl) { (void)inb(ctrl); (void)inb(ctrl); (void)inb(ctrl); (void)inb(ctrl); }
 
 /* ── tries to identify a slot; returns 1 if ATA (not ATAPI) ── */
 static int probe(uint16_t base, uint16_t ctrl, uint8_t drive_sel) {
-    DBG("probe base", base); DBG("  sel", drive_sel); DBG("  ticks", timer_get_ticks());
-    DBG("  altstatus BEFORE soft reset", inb(ctrl));
-    /* soft reset */
-    outb(ctrl, 0x04); outb(ctrl, 0x00);
-    /* minimum delay before starting to poll: gives the device time
-       to assert BSY internally before we check it */
-    inb(ctrl); inb(ctrl); inb(ctrl); inb(ctrl);
+    /* soft reset: SRST must stay set for a real while (the spec asks 5 us,
+       and an emulated or real drive may only start the reset when it sees
+       the bit for long enough), and the drive needs 2 ms after SRST clears
+       before its status means anything. The old back-to-back toggle plus
+       four reads let the master show status 0x00 (not BSY, not ready) right
+       after the reset on about 1 boot in 100 (1 in 120 measured), and IDENTIFY
+       was ignored. */
+    outb(ctrl, 0x04);
+    timer_poll_delay_ms(1);
+    outb(ctrl, 0x00);
+    timer_poll_delay_ms(2);
 
     /* really wait for BSY==0 (timeout ~1s), instead of a fixed
        400ns delay that doesn't guarantee the reset has finished */
-    if (wait_bsy_clear_after_reset(ctrl) < 0) { DBG("  FAIL bsy-after-reset, altstatus", inb(ctrl)); DBG("  ticks", timer_get_ticks()); return 0; }
-    DBG("  bsy cleared, ticks", timer_get_ticks());
+    if (wait_bsy_clear_after_reset(ctrl) < 0) { return 0; }
 
     outb(base + REG_DRIVE_HEAD, drive_sel);
     /* ~400ns delay: 4 reads of the alternate status register */
     inb(ctrl); inb(ctrl); inb(ctrl); inb(ctrl);
 
     uint8_t status_after_select = inb(base + REG_STATUS);
-    DBG("  status after select", status_after_select);
     if (status_after_select == 0xFF) return 0;  /* floating bus */
+
+    /* A present drive becomes ready (BSY=0, DRDY=1) a little after the
+       reset; an absent one never does and reads 0x00 for good. Poll for up
+       to ATA_READY_TIMEOUT_TICKS before giving up on this slot, instead of
+       sending IDENTIFY to a drive that is still coming out of reset (it
+       ignores the command and the slot is wrongly reported empty). */
+    {
+        uint32_t t0 = timer_get_ticks();
+        uint8_t s = status_after_select;
+        while (!((s & ATA_SR_DRDY) && !(s & ATA_SR_BSY)) &&
+               (timer_get_ticks() - t0) < ATA_READY_TIMEOUT_TICKS) {
+            ata_delay_probe(ctrl);
+            s = inb(base + REG_STATUS);
+        }
+    }
 
     /* zero the registers and send IDENTIFY */
     outb(base + REG_SECCOUNT, 0);
@@ -362,7 +379,6 @@ static int probe(uint16_t base, uint16_t ctrl, uint8_t drive_sel) {
     inb(ctrl); inb(ctrl); inb(ctrl); inb(ctrl);
 
     uint8_t st = inb(base + REG_STATUS);
-    DBG("  status after IDENTIFY", st);
     if (st == 0x00) return 0;   /* drive doesn't exist */
 
     /* wait for BSY=0 (quick timeout) */
@@ -375,15 +391,14 @@ static int probe(uint16_t base, uint16_t ctrl, uint8_t drive_sel) {
     uint8_t lba_hi  = inb(base + REG_LBA_HI);
 
     /* ATAPI sets LBA_MID=0x14, LBA_HI=0xEB — discard it */
-    DBG("  mid/hi", ((uint32_t)lba_mid << 8) | lba_hi);
     if (lba_mid == ATAPI_MID && lba_hi == ATAPI_HI) return 0;
 
     /* wait for DRQ */
     for (uint32_t i = 0; i < 0x10000000; i++) {
         st = inb(base + REG_STATUS);
-        if (st & ATA_SR_ERR) { DBG("  FAIL ERR st", st); return 0; }
+        if (st & ATA_SR_ERR) { return 0; }
         if (st & ATA_SR_DRQ) break;
-        if (i == 0x0FFFFFFF) { DBG("  FAIL drq timeout st", st); return 0; }
+        if (i == 0x0FFFFFFF) { return 0; }
     }
 
     /* drain the 256 IDENTIFY words */
@@ -391,10 +406,56 @@ static int probe(uint16_t base, uint16_t ctrl, uint8_t drive_sel) {
     return 1;
 }
 
+/* Called by process_exit() for every process that goes away, killed or not.
+   A process killed while blocked on an ATA command used to leave its slot in
+   g_irq_waiter or g_gate_waiters[]: if the slot was reused by a process that
+   happened to be PROCESS_BLOCKED (a spawn reserves its slot that way) when
+   the IRQ arrived, the handler woke the wrong process. If the dead process
+   also held the gate (g_ata_busy), nobody released it and every later disk
+   access blocked for good. Here the pointers are dropped and, for the gate
+   holder, the channel is reset (its command may have been left half done,
+   a sector waiting in DRQ) before the gate is released. */
+void ata_process_exited(struct process *p) {
+    if (!p) return;
+    uint32_t flags = irq_save();
+    if (g_irq_waiter == p) g_irq_waiter = 0;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < g_gate_waiter_count; i++)
+        if (g_gate_waiters[i] != p)
+            g_gate_waiters[n++] = g_gate_waiters[i];
+    g_gate_waiter_count = n;
+    int held = g_ata_busy && g_gate_owner == p;
+    irq_restore(flags);
+
+    if (held) {
+        ata_log_s("[ATA] process killed holding the gate: channel reset\n");
+        ata_recover_after_timeout();
+        ata_gate_release();
+    }
+}
+
 /* ── public API ─────────────────────────────────────────────── */
 
+static int ata_scan(void);
+
+/* The scan runs up to ATA_SCAN_ATTEMPTS times when nothing answers: a disk
+   that is there but still waking up (or one slow reset the readiness poll in
+   probe() did not cover) is found on the next pass, and a machine with no
+   disk pays for it only once at boot. */
+#define ATA_SCAN_ATTEMPTS 3
 int ata_init(void) {
     g_present = 0;
+    for (int attempt = 0; attempt < ATA_SCAN_ATTEMPTS; attempt++) {
+        if (attempt) {
+            ata_log_s("[ATA] no disk found, scanning again\n");
+            timer_poll_delay_ms(50);
+        }
+        if (ata_scan()) return 1;
+    }
+    return 0;
+}
+
+static int ata_scan(void) {
 
     /* order: primary master, primary slave, secondary master, secondary slave */
     static const uint8_t drv_sel[2] = { DRIVE_MASTER, DRIVE_SLAVE   };

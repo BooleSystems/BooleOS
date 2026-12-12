@@ -6,6 +6,8 @@
 #include "memory/pmm.h"
 #include "tss.h"
 #include "irq.h"
+#include "memory/heap.h"
+#include "drivers/ata.h"
 #include <stdint.h>
 
 static process_t process_table[PROCESS_MAX];
@@ -70,6 +72,9 @@ void process_init(void) {
         process_table[i].cwd_cluster = 0;
         process_table[i].stdin_redirect = -1;
         process_table[i].stdout_redirect = -1;
+        process_table[i].reserved_by = 0;
+        process_table[i].kbuf[0] = 0;
+        process_table[i].kbuf[1] = 0;
         process_table[i].waiting_for_pid = 0;
         process_table[i].cr3 = 0;
     }
@@ -128,6 +133,12 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     p->cwd_cluster = cwd_cluster;
     p->stdin_redirect  = -1;
     p->stdout_redirect = -1;
+    {
+        process_t *creator = start_blocked ? process_current() : 0;
+        p->reserved_by = creator ? creator->pid : 0;
+        p->kbuf[0] = 0;
+        p->kbuf[1] = 0;
+    }
 
     /* ── 3. only now publish the real state ───────────────────────
        PROCESS_BLOCKED here (start_blocked=1) means "reserved but not
@@ -139,9 +150,17 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     return p;
 }
 
+void process_track_kbuf(int slot, void *buf) {
+    process_t *cur = process_current();
+    if (cur && slot >= 0 && slot < 2)
+        cur->kbuf[slot] = buf;
+}
+
 void process_make_ready(process_t *p) {
-    if (p && p->state == PROCESS_BLOCKED)
+    if (p && p->state == PROCESS_BLOCKED) {
+        p->reserved_by = 0;
         p->state = PROCESS_READY;
+    }
 }
 
 process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
@@ -189,6 +208,9 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
        fork time. */
     child->stdin_redirect  = parent->stdin_redirect;
     child->stdout_redirect = parent->stdout_redirect;
+    child->kbuf[0] = 0;
+    child->kbuf[1] = 0;
+    child->reserved_by = 0;   /* a fork() child is made READY right here, never reserved */
     /* per-syscall-in-progress state, not identity — never inherited */
     child->waiting_for_pid = 0;
 
@@ -357,10 +379,22 @@ void process_exit(process_t *process) {
         vmm_destroy_directory(cr3);
 
     uint32_t exited_pid = process->pid;
+    void *kbuf0 = process->kbuf[0], *kbuf1 = process->kbuf[1];
+    process->kbuf[0] = 0;
+    process->kbuf[1] = 0;
 
     process->state = PROCESS_UNUSED;
     process->pid   = 0;
     irq_restore(flags);
+
+    /* The ATA driver keeps process pointers (IRQ waiter, gate waiters, gate
+       owner); drop this one before the slot can be reused. */
+    ata_process_exited(process);
+
+    /* Heap buffers a syscall of the dead process still held (killed while
+       blocked in disk I/O): nothing else will ever free them. */
+    if (kbuf0) kfree(kbuf0);
+    if (kbuf1) kfree(kbuf1);
 
     /* Wakes every process specifically waiting (via sys_wait(), Phase
        16) for THIS pid — not a generic "some child exited" signal, so

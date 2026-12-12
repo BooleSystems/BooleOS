@@ -394,11 +394,11 @@ PASS  net_ping_out     5.2s
 PASS  net_ping_in      5.1s
 PASS  net_malformed    5.3s
 PASS  ata_timeout     11.0s
-XFAIL boot_flake     109.1s  TestFailure: 2/30 boots without a disk (see .../build-test/test/boot_flake/fail_*)
+PASS  boot_flake     112.0s
 PASS  safemode         3.3s
 PASS  prev_release     1.4s
 
-Summary: 9 passed, 0 failed, 1 xfail, 0 xpass (10 cases, ~230s total)
+Summary: 12 passed, 0 failed, 0 xfail, 0 xpass (12 cases, ~240s total)
 ```
 
 The exit code is non-zero if any case is FAIL or XPASS.
@@ -445,9 +445,8 @@ bug is fixed (that is how `selftest` lost its mark after the idle-loop fix).
 
 For an intermittent bug a clean run proves nothing, so a case can set
 `XFAIL_STRICT = False`: a clean run then reports PASS with a note, never
-XPASS. Today the only known failure is `boot_flake` (the intermittent "no
-disk" of the ATA probe), non-strict: at its ~3% rate, 30 clean boots happen
-about 4 times in 10.
+XPASS. No case carries a mark today: `boot_flake` (the intermittent "no
+disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 
 ### The cases
 
@@ -455,18 +454,19 @@ about 4 times in 10.
 |---|---|
 | `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` line. A boot without the disk is only reported here (that is `boot_flake`'s job). |
 | `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 34, no `[FAIL]`, within 60 s. It takes ~6 s; the 60 s limit catches a return of the ~120 s idle-loop bug. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
-| `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then, informative only: kills `selftest` with Ctrl+C after `[PASS] file create` and reports how `Heap` and `Mem PMM` moved. It reproduces the 44-byte heap item of `docs/TODO.md` every time (229344 to 229300 B, PMM unchanged). |
+| `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then kills `selftest` with Ctrl+C after `[PASS] file create`: `Heap` and `Mem PMM` must come back to the same values. A kill inside `sys_write_file()` used to leave its 44-byte kernel buffer behind (229344 to 229300 B, 0.24.2 fixed it). |
+| `ata_kill` | starts `run selftest` 12 times and kills it with Ctrl+C after its 1st, 2nd, ... 8th `[PASS]`, so the kill lands in different disk operations (in practice every kill is inside an ATA command, and the case notes how many held the gate). After each one `ls` must list the disk within 20 s, and at the end there is no `[ATA] IRQ timeout` on the serial port and `Heap` and `Mem PMM` are unchanged. Before 0.24.2 a process killed inside an ATA command kept the gate, and the next disk access blocked for good. |
+| `elf_load` | runs `make test-elf` (host `gcc`, `tools/test_elf_load.c` against the real `kernel/elf.c`): every built program loads, truncated and fuzzed images do not fault, hostile headers are rejected, and two `PT_LOAD` segments that share a page map it once, keep both segments' bytes and leak no frame. No QEMU. |
 | `net_ping_out` | `ping 10.0.2.2` over slirp (it answers ICMP echo for its gateway address itself). On the screen: four `Reply from` lines and `Packets: 4 sent, 4 received`. In `net.pcap` (plain pcap, read by hand): 1 to 3 who-has 10.0.2.2 from 10.0.2.15, broadcast, and the gateway's reply; four echo requests with seq 1 to 4, valid IPv4 and ICMP checksums, TTL 64, no options, no fragment bits, id `0x424F`, 32 data bytes, distinct IP identifications; exactly one matching reply per request, same data. |
 | `net_ping_in` | the guest's NIC on a `dgram` socket backend, the test being the other end of the wire (slirp never delivers ICMP from outside, and tap needs root). The test injects an ARP who-has for 10.0.2.15 and checks the reply field by field, then three echo requests (seq 1 to 3, 0, 56 and 1472 data bytes) and checks each reply: MACs, IPs, both checksums, id, seq, TTL 64, total length, data. No other frame may come back, no red cell on screen. |
 | `net_malformed` | same `dgram` setup. One valid echo request first (proves the path works), then 17 bad frames: bad IPv4 checksum, bad ICMP checksum, frame cut short, total length larger than the frame, MF set, non-zero offset, foreign destination, broadcast destination, IHL 4, version 6, total length below the header, ICMP shorter than 8 bytes, echo request with code 1, ICMP type 13, IP protocol 253, ethertype 0x88b5, an unsolicited echo reply. Then a valid request (seq 100). The only frame after the valid first one must be the reply to seq 100, and `uname` must still answer. Every wait is on the frame or the prompt, never on time. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
-| `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATADBG]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case (XFAIL today); with an explicit `RUNS=` it is informative only. |
-| `safemode` | picks GRUB's Safe Mode entry with the arrow keys and drives Safe Mode key by key, reading the screen (Safe Mode writes nothing to the serial port): the menu gives the command-line reason; option 3 shows the boot sector (512 bytes per sector, `55 AA`); option 4 reads LBA 0 (the signature on the second page) and ESC leaves without reading; option 2 then 0 leaves the reboot submenu; option 5 mounts FAT16 and the restricted shell answers `help`, `pwd`, `ls`, `cat readme.txt`, an unknown command and `back`. Every key is checked on screen before the next is sent, so a key lost by `read_key()` fails the case. A boot hit by the ATA "no disk" is retried, up to three boots. |
+| `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATA]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case; with an explicit `RUNS=` it only reports. The probe bug it measured (about 1 boot in 100 reported no disk) was fixed in 0.24.2: 0 in 300 boots afterwards, 4 VMs in parallel. |
+| `safemode` | picks GRUB's Safe Mode entry with the arrow keys and drives Safe Mode key by key, reading the screen (Safe Mode writes nothing to the serial port): the menu gives the command-line reason; option 3 shows the boot sector (512 bytes per sector, `55 AA`); option 4 reads LBA 0 (the signature on the second page) and ESC leaves without reading; option 2 then 0 leaves the reboot submenu; option 5 mounts FAT16 and the restricted shell answers `help`, `pwd`, `ls`, `cat readme.txt`, an unknown command and `back`. Every key is checked on screen before the next is sent, so a key lost by `read_key()` fails the case. A boot where the ATA probe finds no disk fails the case. |
 | `prev_release` | picks GRUB's fourth entry, the previous release saved in `tools/prev/`, checks that the entry and the serial banner carry the version in `tools/prev/VERSION` and that the old shell answers `uname`. Passes with a note when there is no snapshot. |
 
-A boot hit by the known "no disk" is retried (up to 3 boots, each retry
-printed) by `selftest` and `pmm_leak`, so the probe bug does not hide what
-those cases test. `boot_flake` is the case that measures it.
+A boot without the disk fails the case that hits it (`booted_vm()` no longer
+retries). `boot_flake` is the case that measures the rate.
 
 ### Hunting rare stalls: `make test CASE=selftest RUNS=200`
 

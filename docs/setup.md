@@ -355,5 +355,4 @@ starts with `[DEBUG]`:
   (`ticks=`, 100 per second), which shows where boot time goes or where a
   hang stopped.
 
-Without the argument none of this is printed. The `[ATADBG]` trace in
-`kernel/drivers/ata.c` is separate and always on (see `docs/TODO.md`).
+Without the argument none of this is printed.

@@ -19,4 +19,10 @@ int  ata_write_sector(uint32_t lba, const void *buf);
 int  ata_crash_read_sector (uint32_t lba, void *buf);
 int  ata_crash_write_sector(uint32_t lba, const void *buf);
 
+/* Called by process_exit(): forgets the process in the IRQ-waiter and gate
+   bookkeeping, and releases the gate (after resetting the channel) if the
+   process died holding it. */
+struct process;
+void ata_process_exited(struct process *p);
+
 #endif

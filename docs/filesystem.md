@@ -83,7 +83,7 @@ A deleted slot (`0xE5`) is skipped by `dir_lookup()` and reused by `dir_insert()
 - Exclusion gate (`ata_gate_acquire`/`ata_gate_release`): since the calling process no longer holds the CPU for the whole operation, a second process could otherwise issue a competing ATA command on the same registers while the first is still waiting on its IRQ. The gate serializes access; a second process waiting for the gate also blocks for real via `scheduler_block_current()` (no busy-wait), rechecking the gate after being woken since more than one waiter can be released at once
 - New process state `PROCESS_BLOCKED` (`process.h`), kept distinct from `PROCESS_SLEEPING` so the timer's tick-based wake-up (`process_wake_sleepers`) never touches it (the gate waiters, pipes and `waitpid` use it; the IRQ wait itself sleeps with a timeout since the safety net above), and `scheduler_block_current()` (`scheduler.c`), a sibling of `scheduler_yield()` that switches away from the CPU without forcing the state back to `READY`; whoever owns the wait (the IRQ handler, or the process releasing the gate) is responsible for that transition
 - Both the IRQ handler and the gate re-check that a waiter is still in its wait state (`PROCESS_SLEEPING` for the IRQ wait, `PROCESS_BLOCKED` for the gate) before waking it, so a process killed (`kill <pid>`) while waiting can't have its (possibly already reused) process-table slot resurrected by a late wake-up
-- `probe()`, disk detection, `fat16.c`, and `vfs.c` are unchanged
+- `probe()`, disk detection, `fat16.c`, and `vfs.c` were unchanged by Phase 12. `probe()` changed in 0.24.2, see "Disk detection" below
 - **`g_irq_fired` is reset for every new command, right BEFORE its `outb(REG_CMD, ...)`, not just when a wait for one finishes** — found and fixed during Phase 15's own testing, as an intermittent (timing-dependent) bug, not a Phase 12 regression that had ever been exercised this way before. The drive raises a real completion IRQ for *every* command, including the ones serviced by the early-boot polling fallback above (`fat16_init()`'s ~65 BPB/FAT reads, run before any process exists) — but that polling path never calls `ata_wait_irq()`, the only place that used to consume `g_irq_fired`. Left dirty like that, a *later*, genuinely IRQ-driven wait could see that stale "already fired" and skip waiting for its own command's real completion, checking `DRQ` before the drive was actually ready — intermittently, depending on whether the drive happened to already be ready by coincidence. Resetting the flag at command-issue time (in both `ata_read_sector` and `ata_write_sector`, for `CMD_READ`/`CMD_WRITE`/`CMD_FLUSH` alike) means no leftover signal from any prior command, polled or IRQ-driven, can be mistaken for the one just issued. Until 0.24.0 the reset came right AFTER the `outb` for read and flush, which could erase the new command's own IRQ if it arrived in between; it now comes before. (Measured with a trace in 0.24.0: that window was never hit in ~140 000 waits over 10 selftest runs, but nothing prevented it.)
 
 ## Relevant files
@@ -96,3 +96,25 @@ kernel/
 tools/
   make_disk.sh        generates build/disk.img (FAT16, 32 MB) if it doesn't already exist
 ```
+
+## Disk detection (`probe()`, 0.24.2)
+
+`ata_init()` scans the four slots (primary master, primary slave, secondary master, secondary slave) with `probe()`. For each one, `probe()`:
+
+1. Soft-resets the channel: SRST set for a real delay (`timer_poll_delay_ms(1)`, which rounds up to one 10 ms tick), cleared, then another delay before the status is read. The old code toggled SRST back to back and read the status four times.
+2. Waits for BSY to clear (`wait_bsy_clear_after_reset()`, bounded in ticks), selects the drive, and reads the status. `0xFF` is a floating bus: no drive.
+3. Polls the status for DRDY=1 and BSY=0, for up to `ATA_READY_TIMEOUT_TICKS` (30 ticks, 300 ms). A drive that is there reaches it a few milliseconds after the reset; an empty slot never does and costs the 300 ms.
+4. Only then sends IDENTIFY, discards ATAPI (`LBA_MID=0x14`, `LBA_HI=0xEB`) and drains the 256 words.
+
+The bug this replaced: BSY clear was taken as "the reset has finished", but right after the reset the master could read status `0x00` (not busy, not ready). IDENTIFY sent then is ignored, every slot came back empty and the boot reported "no disk", on about 1 boot in 100 in QEMU (1 in 120 headless boots measured, and a trace of the failing boot showed `status after select 0x00` where good boots read `0x50`). Afterwards 0 of 300 boots lost the disk (`boot_flake`, `docs/testing.md`).
+
+`ata_init()` also repeats the whole scan, up to 3 passes 50 ms apart, if nothing answered, logging `[ATA] no disk found, scanning again`. A machine with no disk pays that once at boot.
+
+## A process that dies inside disk I/O (0.24.2)
+
+A process killed (Ctrl+C, `kill`) while it is in an ATA command never runs again, so nothing it was holding gets released by itself. `process_exit()` calls `ata_process_exited(p)`, which:
+
+- clears `g_irq_waiter` if it points at the process, and removes the process from `g_gate_waiters[]`, so a reused slot is never woken by an IRQ that was not for it (before, a spawn that reserved that slot as `PROCESS_BLOCKED` could be woken early);
+- if the process owned the gate (`g_gate_owner`, set by `ata_gate_acquire()`), resets the channel the way the timeout path does (the command may be half done, a sector may be waiting in DRQ), logs `[ATA] process killed holding the gate: channel reset` and releases the gate. Before, the gate stayed held and every later disk access blocked for good.
+
+Heap buffers a blocking syscall holds are freed the same way: `sys_write_file()` (the copy of the user data) and `exec()` (the copy of a FAT16 program) register theirs with `process_track_kbuf()` while they block, and `process_exit()` frees what is still registered. A kill during "file create" of the selftest used to leave `sys_write_file()`'s 44-byte buffer behind. The `ata_kill` and `pmm_leak` cases check all of this (`docs/testing.md`).

@@ -102,6 +102,10 @@ window was closed in the Safe Mode `read_key()`s, `keyboard_getchar()` and
 - `1` (used only by `SYS_EXEC_PIPE`, see `docs/pipes.md`) leaves the new process `PROCESS_BLOCKED` — reserved but not schedulable — because `SYS_EXEC_PIPE` still needs to seed one or two `fd_table` entries in the new process's own (otherwise empty) row, and `fd_table` lives in `syscall.c`, not `process.c`. If the process were already `PROCESS_READY` in the gap between `process_spawn_user()` returning and that seeding finishing, a preemptive timer tick could let the scheduler run it with a `stdin_redirect`/`stdout_redirect` index that doesn't point at anything yet — the exact same class of premature-scheduling bug `process_fork()` already avoids by keeping a child `PROCESS_BLOCKED` until it's fully formed (see `fork()`'s own step 1, above).
 - `process_make_ready(p)` is the explicit, single-purpose counterpart: flips a `PROCESS_BLOCKED` process to `PROCESS_READY`, and does nothing otherwise (so calling it twice, or on a process that already failed/exited, can't resurrect an unrelated later occupant of the same table slot). `SYS_EXEC_PIPE` calls it once, after its `fd_table` seeding is fully done — see `docs/pipes.md`.
 
+## A parent that dies with a child still reserved (0.24.2)
+
+A child spawned with `start_blocked` (`SYS_EXEC_PIPE`) is `PROCESS_BLOCKED` until the parent has seeded its fd table and calls `process_make_ready()`. `process_t.reserved_by` holds the parent's pid for that window (0 once the child is ready, and for `fork()` children, which are made READY inside `process_fork()`). If the parent is killed or exits inside the window, `reap_reserved_children()` in `kernel/syscall.c` closes the child's fds and calls `process_exit()` on it, before the parent's own exit. Before, the child stayed blocked forever with its slot and address space. The window is a few instructions long (a timer tick has to land in it and something has to kill the parent), so no harness case reaches it on purpose; the fix is covered by reading, not by a test.
+
 ## Relevant files
 
 ```

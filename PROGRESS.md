@@ -13,9 +13,10 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.24.1** (`kernel/version.h`), a PATCH that fixed
-documentation left stale by 0.24.0 and translated CLAUDE.md to English
-(CHANGELOG `[0.24.1]`). Last closed phase:
+Current version: **0.24.2** (`kernel/version.h`), a PATCH that fixed the
+known bugs left open by 0.24.0 (ATA probe flake, kill-inside-ATA, heap leak
+on kill, reserved child, `elf_load()` shared page; CHANGELOG `[0.24.2]`).
+0.24.1 was a documentation-only patch. Last closed phase:
 **Phase 24** (e1000 driver, ARP, IPv4, ICMP echo, `ping`), released as
 `0.24.0`, tagged `v0.24.0`. Next: Phase 25 (AHCI). `nightly` carries
 `0.25.0-nightly` work from here on.
@@ -23,11 +24,10 @@ documentation left stale by 0.24.0 and translated CLAUDE.md to English
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 10 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 12 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
-push to `nightly`. Still open in docs/TODO.md: the ATA probe "no disk"
-(~3% of boots, the `boot_flake` case is XFAIL) and the selftest hangs seen
-only before the idle-loop fix. The harness covers Safe Mode's menu and
+push to `nightly`. Still open in docs/TODO.md: only the selftest hangs seen
+before the idle-loop fix (none since, not reproducible). The harness covers Safe Mode's menu and
 restricted shell (`safemode`) and the GRUB previous-release entry
 (`prev_release`); it does not cover the editor or a crash and reboot
 (QEMU runs with `-no-reboot`).
@@ -82,6 +82,21 @@ See `ROADMAP.md` for the full per-phase breakdown and priority order
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
+
+- **A syscall that holds kernel state across a call that can block must
+  register it with the process, because a killed process never resumes
+  (0.24.2).** `process_exit()` runs the cleanup: `ata_process_exited()`
+  (IRQ waiter, gate waiters, gate owner; a dead gate holder gets a channel
+  reset and the gate is released), the heap buffers registered with
+  `process_track_kbuf()` (`sys_write_file()`, `exec()`), and, in the syscall
+  layer, the children reserved with `start_blocked` that never became ready
+  (`reap_reserved_children()`, `process_t.reserved_by`). A new syscall that
+  holds a `kmalloc()` buffer, a lock or a pointer to its `process_t` while it
+  sleeps has to do the same. See `docs/scheduler.md`, `docs/filesystem.md`.
+- **`probe()` waits for the drive to be ready after the soft reset, and the
+  scan repeats up to 3 times when nothing answers (0.24.2).** BSY clear is not
+  "reset finished": the master can read status 0x00 for a moment, and an
+  IDENTIFY sent then is ignored. See `docs/filesystem.md`.
 
 - **Every process directory copies all kernel PDEs present at creation
   (24-A), and kernel PDEs never have `VMM_USER`.** That is how a boot-time
@@ -252,14 +267,6 @@ package manager phase was deliberately decided against — don't add one.
   reservations that could use `boot_get_module()`/`boot_get_info_region()`.
 - **The selftest's Intel 440FX check (`8086:1237`) breaks by design in Phase 25**
   (QEMU `-machine q35`): update the IDs then (noted in ROADMAP Phase 25).
-
-- **ATA `probe()` intermittently reports `no disk`** (a temporary serial trace,
-  `TEMP-DEBUG(ata-probe)`, is left in `ata.c` to catch it; see `docs/TODO.md`)
-  — (first seen in 17-B,
-  before any power.c change). 9 boot/reboot cycles with tracing in 17-C did
-  not reproduce it and showed no evidence that `reboot` causes or worsens
-  it; every traced probe took the success path (status 0x50 after select,
-  0x58 after IDENTIFY). Pre-existing; not chased further. 
 
 - **`exec_arg` (`kernel/syscall.c`) is one global shared by all
   processes**; `SYS_GETARG` can read an arg clobbered by another exec.
