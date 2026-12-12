@@ -36,6 +36,13 @@ static inline void nos_arch_fault(int kind) {
     }
 }
 
+/* The flags register (RFLAGS, low 32 bits) as the program sees it. */
+static inline uint32_t nos_arch_flags(void) {
+    uint64_t f;
+    __asm__ volatile ("pushfq\n\tpopq %0" : "=r"(f));
+    return (uint32_t)f;
+}
+
 /* Block copy and fill for memcpy/memmove/memset (user/lib/booleos.c).
    The direction flag is clear on entry per the ABI; the backward copy sets
    it and clears it again. copy_back copies n bytes ending at d + n - 1 from

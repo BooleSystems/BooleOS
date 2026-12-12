@@ -369,3 +369,7 @@ int nos_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
 void nos_debug_fault(int kind) {
     nos_arch_fault(kind);
 }
+
+uint32_t nos_debug_flags(void) {
+    return nos_arch_flags();
+}

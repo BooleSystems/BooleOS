@@ -155,7 +155,7 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 **Screen (framebuffer, 0.28+):** `nos_fb_info(&info)`, `nos_fb_take(1)` / `nos_fb_take(0)`, `nos_fb_blit(&rect, pixels)`. See [graphics.md](graphics.md).
 
-**Tests only:** `nos_syscall(num, a, b, c)` (a raw system call with chosen arguments) and `nos_debug_fault(NOS_FAULT_DIVIDE | NOS_FAULT_BAD_ADDRESS | NOS_FAULT_PROTECTION)` (a CPU exception on purpose, for the crash handler).
+**Tests only:** `nos_syscall(num, a, b, c)` (a raw system call with chosen arguments) and `nos_debug_fault(NOS_FAULT_DIVIDE | NOS_FAULT_BAD_ADDRESS | NOS_FAULT_PROTECTION)` (a CPU exception on purpose, for the crash handler) and `nos_debug_flags()` (the CPU flags register, for the start-state test).
 
 **Strings and memory** (standard names): `memcpy`, `memset`, `memmove`, `memcmp`, `strlen`, `strcmp`, `strncmp`, plus `nos_uitoa(value, buf, size)`.
 

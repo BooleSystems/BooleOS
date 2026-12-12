@@ -276,21 +276,10 @@ static int st_has_sse2(void) {
 #endif
 }
 
-/* EFLAGS as a program sees them; outside x86 a value that passes test 47. */
-static uint32_t st_flags(void) {
-#if defined(__i386__)
-    return __builtin_ia32_readeflags_u32();
-#elif defined(__x86_64__)
-    return (uint32_t)__builtin_ia32_readeflags_u64();
-#else
-    return 0x200u;
-#endif
-}
-
 /* Phase 31 start state (docs/sdk.md "Starting a program"): the kernel lays
    out argc, argv and envp as if _start had been called with them. */
 void _start(int argc, char **argv, char **envp) {
-    uint32_t start_flags = st_flags();
+    uint32_t start_flags = nos_debug_flags();
 
     /* Test 47 starts a second copy of this program with the argument
        "argcheck a  b": that copy only checks its argv, leaves a file saying

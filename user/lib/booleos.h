@@ -185,6 +185,9 @@ int nos_shutdown(void);
 #define NOS_FAULT_PROTECTION   2
 int  nos_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c);
 void nos_debug_fault(int kind);
+/* nos_debug_flags() returns the CPU flags register as the program sees it
+   (EFLAGS on x86): selftest 47 checks the flags a program starts with. */
+uint32_t nos_debug_flags(void);
 
 /* ── string / memory helpers ──────────────────────────────────────
    Standard libc names and signatures on purpose (not "nos_"-prefixed):
