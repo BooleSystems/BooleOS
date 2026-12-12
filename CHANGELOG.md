@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.28.0-nightly`.
+- `tools/prev/` holds the v0.27.0 snapshot (kernel and ramfs built from the `v0.27.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.27.0.
+
 ## [0.27.0] - 2026-12-12 - Phase 27: Kernel memory and arch/x86
 
 The kernel can now use memory above 8 MB and run programs up to 16 MB, and the code that is specific to x86 lives in its own directory, ready for other architectures after 1.0.

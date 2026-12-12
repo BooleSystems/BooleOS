@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.27.0"
+#define BOOLEOS_VERSION      "0.28.0-nightly"
 #define BOOLEOS_PHASE        "27"
 #define BOOLEOS_PHASE_DESC   "Kernel memory and arch/x86"
 
