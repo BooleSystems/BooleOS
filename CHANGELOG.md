@@ -27,6 +27,7 @@ at the time.
 ### Changed
 - `kernel/version.h` is `0.32.0-nightly`.
 - `tools/prev/` holds the v0.31.0 snapshot (kernel and ramfs built from the `v0.31.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.31.0.
+- The kernel and `user/` Makefiles track header dependencies (`-MMD -MP`): changing a header such as `kernel/abi_note.h` now rebuilds every object that includes it. Before, an incremental build kept stale objects (a kernel still on the old ABI with programs on the new one refused to start the shell); `make test` and `make test-stable` were not affected, since they build from scratch.
 - `ROADMAP.md`: new sub-phase 34-A0, the C library the DOOM engine needs (stdio on files, string, ctype, stdlib, `malloc` over the 34-B reservation, a sleep), with the list taken from the engine source; the engine base is doomgeneric; the line that said the engine needs no `malloc` is corrected.
 
 ## [0.31.0] - 2026-12-12 - Phase 31: General polish

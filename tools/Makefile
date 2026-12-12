@@ -162,7 +162,12 @@ $(BUILD)/%.o: $(ROOT)/%.asm
 $(BUILD)/%.o: $(ROOT)/%.c
 	@echo "  CC   $<"
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# Header dependencies (0.32): -MMD writes a .d file next to each object with
+# the headers it included, so changing a header (kernel/abi_note.h, say)
+# rebuilds every object that uses it instead of leaving a stale one behind.
+-include $(C_OBJS:.o=.d)
 
 $(KERNEL_ELF): $(ALL_OBJS)
 	@echo "  LD   $@"

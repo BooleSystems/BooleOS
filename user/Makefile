@@ -22,7 +22,8 @@ CFLAGS = -m32 \
           -Wall \
           -Wextra \
           -I../kernel \
-          -Ilib/arch/$(ARCH)
+          -Ilib/arch/$(ARCH) \
+          -MMD -MP
 
 LIBNOS = $(BUILD)/lib/booleos.o
 # libgcc (Phase 29): the compiler's own helpers for 64-bit division and
@@ -123,3 +124,8 @@ $(BUILD)/cat.elf: cat.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 
 clean:
 	@rm -rf $(BUILD)
+
+# Header dependencies (0.32): -MMD in CFLAGS writes a .d file next to each
+# object or program with the headers it included, so a changed header
+# (kernel/abi_note.h, say) rebuilds what uses it.
+-include $(wildcard $(BUILD)/*.d $(BUILD)/lib/*.d)
