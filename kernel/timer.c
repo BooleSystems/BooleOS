@@ -20,6 +20,14 @@ static inline void outb(uint16_t port, uint8_t val) {
     __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
 }
 
+/* Is this code running on p's kernel stack? */
+static int on_own_stack(const process_t *p) {
+    uint32_t esp;
+    __asm__ volatile ("mov %%esp, %0" : "=r"(esp));
+    uint32_t lo = (uint32_t)p->stack;
+    return esp >= lo && esp < lo + p->stack_size;
+}
+
 static void timer_callback(uint32_t int_no) {
     (void)int_no;
     ticks++;
@@ -29,10 +37,20 @@ static void timer_callback(uint32_t int_no) {
     /* Preemption: forces a yield if the current process has used up its
        time slice. irq0 has already saved the full context (pusha + CPU
        frame via TSS), so context_switch here is safe — irq0's iret will
-       restore the process correctly whenever it gets rescheduled. */
+       restore the process correctly whenever it gets rescheduled.
+
+       Only when the tick interrupted the process itself, which means this
+       handler runs on that process's kernel stack (the CPU switched to it
+       from ring 3 through the TSS, or the process was already in the kernel
+       on it). scheduler_run_once() marks the process current and RUNNING a
+       few instructions BEFORE context_switch() saves the scheduler's ESP;
+       a tick landing there runs on the boot stack, and yielding from it
+       switched to a scheduler ESP that was not saved yet (0 on the first
+       switch: a triple fault right after "Shell started!", 1 boot in 200
+       under load, when QEMU delivers a burst of late ticks). */
     process_t *p = process_current();
     if (p && p->state == PROCESS_RUNNING &&
-        (ticks - p->ticks_run) >= PREEMPT_TICKS) {
+        (ticks - p->ticks_run) >= PREEMPT_TICKS && on_own_stack(p)) {
         scheduler_yield();
     }
 }

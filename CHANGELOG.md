@@ -37,6 +37,10 @@ BooleOS now drives a USB keyboard and mouse through an xHCI controller, and ever
 - `kernel/keyboard.c` no longer keeps a character buffer: it translates scan codes to key codes and pushes them to the input queue.
 - `kernel/version.h` is `0.26.0`, phase 26.
 - `tools/prev/` holds the v0.25.0 snapshot (kernel and ramfs built from the `v0.25.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.25.0.
+- The `stability` case of the release gate boots each VM to the shell prompt, not only to the FAT16 line, and every other boot has the USB controller, keyboard and mouse.
+
+### Fixed
+- **Triple fault right after "Shell started!", about 1 boot in 200 under load.** `scheduler_run_once()` marks a process current and running a few instructions before `context_switch()` saves the scheduler's stack pointer. A timer tick in that gap that found the time slice used up switched back to the scheduler through a stack pointer that was not saved yet (0 on the first switch). The slice can look used up there because QEMU delivers late ticks in a burst when the host is busy. The timer now preempts a process only when the tick interrupted that process, which means the handler runs on the process's own kernel stack. Found by the release gate (`usb_hid` hung once); a build that holds the gap open for 12 ticks hung on every boot before the fix and boots after it. Details in `docs/scheduler.md`.
 
 ## [0.25.0] - 2026-12-12 - Phase 25: AHCI disk driver
 
