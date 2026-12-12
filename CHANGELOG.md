@@ -22,6 +22,14 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.27.0-nightly`.
+- `tools/prev/` holds the v0.26.0 snapshot (kernel and ramfs built from the `v0.26.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.26.0.
+- `tools/verify_release.sh` reads the Release and downloads its zip through GitHub's REST API (`gh api`) instead of `gh release view`/`gh release download`, so it also runs where the GraphQL API is not available.
+- `CLAUDE.md`: after the Release is published, the release checklist runs the website's `update.yml` workflow so the site shows the new version.
+
 ## [0.26.0] - 2026-12-12 - Phase 26: USB HID via xHCI
 
 BooleOS now drives a USB keyboard and mouse through an xHCI controller, and every input device feeds one event queue that programs can read.

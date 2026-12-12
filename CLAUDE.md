@@ -129,6 +129,11 @@ All the items below, none skipped silently:
   - Then run `tools/verify_release.sh vX.Y.Z` (tag annotated and on `stable`,
     Release not a draft, title and body format, zip asset with exactly ISO +
     clean disk + README, UEFI entry in the ISO) and `gh release view vX.Y.Z`.
+- [ ] After the Release is published: update the website with
+  `gh api -X POST repos/BooleSystems/BooleSystems.github.io/actions/workflows/update.yml/dispatches -f ref=<its default branch>`
+  (same as `gh workflow run update.yml -R BooleSystems/BooleSystems.github.io`).
+  If the token has no permission on that repository, note it in the release
+  report and go on; the site catching up later does not block the release.
 
 **Before closing ANY version (a PATCH counts, and so does a docs-only one),
 read this whole file again (CLAUDE.md, not a summary of it), do the whole
