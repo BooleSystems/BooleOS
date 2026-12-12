@@ -9,7 +9,7 @@ SECTIONS
     /* Começa em 1MB */
     . = 0x100000;
 
-    /* Header Multiboot2 — precisa estar nos primeiros 32KB do arquivo */
+    /* Multiboot2 header — must be within the first 32KB of the file */
     .multiboot2 : ALIGN(8)
     {
         KEEP(*(.multiboot2))
@@ -36,7 +36,7 @@ SECTIONS
         *(.data.*)
     }
 
-    /* Dados não inicializados (BSS) — stack fica aqui */
+    /* Uninitialized data (BSS) — the stack lives here */
     .bss ALIGN(4K) :
     {
         *(COMMON)

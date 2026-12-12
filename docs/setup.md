@@ -245,13 +245,16 @@ rebooting, and it also turns a guest reset into a shutdown).
 
 `make inject FILE=path/to/file [NAME=name.ext]` copies a file into the
 root of `build/disk.img` with `mcopy`, without rebuilding the ISO. It is
-host-side infrastructure only: the kernel still cannot `exec()` programs
-from FAT16 (that arrives with Phase 19), so it is for putting test files on
-the disk quickly. Don't run it while QEMU has the image open.
+host-side only. Since Phase 19 the kernel can `exec()` a program from FAT16 (`run name.elf`, see `docs/sdk.md`), so it is also how you try your own
+program without rebuilding the ISO. Don't run it while QEMU has the image open.
 
 `make run-reboot-test` is also the target for testing the **crash handler**
 (`crash pf` in the shell): the reset it triggers must not make QEMU exit, which is
 what `-no-reboot` in the plain `make run` would do (see `docs/safemode.md`).
+
+`make run-net` is `make run` plus an explicit e1000 card on a user-mode network backend and a packet dump in `build/net.pcap` (see `docs/network.md`).
+
+`make test` is the headless harness: it builds into `build-test/` (never `build/`), boots QEMU without a display once per case and prints a PASS/FAIL table. It needs the same tools as `make` plus `qemu-system-x86_64` and `python3` (standard library only). `make test-fast` adds `-icount`: quick, not faithful, never counts as "done". Details in `docs/testing.md`.
 
 `make test-elf` builds the kernel's ELF loader (`kernel/elf.c`) for the host and
 tests it on every built user program, plus truncated, corrupted and hostile images

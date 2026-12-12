@@ -13,10 +13,15 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.24.0** (`kernel/version.h`). Last closed phase:
+Current version: **0.24.1** (`kernel/version.h`), a PATCH that fixed
+documentation left stale by 0.24.0 and translated CLAUDE.md to English
+(CHANGELOG `[0.24.1]`). Last closed phase:
 **Phase 24** (e1000 driver, ARP, IPv4, ICMP echo, `ping`), released as
 `0.24.0`, tagged `v0.24.0`. Next: Phase 25 (AHCI). `nightly` carries
 `0.25.0-nightly` work from here on.
+
+Tooling: development moved from Claude Code to Claude Duet and the project is
+in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
 `cd tools && make test` validates headless (docs/testing.md, 10 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every

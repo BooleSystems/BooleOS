@@ -17,7 +17,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.25.0-nightly"
+#define BOOLEOS_VERSION      "0.24.1"
 #define BOOLEOS_PHASE        "24"
 #define BOOLEOS_PHASE_DESC   "e1000 network driver and ping"
 
