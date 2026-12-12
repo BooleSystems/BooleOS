@@ -13,12 +13,11 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.26.0** (`kernel/version.h`). Last closed phase:
-**Phase 26** (USB keyboard and mouse through xHCI, Deflection input queue,
-`lsusb`/`inputmon`), released as `0.26.0`, tagged `v0.26.0`.
-Phase 27 in progress on `nightly` (`0.27.0-nightly`): 27-A (kernel memory
-above 8 MB) and 27-B (`arch/x86` split) done; next, six more selftest cases
-(approved by the owner on 2026-12-12), then the 0.27.0 release.
+Current version: **0.27.0** (`kernel/version.h`). Last closed phase:
+**Phase 27** (kernel direct map, heap and MMIO ranges, programs up to 16 MB,
+x86 code in `arch/x86/`, selftest at 41 tests), released as `0.27.0`, tagged
+`v0.27.0`. Next: Phase 28 (framebuffer + simple GUI). `nightly` carries
+`0.28.0-nightly` work from here on.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
@@ -28,7 +27,7 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 14 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 19 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
@@ -78,8 +77,12 @@ restricted shell (`safemode`) and the GRUB previous-release entry
 - Phase 26 — USB HID via xHCI: polled xHCI driver, HID boot keyboard and
   mouse, Deflection input queue, `SYS_USB_LIST`/`lsusb`,
   `SYS_INPUT_EVENT`/`inputmon`, test case `usb_hid` — `0.26.0`.
+- Phase 27 — kernel memory and `arch/x86`: direct map at `0xC0000000`, a
+  64 MB heap of its own, MMIO window, PMM up to 512 MB, programs up to 16 MB
+  (27-A); x86 code moved to `arch/x86/` behind `include/arch/` (27-B);
+  selftest 41 tests, FAT16 full-disk rewrite fix; `user/lib/` MIT — `0.27.0`.
 
-### Next: Phase 27 — heap and identity-map redesign, `arch/x86`
+### Next: Phase 28 — linear framebuffer + simple GUI
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -114,14 +117,12 @@ Things that cost time in 0.25.0, so they are not a surprise again:
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
 GitHub Release with the zip (see the Definition of Done in CLAUDE.md).
-Deferred, not blocking: test `docs/setup.md` on Windows (Phase 31). The
-heap/identity-map redesign below is Phase 27 (with the arch/x86 separation) and must happen
-before the DOOM port (Phase 34).
+Deferred, not blocking: test `docs/setup.md` on Windows (Phase 31).
 
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 27–34, v1.0.0 closes right after Phase 34, the DOOM port). A
+(Phases 28–34, v1.0.0 closes right after Phase 34, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
@@ -154,13 +155,12 @@ package manager phase was deliberately decided against — don't add one.
   "reset finished": the master can read status 0x00 for a moment, and an
   IDENTIFY sent then is ignored. See `docs/filesystem.md`.
 
-- **Every process directory copies all kernel PDEs present at creation
-  (24-A), and kernel PDEs never have `VMM_USER`.** That is how a boot-time
-  kernel mapping above 8 MB (the e1000 MMIO window) reaches every process.
-  Code walking a process directory must skip non-`VMM_USER` PDEs
-  (`process_fork()`, `vmm_destroy_directory()`), and kernel mappings above
-  8 MB must be made before the first `exec()`. See `docs/memory.md`,
-  `docs/network.md`.
+- **Every process directory copies the kernel PDEs, and kernel PDEs never
+  have `VMM_USER`.** Since 0.27 all kernel page tables (identity map, direct
+  map, heap, MMIO window) exist from `vmm_init()`, so a later kernel mapping
+  reaches every process. Code walking a process directory must skip
+  non-`VMM_USER` PDEs (`process_fork()`, `vmm_destroy_directory()`). See
+  `docs/memory.md`.
 - **The network stack runs only in the kmain idle loop (24-C), so it has no
   locks.** `net_service()` runs after `scheduler_run_once()`, where the timer
   never preempts into a process. Nothing in `kernel/net/` or the e1000
@@ -170,20 +170,11 @@ package manager phase was deliberately decided against — don't add one.
   network user (UDP, TCP) or turning on the e1000 IRQ has to keep that rule
   or add a hand-off. See `docs/network.md`, "Concurrency (24-C)".
 - **`vga_putchar()`/`vga_clear()`/`vga_set_cursor()` run with interrupts off
-  for their whole body (0.22.1).** Any process can reach them through
-  `SYS_WRITE`/`SYS_CLEAR`/`SYS_GOTOXY` (echo included, since `SYS_READ`'s
-  fd 0 echo goes through `vga_putchar()` too), and the scheduler preempts on
-  a timer tick regardless of what instruction is running. A preempted write
-  left `term_col`/`term_row`/the VGA buffer half-updated for whoever ran
-  next. Found as real screen corruption while validating Phase 22 (typing
-  at the shell while `run selftest` printed): a torn `vga_scroll()` could
-  duplicate or drop a line, which looked like a command running again by
-  itself. `irq_save()`/`irq_restore()` are safe here for the whole body
-  (unlike `fat16.c`'s disk I/O) because nothing in `vga.c` blocks on an IRQ.
-  This does not stop two processes' output interleaving character-by-
-  character when both print at once; that's normal shared-terminal
-  behavior. See `docs/hal.md`, `docs/testing.md` (test 32 and its manual
-  companion).
+  for their whole body (0.22.1).** Any process reaches them through
+  `SYS_WRITE`/`SYS_CLEAR`/`SYS_GOTOXY` and the echo of `SYS_READ`, and a
+  preempted write tore `vga_scroll()` (a line duplicated or dropped). Safe
+  because nothing in `vga.c` blocks on an IRQ. See `docs/hal.md`,
+  `docs/testing.md` (test 32).
 - **`process_exit()` frees the whole address space immediately; no zombie,
   no reaper (23-B).** `vmm_destroy_directory()` loads the kernel directory
   first if the dying process is running on the one being freed (same kernel
@@ -203,8 +194,7 @@ package manager phase was deliberately decided against — don't add one.
   unschedulable until `sys_exec_pipe()` seeds its `fd_table`
   (`process_make_ready()`). See `docs/pipes.md`, `docs/scheduler.md`.
 - **Pipes are a fixed static pool** (`kernel/pipe.c`, `PIPE_MAX=8`, 512 B),
-  never `kmalloc()`'d, because `process_exit()` doesn't free memory (leak
-  below). One waiter per direction (precedent: ATA `g_irq_waiter`).
+  never `kmalloc()`'d. One waiter per direction (precedent: ATA `g_irq_waiter`).
   `vfs_dup()` bumps pipe refcounts on fork/exec duplication. See
   `docs/pipes.md`.
 - **`SYS_WAIT` blocks for real** via `process_t.waiting_for_pid` +
@@ -226,8 +216,8 @@ package manager phase was deliberately decided against — don't add one.
 - **Copy-on-write `fork()`: the refcount counts mappings, and
   `pmm_free_page()` means "drop one reference".** Every allocation starts at
   1; never free a user page any other way. A write-protected PTE does NOT
-  protect a page from the kernel, which writes user memory through physical
-  addresses: every kernel write into user memory must go through
+  protect a page from the kernel, which writes user memory through the
+  direct map: every kernel write into user memory must go through
   `user_kptr_write()`/`copy_to_user()` (they call `vmm_cow_break()` first).
   `VMM_COW` (PTE bit 9) is the only thing that makes a read-only page
   copy-on-write. fork's sharing pass, the break, and exit's release are each

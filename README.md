@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.26.0 - Phase 26: USB HID via xHCI
+ BooleOS v0.27.0 - Phase 27: Kernel memory and arch/x86
 ```
 
 ## Overview
@@ -49,8 +49,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **24** | Networking: an Intel e1000 driver (`kernel/drivers/e1000.c`: uncached MMIO mapping, 16-descriptor RX/TX rings, polling, every wait with a timeout) and a minimal IPv4 stack in `kernel/net/` (ARP cache and responder, IPv4 receive checks, ICMP echo) that runs from the idle loop without locks; the guest answers ping and can ping 10.0.2.2 (`SYS_PING`, shell `ping <a.b.c.d>`); headless QEMU test harness `make test` with 10 cases, Safe Mode and the previous-release GRUB entry included, and CI on `nightly`; idle-loop lost-wakeup and `timer_poll_delay_ms()` fixes ([docs/network.md](docs/network.md), [docs/testing.md](docs/testing.md)) | ✅ Done |
 | **25** | AHCI disk driver (`kernel/drivers/ahci.c`): a SATA disk behind an AHCI controller works as the boot disk, polling, static buffers, so Safe Mode and the boot config use it too; the HAL picks the IDE disk if there is one, else the AHCI disk; boots on QEMU `-machine q35`. Release gate `make test-stable` (the release zip itself: BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist), three branches `nightly` / `current` / `stable`, and a new license: GPL-3.0-or-later with a system call exception, LGPL-3.0-or-later for the libraries, MIT up to 0.24.2 ([docs/ahci.md](docs/ahci.md), [docs/testing.md](docs/testing.md), [LICENSE](LICENSE)) | ✅ Done |
 | **26** | USB keyboard and mouse: an xHCI host controller driver (`kernel/drivers/xhci.c`: BIOS handoff, reset, command and event rings, port reset, device enumeration, the event ring drained from the timer interrupt) and HID boot keyboard and mouse support (`kernel/drivers/usb_hid.c`, host-side key repeat); Deflection, one input queue that the PS/2 and USB drivers feed and every reader uses (`kernel/input.c`); `lsusb`, `SYS_INPUT_EVENT` and the `inputmon` program; test case `usb_hid` ([docs/usb.md](docs/usb.md), [docs/input.md](docs/input.md)) | ✅ Done |
+| **27** | Kernel memory and architecture split: a direct map of physical RAM at `0xC0000000`, a 64 MB kernel heap of its own and an MMIO window, so the PMM manages up to 512 MB and `exec()` takes programs up to 16 MB (it stopped at 192 KB); everything specific to x86 moved to `arch/x86/` behind neutral interfaces in `include/arch/`, checked by the `source_rules` case; selftest expanded to 41 tests, with a disk-full test that found and fixed a FAT16 rewrite bug; new cases `bigprog`, `heap`, `mem_sizes` and `input_queue`; `user/lib/` is MIT from this version ([docs/memory.md](docs/memory.md), [docs/arch.md](docs/arch.md), [LICENSE](LICENSE)) | ✅ Done |
 
-For planned Phases 26–34, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 28–34, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 
@@ -153,6 +154,8 @@ user/
   edit.c              text editor: opens/creates/saves files on FAT16
   cat.c               prints a file, or copies stdin to stdout (pipe sink)
   inputmon.c          prints keyboard and mouse events until Esc (docs/input.md)
+  bigmem.c            helper of the selftest: a 12 MB program that runs above the 8 MB mark
+  bigprog.c           a 5 MB program for the bigprog test case (not in the ramfs; tools/gen_bigprog_data.py makes its data)
   forktest.c          calls fork(), prints the parent/child paths and PIDs
   selftest.c          automated regression suite ("run selftest") — see docs/testing.md
   link.ld             user linker script (entry @ 0x01000000)
@@ -168,6 +171,7 @@ tools/
   grub.cfg.in         GRUB configuration template (version substituted at build time from kernel/version.h → build/grub.cfg)
   make_disk.sh        generates build/disk.img (FAT16, 32 MB) if it doesn't already exist
   test_elf_load.c     host-side test of kernel/elf.c (make test-elf) — see docs/testing.md
+  test_input_queue.c  host-side test of kernel/input.c (make test-input) — see docs/testing.md
 sdk/                  SDK for writing programs from outside the kernel tree: hello.c template + Makefile — see docs/sdk.md
 build/                Build artifacts (git-ignored) — includes disk.img (persists across builds)
 docs/                 Per-system technical documentation (see "Documentation" above)
@@ -182,7 +186,7 @@ make disk     # forces creation of build/disk.img on its own
 make run      # launches in QEMU with the disk attached (-drive ...,if=ide); keeps -no-reboot (post-mortem state on a triple fault)
 make run-reboot-test   # same, but without -no-reboot, so the shell's `reboot` really restarts the guest
 make run-net    # `make run` plus an explicit e1000 on a user-mode backend and a packet dump in build/net.pcap
-make test       # headless QEMU test harness (13 cases), builds into build-test/ and never touches build/ (docs/testing.md)
+make test       # headless QEMU test harness (19 cases), builds into build-test/ and never touches build/ (docs/testing.md)
 make test-stable # the release gate: builds the release zip and tests it (BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist); docs/testing.md
 make test-fast  # same with -icount: quick iteration only, not faithful, never a "done"
 make test-elf   # host-side test of the kernel's ELF loader on every built user program

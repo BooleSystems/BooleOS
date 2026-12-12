@@ -1,8 +1,8 @@
 # BooleOS — Future roadmap
 
 The table below is the granular phase table: one row per phase AND per
-sub-phase, for both completed work (Phases 0–26, detailed in `README.md`,
-`CHANGELOG.md` and `docs/`) and planned work (Phases 27–34, ending at the
+sub-phase, for both completed work (Phases 0–27, detailed in `README.md`,
+`CHANGELOG.md` and `docs/`) and planned work (Phases 28–34, ending at the
 v1.0.0 milestone, detailed in the section further down). Planned
 sub-phases become completed rows as they land.
 
@@ -65,9 +65,9 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **26-D** | Parse HID reports | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md` |
 | **26-E** | USB HID keyboard driver | ✅ Done | CHANGELOG `[0.26.0]`, `docs/usb.md` |
 | **26-F** | Deflection — canonical input event (unifies PS/2 + USB HID) | ✅ Done | CHANGELOG `[0.26.0]`, `docs/input.md` |
-| **27** | Heap and identity-map redesign + architecture separation (`arch/x86`) | 🔜 Planned | below |
-| **27-A** | Heap and identity map: a heap that does not share the 4–8 MB pool, access to frames above 8 MB | 🔜 Planned | below |
-| **27-B** | Move the x86-specific code into `arch/x86` behind the HAL | 🔜 Planned | below |
+| **27** | Heap and identity-map redesign + architecture separation (`arch/x86`) | ✅ Done | CHANGELOG `[0.27.0]`, `docs/memory.md`, `docs/arch.md` |
+| **27-A** | Heap and identity map: a heap that does not share the 4–8 MB pool, access to frames above 8 MB | ✅ Done | CHANGELOG `[0.27.0]`, `docs/memory.md` |
+| **27-B** | Move the x86-specific code into `arch/x86` behind the HAL | ✅ Done | CHANGELOG `[0.27.0]`, `docs/arch.md` |
 | **28** | Linear framebuffer + simple GUI | 🔜 Planned | below |
 | **28-A** | Cathode — graphics API / framebuffer driver | 🔜 Planned | below |
 | **28-B** | Raster — launcher/grid, the GUI delivered in this phase (on top of Cathode) | 🔜 Planned | below |
@@ -151,18 +151,12 @@ Done; see the table above, CHANGELOG `[0.26.0]`, `docs/usb.md` and `docs/input.m
 - Hubs, interrupts or MSI, the report protocol (scroll wheel), and every class other than HID boot devices.
 - Safe Mode starts before USB, so it reads the PS/2 keyboard only (firmware PS/2 emulation covers most real machines).
 
-### Phase 27 — Heap and identity-map redesign + architecture separation
+### Phase 27 — Heap and identity-map redesign + architecture separation (closed in 0.27.0)
 
-- **Goal:** two pieces of preparation work that fit together, done before the GUI and the DOOM port need them. (1) Fix the memory design that limits everything that follows: a heap that does not live in the 4–8 MB pool the PMM also hands to processes, and a way for the kernel to reach physical frames above 8 MB (today it only reaches them through the 0–8 MB identity map). (2) Move everything that is specific to x86 32-bit into an `arch/x86` directory, so the rest of the kernel does not depend on being x86 32-bit. The system stays 32-bit; this is preparation for ports (see "After 1.0" below), not a port.
-- **Approach:**
-  - 27-A: the heap gets its own virtual range (mapped on demand, grows when the PMM can give it frames) and the kernel gets a way to touch any physical frame (a temporary-mapping window or a direct map at a high address), then the 8 MB cap of the PMM goes away and the 192 KB limit on FAT16 programs follows. Memory mapping is the part that changes most between 32 and 64 bits, so doing it already split by architecture means doing it once.
-  - 27-B: build on the HAL of Phase 18. Move the GDT, IDT, PIC, PIT, TSS, paging code, context switch, `int 0x80` entry and the boot assembly under `arch/x86`, behind interfaces in an architecture-neutral header set (`include/arch/`); the files that stay (`kernel/process.c`, the scheduler, FAT16, the VFS, the network stack, the syscall handlers) must not include an x86 header or inline-assemble. A check in `make test` fails if a file outside `arch/` does.
-- **Tests:** it is a refactor, so `make test` passes the same before and after, with no behavior change and the selftest at 100%. New: a `heap` case (allocations past the old 256 KB, free and reuse, no growth under process load, a leak check) and a case for a program bigger than 192 KB loading from FAT16.
-- **Main risk / note:** touches the memory manager and every early-boot file at once; do it in two steps (27-A first, with its tests green, then 27-B as pure moves) and never mix them in one commit.
-- **Depends on:** Phase 18 (HAL). Needed by Phase 34 (the DOOM engine allocates a large block) and makes Phase 28 (GUI framebuffer, which also needs memory above 8 MB) simpler.
+Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch.md`. 27-A gave the kernel a direct map of physical RAM at `0xC0000000` (up to 512 MB), a 64 MB heap of its own at `0xE0000000` and an MMIO window, so the PMM manages up to 512 MB and `exec()` takes programs up to 16 MB. 27-B moved the x86 code to `arch/x86/` behind `include/arch/`; the `source_rules` case fails on assembly or an `arch/` header outside `arch/`. The selftest grew to 41 tests, and its disk-full test found a FAT16 rewrite bug, fixed in this phase. Carried over, not done in this phase:
 
-- 27-A: heap and identity-map redesign
-- 27-B: `arch/x86` separation
+- The identity map still covers the first 8 MB: the boot code and the legacy drivers (VGA text, ATA, the static AHCI/xHCI structures) use it. Moving them to `phys_to_virt()` is not needed by any later phase.
+- The kernel heap grows a page at a time up to 64 MB and never shrinks (`docs/memory.md`).
 
 ### Phase 28 — Linear framebuffer + simple GUI
 
