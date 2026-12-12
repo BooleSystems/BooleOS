@@ -29,6 +29,8 @@ at the time.
 - `exec()` takes programs up to 16 MB (it stopped at 192 KB). Test case `bigprog`: a program with 1 MB of initialized data and 4 MB of `.bss` is copied to the disk and run four times; every byte is checked and `Heap`/`PMM` must not move after the first run. Test case `heap`: after one such run `Heap` free is above 1 MB, and rounds of short programs plus another big one leave `Heap` and `PMM` unchanged.
 - `LICENSES/GPL-3.0-or-later.txt` and `LICENSES/LGPL-3.0-or-later.txt`, copies of `COPYING` and `COPYING.LESSER` under their SPDX names, so the tree follows the REUSE layout (`reuse lint`). The `release_checklist` case checks that every license has its file in `LICENSES/` and that the copies match.
 - `docs/arch.md`: what is specific to x86 and the interfaces a port implements.
+- Selftest tests 35-41 (Phase 27), 41 in total: a 12 MB program (`bigmem`, new in the ramfs) runs above the 8 MB mark and returns its pages; 200 rounds of `fork()`+`exec()`+exit leak no page, heap byte or process slot; invalid syscall numbers return -1; syscalls refuse kernel addresses and buffers that cross into kernel space; `exec()` of a missing program fails cleanly; a 50-tick timer wait, also timed by the host clock in the harness; and a disk-full test that fills the disk twice and checks writes fail cleanly, files stay intact and the space comes back. The disk-full test runs only on a disk with the marker file `FULLTEST.OK`, which the harness puts on its test disk.
+- Test case `input_queue`: `make test-input` builds the real `kernel/input.c` on the host with `tools/test_input_queue.c` (event order, device ids, modifiers, the text a key gives, a full queue, wrap-around). There is no way to inject an input event from user space, and this avoids a test-only syscall.
 - Test case `mem_sizes`: boots with 32 MB and with 1 GB of RAM; the PMM manages what is there up to its 512 MB limit and `bigprog` runs on both.
 - `Vm(disk_files=...)` in the test driver copies host files onto the VM's FAT16 disk before boot, and `Vm(mem=...)` sets the RAM size.
 
@@ -42,6 +44,8 @@ at the time.
 - `make test-elf` checks big programs with coarser truncation steps and 200 fuzz rounds, so it still runs in seconds.
 
 ### Fixed
+- Rewriting a file on a full FAT16 disk (`SYS_WRITE_FILE`) corrupted it and lost space: `fat16_write_file()` freed the old clusters, wrote over them and then failed when the new content did not fit. It now checks the room first, writes to fresh clusters when it can and frees the old chain only afterwards, and returns -1 with nothing changed when the content cannot fit. Found by the new disk-full selftest.
+- The test driver read the process table with the wrong record size, so every slot after the first was garbage in its state dumps.
 - A new program's user stack was not cleared, so it could start with bytes an earlier process left in the same frames. `exec()` now zeroes the stack frames, as the ELF loader already did for code and data.
 - The shell's welcome line showed `BooleOS shell ΓÇö type 'help'`: the message had a UTF-8 em dash, which VGA text mode (code page 437) draws as three other characters. That line, the `help` text and the kernel's "no module" boot line now use plain ASCII, and the new host case `source_rules` fails if a string literal in `kernel/`, `user/` or `sdk/` has a non-ASCII character.
 

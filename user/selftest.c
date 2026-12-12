@@ -140,6 +140,100 @@ static void st_fail_pages(const char *name, uint32_t before, uint32_t after) {
 
 /* ── the test suite itself ────────────────────────────────────────── */
 
+/* ── Phase 27 additions ───────────────────────────────────────────── */
+
+/* A system call by number, for the bad-syscall tests: libnos has a wrapper
+   per valid number only. Same registers as libnos (eax, ebx, ecx, edx). */
+static int st_raw_syscall(uint32_t num, uint32_t a, uint32_t b, uint32_t c) {
+    int ret;
+    __asm__ volatile ("int $0x80"
+        : "=a"(ret) : "0"(num), "b"(a), "c"(b), "d"(c) : "memory");
+    return ret;
+}
+
+/* Parses the decimal number that starts at s (0 if none). */
+static uint32_t st_parse_u32(const char *s) {
+    uint32_t v = 0;
+    while (*s >= '0' && *s <= '9') v = v * 10u + (uint32_t)(*s++ - '0');
+    return v;
+}
+
+/* The disk-full test fills the whole FAT16 disk, so it only runs where the
+   disk says it may: the test harness puts this file, with this first line,
+   on the throwaway disk copy of its VM (tools/test/cases/selftest.py). On
+   any other disk the test is skipped and not counted. */
+#define ST_FULL_MARKER      "FULLTEST.OK"
+#define ST_FULL_MARKER_LINE "BooleOS selftest may fill this disk\n"
+#define ST_FULL_CHUNK       (64u * 1024u)      /* = SYS_WRITE_FILE's limit */
+#define ST_FULL_MAX_FILES   600                /* 32 MB / 64 KB = 512 */
+
+static char g_full_buf[ST_FULL_CHUNK];
+static char g_full_read[ST_FULL_CHUNK];
+
+static int st_full_allowed(void) {
+    char b[sizeof(ST_FULL_MARKER_LINE)];
+    int fd = nos_open(ST_FULL_MARKER);
+    if (fd < 0) return 0;
+    int n = st_read_n(fd, b, (int)sizeof(ST_FULL_MARKER_LINE) - 1);
+    nos_close(fd);
+    return n == 0 && memcmp(b, ST_FULL_MARKER_LINE, sizeof(ST_FULL_MARKER_LINE) - 1) == 0;
+}
+
+/* "f<i>.bin" */
+static void st_full_name(char *out, int i) {
+    char nbuf[16];
+    unsigned at = 0;
+    out[at++] = 'f';
+    at = st_append(out, at, nos_uitoa((uint32_t)i, nbuf, sizeof(nbuf)));
+    st_append(out, at, ".bin");
+}
+
+static void st_full_fill(int i, uint32_t len) {
+    for (uint32_t k = 0; k < len; k++)
+        g_full_buf[k] = (char)((k * 31u) ^ (k >> 9) ^ (uint32_t)i);
+}
+
+/* Writes f<i>.bin with pattern i, `len` bytes. 0, or -1 (create or write). */
+static int st_full_write(int i, uint32_t len) {
+    char name[16];
+    st_full_name(name, i);
+    int fd = nos_create(name);
+    if (fd < 0) return -1;
+    st_full_fill(i, len);
+    int r = nos_write_file(fd, g_full_buf, len);
+    nos_close(fd);
+    return r == 0 ? 0 : -1;
+}
+
+/* 1 if f<i>.bin holds exactly `len` bytes of pattern i. */
+static int st_full_check(int i, uint32_t len) {
+    char name[16];
+    st_full_name(name, i);
+    int fd = nos_open(name);
+    if (fd < 0) return 0;
+    uint32_t got = 0;
+    while (got < ST_FULL_CHUNK) {
+        int r = nos_read(fd, g_full_read + got, ST_FULL_CHUNK - got);
+        if (r < 0) { nos_close(fd); return 0; }
+        if (r == 0) break;
+        got += (uint32_t)r;
+    }
+    char extra;
+    int more = (got == ST_FULL_CHUNK) ? nos_read(fd, &extra, 1) : 0;
+    nos_close(fd);
+    if (got != len || more != 0) return 0;
+    st_full_fill(i, len);
+    return memcmp(g_full_read, g_full_buf, len) == 0;
+}
+
+/* Writes f<first>.bin, f<first+1>.bin, ... with 64 KB each until a write
+   fails; returns how many succeeded, or -1 if the disk never filled. */
+static int st_full_until_full(int first) {
+    for (int i = first; i < ST_FULL_MAX_FILES; i++)
+        if (st_full_write(i, ST_FULL_CHUNK) != 0) return i - first;
+    return -1;
+}
+
 void _start(void) {
     st_puts("=== BooleOS selftest ===\n");
 
@@ -1428,6 +1522,225 @@ void _start(void) {
         if (why)                 st_fail(tname, why);
         else if (after != before) st_fail_pages(tname, before, after);
         else                     st_pass(tname);
+    }
+
+    /* 35. A 12 MB program (Phase 27). `bigmem` (user/bigmem.c, in the ramfs)
+       has a 12 MB .bss: 3072 frames, most of them above the 8 MB that the
+       identity map covers. It zero-checks, writes and reads back all of it
+       and reports the free page count while it holds the memory; every page
+       must come back after it exits (same exact-count reasoning as 33). */
+    {
+        const char *tname = "12 MB program: written, read back, every page returned (27)";
+        const char *why = 0;
+        static char line[64];
+        st_settle();
+        uint32_t before = st_pmm_free();
+        uint32_t during = 0;
+        int p[2] = { -1, -1 };
+        if (nos_pipe(p) != 0) why = "nos_pipe() failed";
+        int pid = why ? -1 : nos_exec_pipe("bigmem", -1, p[1]);
+        if (p[1] >= 0) nos_close(p[1]);
+        if (!why && pid < 0) why = "nos_exec_pipe(\"bigmem\") failed";
+        if (!why) {
+            int n = 0, r;
+            while (n < (int)sizeof(line) - 1 && (r = nos_read(p[0], line + n, 1)) == 1 && line[n] != '\n')
+                n++;
+            line[n] = '\0';
+            nos_wait(pid);
+            if (memcmp(line, "bigmem: OK ", 11) != 0) why = line[0] ? line : "bigmem printed nothing";
+            else during = st_parse_u32(line + 11);
+        }
+        if (p[0] >= 0) nos_close(p[0]);
+        st_settle();
+        uint32_t after = st_pmm_free();
+        if (!why && (during == 0 || before < during || before - during < 3072))
+            why = "the free page count did not drop by 3072 pages while bigmem ran";
+        if (why)                  st_fail(tname, why);
+        else if (after != before) st_fail_pages(tname, before, after);
+        else                      st_pass(tname);
+    }
+
+    /* 36. 200 x fork()+exec()+exit (Phase 27). Each child forks off this
+       process, starts `cat` (stdin a closed pipe, so it exits at once),
+       waits for it and exits. Free pages must be exactly what they were
+       (33's reasoning); the kernel heap may differ by at most 256 bytes. */
+    {
+        const char *tname = "fork()+exec()+exit x200 leaks no page and no heap (27)";
+        const char *why = 0;
+        uint32_t pmm0 = 0, heap0 = 0, np0 = 0, pmm1 = 0, heap1 = 0, np1 = 0;
+        st_settle();
+        nos_meminfo(&pmm0, &heap0, &np0);
+        for (int i = 0; i < 200 && !why; i++) {
+            int r = nos_fork();
+            if (r == 0) {
+                int q[2] = { -1, -1 };
+                if (nos_pipe(q) != 0) nos_exit(1);
+                int c = nos_exec_pipe("cat", q[0], -1);
+                nos_close(q[0]);
+                nos_close(q[1]);
+                if (c > 0) nos_wait(c);
+                nos_exit(0);
+            }
+            if (r < 0) { why = "fork() failed"; break; }
+            nos_wait(r);
+        }
+        st_settle();
+        nos_meminfo(&pmm1, &heap1, &np1);
+        uint32_t heap_diff = heap1 > heap0 ? heap1 - heap0 : heap0 - heap1;
+        if (why)                  st_fail(tname, why);
+        else if (pmm1 != pmm0)    st_fail_pages(tname, pmm0, pmm1);
+        else if (heap_diff > 256) st_fail(tname, "kernel heap free changed by more than 256 bytes");
+        else if (np1 != np0)      st_fail(tname, "process count differs after the loop");
+        else                      st_pass(tname);
+    }
+
+    /* 37-39. Bad system calls (Phase 27): each must return -1, and the
+       kernel must keep running. */
+    {
+        const char *tname = "unknown system call numbers return -1";
+        int r1 = st_raw_syscall(9999, 0, 0, 0);
+        int r2 = st_raw_syscall(0xFFFFFFFFu, 1, 2, 3);
+        int r3 = st_raw_syscall(0, 0, 0, 0);
+        if (r1 != -1 || r2 != -1 || r3 != -1) st_fail(tname, "a call with a bad number did not return -1");
+        else                                  st_pass(tname);
+    }
+    {
+        /* Since 27-A the kernel has a direct map at 0xC0000000, its heap at
+           0xE0000000 and devices at 0xE4000000, all present in every page
+           directory but without the user bit: a system call must refuse
+           them as buffers, for reading and for writing. 0xC0000000 maps
+           physical 0 (the real-mode interrupt table, unused), so if the
+           check were broken the write would not hit anything live. */
+        const char *tname = "kernel addresses (direct map, heap, MMIO) refused as buffers (27)";
+        const char *why = 0;
+        static const uint32_t addrs[] = { 0xC0000000u, 0xC0001000u, 0xE0000000u, 0xE4000000u, 0xFFFFF000u };
+        for (unsigned i = 0; i < sizeof(addrs) / sizeof(addrs[0]) && !why; i++) {
+            if (nos_write(1, (const char *)addrs[i], 16) != -1)  why = "write() from a kernel address did not fail";
+            if (!why && nos_getcwd((char *)addrs[i], 16) != -1)  why = "getcwd() into a kernel address did not fail";
+        }
+        if (!why && nos_write(1, (const char *)0xBFFFFFF8u, 64) != -1)
+            why = "a buffer that runs from user space into the kernel was accepted";
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+    {
+        const char *tname = "exec() of a missing or empty program name fails";
+        if (nos_exec("nosuchprog", 0) >= 0 || nos_exec("", 0) >= 0 || nos_exec_pipe("nosuch.elf", -1, -1) >= 0)
+            st_fail(tname, "exec() returned a pid");
+        else
+            st_pass(tname);
+    }
+
+    /* 40. Timer (Phase 27): wait 50 ticks (500 ms at 100 Hz). In here this
+       checks that the ticks advance and the wait ends; the test harness
+       (tools/test/cases/selftest.py) times the two lines below against the
+       host clock, which catches a timer programmed at the wrong rate. */
+    {
+        const char *tname = "timer: a 50-tick wait ends (500 ms, timed by the harness)";
+        st_puts("timer: waiting 50 ticks\n");
+        uint32_t t0 = nos_uptime();
+        uint32_t last = t0, spins = 0;
+        const char *why = 0;
+        while (nos_uptime() - t0 < 50) {
+            nos_yield();
+            uint32_t now = nos_uptime();
+            if (now != last) { last = now; spins = 0; }
+            else if (++spins > 2000000u) { why = "the tick count stopped advancing"; break; }
+        }
+        uint32_t waited = nos_uptime() - t0;
+        st_puts("timer: 50 ticks done\n");
+        if (!why && waited > 60) why = "the wait overshot by more than 10 ticks";
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 41. Disk full (Phase 27). Only on a disk that carries the FULLTEST.OK
+       marker (see st_full_allowed()): fills the disk with 64 KB files and
+       then 512-byte ones until nothing fits, and checks that
+         - the write that does not fit fails, and the next one too;
+         - rewriting a small file with more than fits fails and leaves the
+           old content as it was;
+         - every file written before still reads back;
+         - after deleting everything, exactly as much fits again (nothing
+           was leaked by the failed writes). */
+    if (!st_full_allowed()) {
+        st_puts("[SKIP] disk full: no " ST_FULL_MARKER " marker on this disk (not counted)\n");
+    } else {
+        const char *tname = "disk full: clean errors, nothing corrupted or leaked (27)";
+        const char *why = 0;
+        static const char keep[] = "this file must survive a failed rewrite on a full disk\n";
+        int n1 = -1, s1 = -1, n2 = -1, s2 = -1;
+        if (!st_cwd_is("/")) nos_chdir("/");
+        if (nos_mkdir("stfull") != 0 || nos_chdir("stfull") != 0) why = "mkdir/cd stfull failed";
+        for (int round = 0; round < 2 && !why; round++) {
+            if (st_make_file("keep.txt", keep) != 0) { why = "keep.txt could not be written"; break; }
+            int n = st_full_until_full(0);
+            if (n < 0) { why = "the disk never filled up"; break; }
+            if (n < 1) { why = "not even one 64 KB file fit (disk too full to test)"; break; }
+            /* top up with 512-byte files, names from 1000 on */
+            int sm = 0;
+            while (sm < 200 && st_full_write(1000 + sm, 512) == 0) sm++;
+            if (sm >= 200) { why = "512-byte files never filled the last 64 KB"; break; }
+            if (round == 0) {
+                n1 = n; s1 = sm;
+                /* the disk is full now */
+                if (st_full_write(2000, 512) == 0) { why = "a write on a full disk succeeded"; break; }
+                char name[16];
+                st_full_name(name, n);       /* exists, empty, from the failed write */
+                int fd = nos_open(name);
+                if (fd < 0)                           why = "the file of the failed write is gone";
+                else if (nos_write(fd, "abcd", 4) != -1) why = "a stream write on a full disk succeeded";
+                if (fd >= 0) nos_close(fd);
+                if (why) break;
+                /* rewrite keep.txt with 64 KB: does not fit, must change nothing */
+                int kfd = nos_create("keep.txt");
+                st_full_fill(7, ST_FULL_CHUNK);
+                int kr = kfd < 0 ? -1 : nos_write_file(kfd, g_full_buf, ST_FULL_CHUNK);
+                if (kfd >= 0) nos_close(kfd);
+                if (kr == 0) { why = "a 64 KB rewrite fit on a full disk"; break; }
+                int kfd2 = nos_open("keep.txt");
+                static char kb[sizeof(keep)];
+                int kn = kfd2 < 0 ? -1 : st_read_n(kfd2, kb, (int)sizeof(keep) - 1);
+                char kx;
+                int kmore = kfd2 < 0 ? 1 : nos_read(kfd2, &kx, 1);
+                if (kfd2 >= 0) nos_close(kfd2);
+                if (kn != 0 || kmore != 0 || memcmp(kb, keep, sizeof(keep) - 1) != 0) {
+                    why = "keep.txt changed after a rewrite that did not fit"; break;
+                }
+                for (int i = 0; i < n && !why; i++)
+                    if (!st_full_check(i, ST_FULL_CHUNK)) why = "a 64 KB file written before the disk filled reads back wrong";
+                for (int i = 0; i < sm && !why; i++)
+                    if (!st_full_check(1000 + i, 512)) why = "a 512-byte file reads back wrong";
+                if (why) break;
+            } else {
+                n2 = n; s2 = sm;
+            }
+            /* delete everything this round made */
+            char name[16];
+            for (int i = 0; i <= n; i++) { st_full_name(name, i); nos_unlink(name); }
+            for (int i = 0; i <= sm; i++) { st_full_name(name, 1000 + i); nos_unlink(name); }
+            st_full_name(name, 2000); nos_unlink(name);
+            if (nos_unlink("keep.txt") != 0) { why = "keep.txt could not be deleted"; break; }
+            st_full_name(name, 0);
+            if (st_file_exists(name)) { why = "a file is still there after unlink"; break; }
+        }
+        nos_chdir("/");
+        if (nos_rmdir("stfull") != 0 && !why) why = "stfull is not empty after deleting everything";
+        if (!why && (n2 != n1 || s2 != s1)) {
+            static char m[96];
+            char nb[16];
+            unsigned at = st_append(m, 0, "space leaked: 64K/512B files ");
+            at = st_append(m, at, nos_uitoa((uint32_t)n1, nb, sizeof(nb)));
+            at = st_append(m, at, "/");
+            at = st_append(m, at, nos_uitoa((uint32_t)s1, nb, sizeof(nb)));
+            at = st_append(m, at, " first, then ");
+            at = st_append(m, at, nos_uitoa((uint32_t)n2, nb, sizeof(nb)));
+            at = st_append(m, at, "/");
+            st_append(m, at, nos_uitoa((uint32_t)s2, nb, sizeof(nb)));
+            why = m;
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
     }
 
     st_puts("Selftest: ");

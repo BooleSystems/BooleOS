@@ -5,7 +5,7 @@ on the PCI bus, bring up the port and mount FAT16 through it.
 
 1. Boot: the serial log has the `[AHCI] port N: SATA disk, 65536 sectors`
    line and `[FAT16] Initializing... OK`, and `ls` lists readme.txt.
-2. `run selftest` passes 34/34 on it (file create, write, read, delete and
+2. `run selftest` passes 41/41 on it (file create, write, read, delete and
    directories all go through the AHCI driver).
 3. Persistence: `mkdir`, `touch`, a clean power-off, and a second boot of the
    same image lists both.
@@ -18,7 +18,7 @@ import os
 import re
 import shutil
 
-from qemu_driver import Vm, booted_vm, boot_to_shell, TestFailure, TEST_DIR
+from qemu_driver import Vm, booted_vm, boot_to_shell, full_marker_file, TestFailure, TEST_DIR
 
 ORDER = 3
 
@@ -27,7 +27,9 @@ def run(ctx):
     keep = os.path.join(TEST_DIR, ctx.name, "persist.img")
     os.makedirs(os.path.dirname(keep), exist_ok=True)
 
-    with booted_vm(ctx, subdir="ahci", ahci=True) as vm:
+    # FULLTEST.OK: the selftest's disk-full test runs on the AHCI disk too
+    with booted_vm(ctx, subdir="ahci", ahci=True,
+                   disk_files=[(full_marker_file(), "FULLTEST.OK")]) as vm:
         log = vm.serial()
         m = re.search(r"\[AHCI\] port (\d+): SATA disk, (\d+) sectors", log)
         if not m:
@@ -41,12 +43,12 @@ def run(ctx):
 
         start = vm.cursor
         vm.type_line("run selftest")
-        mm = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", 90)
-        if mm.group(1) != mm.group(2) or int(mm.group(2)) != 34:
+        mm = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", 150)
+        if mm.group(1) != mm.group(2) or int(mm.group(2)) != 41:
             raise TestFailure("selftest on AHCI: %s/%s" % (mm.group(1), mm.group(2)))
         if "[FAIL]" in vm.serial()[start:]:
             raise TestFailure("[FAIL] line during the selftest on AHCI")
-        ctx.note("selftest 34/34 on the AHCI disk")
+        ctx.note("selftest 41/41 on the AHCI disk, disk-full test included")
 
         vm.command("mkdir ahcidir")
         vm.command("touch ahci.txt")

@@ -26,7 +26,7 @@ LIBSTDIO = $(BUILD)/lib/nosstdio.o
 
 .PHONY: all clean
 
-all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/bigprog.elf $(LIBSTDIO)
+all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(LIBSTDIO)
 
 $(LIBNOS): lib/booleos.c lib/booleos.h
 	@mkdir -p $(BUILD)/lib
@@ -59,6 +59,11 @@ $(BUILD)/edit.elf: edit.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 $(BUILD)/inputmon.elf: inputmon.c link.ld lib/messages.h ../kernel/input_event.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ inputmon.c $(LIBNOS) $(LIBMSG)
+
+# bigmem (Phase 27): helper of the selftest, a 12 MB .bss (see bigmem.c).
+$(BUILD)/bigmem.elf: bigmem.c link.ld $(LIBNOS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -T link.ld -o $@ bigmem.c $(LIBNOS)
 
 $(BUILD)/forktest.elf: forktest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
