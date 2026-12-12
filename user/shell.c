@@ -247,6 +247,104 @@ static void cmd_touch(const char *arg) {
     nos_close(fd);
 }
 
+static char *sh_trim(char *s);
+
+static void cmd_rm(const char *arg) {
+    if (!arg || !*arg) { sh_puts(msg(UMSG_SH_USAGE_RM)); return; }
+    if (nos_unlink(arg) < 0) {
+        sh_puts(msg(UMSG_SH_RM_FAILED));
+        sh_puts(arg);
+        sh_puts("\n");
+    }
+}
+
+static void cmd_rmdir(const char *arg) {
+    if (!arg || !*arg) { sh_puts(msg(UMSG_SH_USAGE_RMDIR)); return; }
+    if (nos_rmdir(arg) < 0) {
+        sh_puts(msg(UMSG_SH_RMDIR_FAILED));
+        sh_puts(arg);
+        sh_puts("\n");
+    }
+}
+
+/* Splits "a b" into two words; 0 unless there are exactly two. */
+static int sh_two_words(char *s, char **a, char **b) {
+    s = sh_trim(s);
+    char *p = s;
+    while (*p && *p != ' ' && *p != '\t') p++;
+    if (!*p || p == s) return 0;
+    *p++ = '\0';
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p) return 0;
+    char *q = p;
+    while (*q && *q != ' ' && *q != '\t') q++;
+    if (*q) return 0;           /* a third word */
+    *a = s;
+    *b = p;
+    return 1;
+}
+
+static void sh_cmd_err(const char *cmd, umsg_id_t id, const char *what) {
+    sh_puts(cmd);
+    sh_puts(msg(id));
+    if (what) { sh_puts(what); sh_puts("\n"); }
+}
+
+/* cp / mv (Phase 31). Files only; the destination is a file path, not a
+   directory to copy into. The copy streams 512 bytes at a time through the
+   shell, so there is no size limit beyond the disk. mv is a copy followed
+   by deleting the original: FAT16 has no rename call yet, and the original
+   is deleted only once every byte is written. Returns 0 on success. */
+static int sh_copy(const char *cmd, const char *src, const char *dst) {
+    static char buf[512];
+    if (strcmp(src, dst) == 0) { sh_cmd_err(cmd, UMSG_SH_COPY_SAME, 0); return -1; }
+    int in = nos_open(src);
+    if (in < 0) { sh_cmd_err(cmd, UMSG_SH_COPY_CANNOT_OPEN, src); return -1; }
+    /* an existing destination is replaced: stream writes only overwrite
+       from position 0 and would leave its old tail (a directory is refused
+       by the unlink and then by the create) */
+    /* -EBUSY means an open file is in the way: either another program has
+       it, or it is the source itself under another spelling (A.TXT and
+       a.txt, or dir/../a.txt), which mv would then delete */
+    if (nos_unlink(dst) == -NOS_EBUSY) {
+        nos_close(in);
+        sh_cmd_err(cmd, UMSG_SH_COPY_SAME, 0);
+        return -1;
+    }
+    int out = nos_create(dst);
+    if (out < 0) {
+        nos_close(in);
+        sh_cmd_err(cmd, UMSG_SH_COPY_CANNOT_CREATE, dst);
+        return -1;
+    }
+    int n, ok = 1;
+    while ((n = nos_read(in, buf, sizeof buf)) > 0) {
+        if (nos_write(out, buf, (unsigned)n) != n) { ok = 0; break; }
+    }
+    if (n < 0) ok = 0;
+    nos_close(in);
+    nos_close(out);
+    if (!ok) { sh_cmd_err(cmd, UMSG_SH_COPY_WRITE_FAILED, dst); return -1; }
+    return 0;
+}
+
+static void cmd_cp(char *args) {
+    char *src, *dst;
+    if (!sh_two_words(args, &src, &dst)) { sh_puts(msg(UMSG_SH_USAGE_CP)); return; }
+    sh_copy("cp", src, dst);
+}
+
+static void cmd_mv(char *args) {
+    char *src, *dst;
+    if (!sh_two_words(args, &src, &dst)) { sh_puts(msg(UMSG_SH_USAGE_MV)); return; }
+    if (sh_copy("mv", src, dst) != 0) return;
+    if (nos_unlink(src) < 0) {
+        sh_puts(msg(UMSG_SH_MV_KEPT_SOURCE));
+        sh_puts(src);
+        sh_puts("\n");
+    }
+}
+
 static void cmd_mkdir(const char *arg) {
     if (!arg || !*arg) { sh_puts(msg(UMSG_SH_USAGE_MKDIR_DIR)); return; }
     if (nos_mkdir(arg) < 0) {
@@ -483,6 +581,14 @@ static void run_command(char *line, int len) {
         cmd_touch(line[5] == ' ' ? line + 6 : "");
     } else if (strncmp(line, "mkdir", 5) == 0 && (line[5] == ' ' || line[5] == '\0')) {
         cmd_mkdir(line[5] == ' ' ? line + 6 : "");
+    } else if (strncmp(line, "rmdir", 5) == 0 && (line[5] == ' ' || line[5] == '\0')) {
+        cmd_rmdir(line[5] == ' ' ? sh_trim(line + 6) : "");
+    } else if (strncmp(line, "rm", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
+        cmd_rm(line[2] == ' ' ? sh_trim(line + 3) : "");
+    } else if (strncmp(line, "cp", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
+        cmd_cp(line[2] == ' ' ? line + 3 : line + 2);
+    } else if (strncmp(line, "mv", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
+        cmd_mv(line[2] == ' ' ? line + 3 : line + 2);
     } else if (strncmp(line, "cd", 2) == 0 && (line[2] == ' ' || line[2] == '\0')) {
         cmd_cd(line[2] == ' ' ? line + 3 : "");
     } else if (strncmp(line, "echo", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
