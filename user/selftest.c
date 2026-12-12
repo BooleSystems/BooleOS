@@ -2147,6 +2147,71 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
+    /* 49. Disk calls of the installer (Phase 32-B, docs/install.md). The
+       selftest always runs with the disk's volume mounted, so: disk_info
+       reports it, and raw I/O and a format are refused with -EBUSY. The
+       format is asked for only on a throwaway disk (the FULLTEST.OK marker),
+       since a kernel that broke the check would erase the volume. */
+    {
+        const char *tname = "disk calls: info, and raw I/O and format refused while mounted (32)";
+        const char *why = 0;
+        nos_disk_info_t info;
+        memset(&info, 0, sizeof info);
+        info.size = sizeof info;
+        int r = nos_disk_info(&info);
+        if (r != 0) why = "disk_info failed";
+        else if ((info.flags & (NOS_DISK_PRESENT | NOS_DISK_MOUNTED)) != (NOS_DISK_PRESENT | NOS_DISK_MOUNTED))
+            why = "disk_info does not report a present disk with a mounted volume";
+        else if (info.sectors < 1024) why = "disk_info reports a disk of under 1024 sectors";
+        else if (info.fat_type != 16 && info.fat_type != 32) why = "disk_info reports no FAT type";
+        else if (memcmp(info.backend, "ATA", 4) != 0 && memcmp(info.backend, "AHCI", 5) != 0)
+            why = "disk_info names no ATA or AHCI backend";
+        if (!why) {
+            info.size = 8;
+            if (nos_disk_info(&info) != -NOS_EINVAL) why = "disk_info took a wrong size";
+        }
+        static uint8_t sec[512];
+        nos_disk_io_t io;
+        if (!why) {
+            memset(&io, 0, sizeof io);
+            io.size = sizeof io;
+            io.op = NOS_DISK_READ;
+            io.lba = 0;
+            io.buf = (uint64_t)(uintptr_t)sec;
+            io.count = 1;
+            if (nos_disk_io(&io) != -NOS_EBUSY) why = "a raw read under the mounted volume was not refused with EBUSY";
+        }
+        if (!why) {
+            io.count = 0;
+            if (nos_disk_io(&io) != -NOS_EINVAL) why = "a raw read of 0 sectors was not refused with EINVAL";
+            io.count = 1;
+            io.op = 7;
+            if (!why && nos_disk_io(&io) != -NOS_EINVAL) why = "an unknown disk op was not refused with EINVAL";
+        }
+        nos_disk_format_t fmt;
+        if (!why) {
+            memset(&fmt, 0, sizeof fmt);
+            fmt.size = sizeof fmt;
+            fmt.flags = 1;
+            fmt.start = 0;
+            fmt.sectors = 1024;
+            if (nos_disk_format(&fmt) != -NOS_EINVAL) why = "a format with unknown flags was not refused with EINVAL";
+        }
+        if (!why && st_full_allowed()) {
+            fmt.flags = 0;
+            if (nos_disk_format(&fmt) != -NOS_EBUSY) why = "a format under the mounted volume was not refused with EBUSY";
+        }
+        if (!why) {
+            static uint8_t head[16];
+            r = nos_boot_image(0, head, sizeof head);
+            if (r != (int)sizeof head) why = "boot_image did not copy the start of the ramfs image";
+            else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0)
+                why = "the ramfs image copied by boot_image has no files";
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));
