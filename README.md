@@ -14,7 +14,9 @@
 
 ## Overview
 
-BooleOS is an experimental x86 OS written from scratch in C99 and NASM assembly. It boots via GRUB (Multiboot2), runs kernel and user processes with memory isolation, handles syscalls from ring 3 via `int 0x80`, and loads user programs from a flat ramfs image passed as a GRUB module.
+BooleOS is an experimental x86 OS written from scratch in C99 and NASM assembly. It boots via GRUB (Multiboot2), runs user programs in ring 3 with their own address spaces, preempts them on a timer, and gives them a disk (FAT16 on IDE or SATA), pipes, a network card (e1000, ping), USB keyboard and mouse, a framebuffer console and Raster, a small graphical launcher. Programs are loaded from the ramfs built into the ISO or from the disk, and call the kernel through `int 0x80`.
+
+**Try it without compiling anything:** download the zip from a [release](https://github.com/BooleSystems/BooleOS/releases) and follow [docs/quickstart.md](docs/quickstart.md). It boots in QEMU in a few seconds; `help` in the shell lists the commands.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md) for planned future phases.
 
@@ -108,6 +110,7 @@ arch/x86/             everything specific to x86 32-bit (Phase 27-B, see docs/ar
   boot_info.c         Multiboot2 side of the HAL's boot information
   multiboot2.h        Multiboot2 tag parser
   cpu.c               cpu_force_reset()
+  fpu.c               x87/SSE state per process (fxsave/fxrstor), docs/scheduler.md
 include/arch/         architecture-neutral interfaces: cpu.h, io.h, interrupts.h, timer.h, context.h
 kernel/
   main.c              kmain: initialization and the scheduler loop
@@ -127,7 +130,7 @@ kernel/
   messages.c/h        msg(ID): central table of kernel output text — see docs/hal.md
   pipe.c/h            Inter-process pipes (fixed pool)
   process.c/h         Process table + process_fork()
-  scheduler.c/h       Cooperative round-robin
+  scheduler.c/h       Round-robin scheduler, preempted by the timer (IRQ0)
   syscall.c/h         Syscall dispatcher
   ramfs.c/h           Flat ramfs (find by name)
   elf.c/h             ELF32 loader
@@ -161,7 +164,7 @@ user/
   lib/booleos.c/h      Syscall wrapper library (libnos, "nos_*") — one thin wrapper per syscall, see docs/kernel.md
   init.c              simple user process: nos_write + nos_exit
   spintest.c          process without yield: validates IRQ0 preemption
-  shell.c             interactive shell: help/uname/fetch/ps/mem/ls/touch/mkdir/cd/pwd/echo/kill/run/edit/cat/ping/redirects/reboot/shutdown/clear/exit
+  shell.c             interactive shell (commands, pipes, redirection, `;`): see docs/shell.md
   edit.c              text editor: opens/creates/saves files on FAT16
   cat.c               prints a file, or copies stdin to stdout (pipe sink)
   inputmon.c          prints keyboard and mouse events until Esc (docs/input.md)
@@ -171,7 +174,7 @@ user/
   forktest.c          calls fork(), prints the parent/child paths and PIDs
   selftest.c          automated regression suite ("run selftest") — see docs/testing.md
   link.ld             user linker script (entry @ 0x01000000)
-  Makefile            builds lib/booleos.o and links init.elf, spintest.elf, shell.elf, edit.elf, forktest.elf, selftest.elf, and cat.elf against it
+  Makefile            builds libnos and links every program above against it
 tools/
   make_release.sh     builds the release zip (ISO + clean disk + README.txt) for `make test-stable` and the GitHub Release
   release_readme.txt  README.txt of the release zip (template)
@@ -199,7 +202,7 @@ make disk     # forces creation of build/disk.img on its own
 make run      # launches in QEMU with the disk attached (-drive ...,if=ide); keeps -no-reboot (post-mortem state on a triple fault)
 make run-reboot-test   # same, but without -no-reboot, so the shell's `reboot` really restarts the guest
 make run-net    # `make run` plus an explicit e1000 on a user-mode backend and a packet dump in build/net.pcap
-make test       # headless QEMU test harness (19 cases), builds into build-test/ and never touches build/ (docs/testing.md)
+make test       # headless QEMU test harness (every case in tools/test/cases/), builds into build-test/ and never touches build/ (docs/testing.md)
 make test-stable # the release gate: builds the release zip and tests it (BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist); docs/testing.md
 make test-fast  # same with -icount: quick iteration only, not faithful, never a "done"
 make test-elf   # host-side test of the kernel's ELF loader on every built user program
