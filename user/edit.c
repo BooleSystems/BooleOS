@@ -90,7 +90,7 @@ static unsigned total_lines(void) {
 
 /* writes exactly 'n' blank spaces */
 static void write_spaces(unsigned n) {
-    static const char sp32[32] = "                                ";
+    static const char sp32[33] = "                                ";   /* 32 spaces + the 0 */
     while (n >= 32) { nos_write(1, sp32, 32); n -= 32; }
     if (n) nos_write(1, sp32, n);
 }

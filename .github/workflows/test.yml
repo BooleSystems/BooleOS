@@ -39,3 +39,22 @@ jobs:
           name: make-test-artifacts${{ matrix.shard && format('-{0}', strategy.job-index) || '' }}
           path: build-test/test/
           retention-days: 7
+
+  # The host-only checks again with the newest GCC release (Docker's official
+  # `gcc:latest`), on every branch. The cross compiler in the job above is
+  # older, and a newer GCC adds warnings that -Werror turns into a failed
+  # build: 0.28.0 built on CI but not on a machine with GCC 16, over an array
+  # with no room for its string's 0 (-Wunterminated-string-initialization).
+  # Only the cases that need no QEMU and no cross compiler run here.
+  newest-gcc:
+    runs-on: ubuntu-latest
+    container: gcc:latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: source_rules and portable_build with the newest GCC
+        run: |
+          command -v python3 >/dev/null || { apt-get update && apt-get install -y --no-install-recommends python3; }
+          gcc --version | head -n 1
+          python3 tools/test/run.py source_rules
+          python3 tools/test/run.py portable_build

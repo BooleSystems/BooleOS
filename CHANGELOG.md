@@ -45,6 +45,10 @@ Programs get named error codes, a clock that does not wrap, and calls that refus
 - `CLAUDE.md`: two Definition of Done items: a release from 0.29 stores its `ABICHECK` files, and a new system call gets *since*/*status* in `docs/syscalls.md` and named error codes.
 - User programs and the SDK samples link libgcc (`-lgcc`), the compiler's integer helpers for 64-bit division on a 32-bit CPU. A program that divides a `uint64_t` did not link before.
 - `tools/prev/` holds the v0.28.0 snapshot (kernel and ramfs built from the `v0.28.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.28.0.
+- CI has a second job, `newest-gcc`: `source_rules` and `portable_build` with the newest GCC release (`gcc:latest`), so a warning that only a newer compiler gives fails on CI too (docs/testing.md, "CI").
+
+### Fixed
+- `edit` built a 32-space line in a `char[32]` with no room for the string's 0. GCC 15 and later warn about it (`-Wunterminated-string-initialization`), so `portable_build` failed on a machine with GCC 16 while CI's older compiler passed. The array has room for the 0 now, and `source_rules` fails on any `char` array a string fills exactly.
 
 ## [0.28.0] - 2026-12-12 - Phase 28: Framebuffer and the Raster GUI
 

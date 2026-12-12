@@ -684,6 +684,14 @@ results as on the host, about 8 minutes with the apt install and the build.
 The workflow has run on GitHub since 0.24.0 (about 4.5 minutes a run). It is informative, not a
 required check; a failed run uploads `build-test/test/` as an artifact.
 
+A second job, `newest-gcc` (0.29), runs `source_rules` and `portable_build`
+in Docker's official `gcc:latest` image on every branch. The cross compiler
+above is older than what a developer may have installed, and each new GCC
+adds warnings that `-Werror` turns into a failed build: 0.28.0 passed CI and
+failed `portable_build` on a machine with GCC 16, over a `char[32]` holding
+32 spaces and no 0. `source_rules` also checks that case itself, so it fails
+with any compiler.
+
 ### Release gate (`make test-stable`)
 
 Each branch layer has a gate (CLAUDE.md, "Branch strategy"). `nightly` has

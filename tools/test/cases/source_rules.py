@@ -15,6 +15,12 @@
   docs/compatibility.md): in user/ and sdk/ there is no inline assembly
   (and so no hand-made `int $0x80`) and no .asm file, except in
   user/lib/arch/<arch>/, which holds all of libnos's machine code.
+- No char array is initialized with a string that fills it exactly, leaving
+  no room for the terminating 0 (`char sp[4] = "abcd";`). C allows it, but
+  GCC 15 and later warn about it under -Wextra (-Wunterminated-string-
+  initialization), and with -Werror the build fails there while the older
+  GCC on CI passes. Checked here so it fails with any compiler. Make the
+  array one longer, or initialize it with a brace list if it is not a string.
 - kernel/drivers/font_data.c is what tools/gen_font.py makes from
   tools/font/booleos-5x8.txt today (Phase 28-A): the generated file is
   committed, so an edit to the art without `make -C tools font` would ship
@@ -148,6 +154,52 @@ def userland_asm_problems():
     return bad
 
 
+ARRAY_INIT_RE = re.compile(r'\bchar\s+\w+\s*\[\s*(\d+)\s*\]\s*=\s*"((?:[^"\\\n]|\\.)*)"')
+
+
+def c_string_length(body):
+    """Bytes in a C string literal body, escapes counted as one byte each."""
+    i, n, count = 0, len(body), 0
+    while i < n:
+        if body[i] == "\\" and i + 1 < n:
+            nxt = body[i + 1]
+            if nxt == "x":
+                i += 2
+                while i < n and body[i] in "0123456789abcdefABCDEF":
+                    i += 1
+            elif nxt in "01234567":
+                i += 1
+                k = 0
+                while i < n and k < 3 and body[i] in "01234567":
+                    i += 1
+                    k += 1
+            else:
+                i += 2
+        else:
+            i += 1
+        count += 1
+    return count
+
+
+def unterminated_arrays():
+    bad = []
+    for d in DIRS + ("tools",):
+        for dirpath, _, names in os.walk(os.path.join(ROOT, d)):
+            for name in sorted(names):
+                if not name.endswith((".c", ".h")):
+                    continue
+                path = os.path.join(dirpath, name)
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                for m in ARRAY_INIT_RE.finditer(text):
+                    size, length = int(m.group(1)), c_string_length(m.group(2))
+                    if length >= size:
+                        line = text.count("\n", 0, m.start()) + 1
+                        bad.append("%s:%d: char[%d] holds a %d-byte string and no 0"
+                                   % (os.path.relpath(path, ROOT), line, size, length))
+    return bad
+
+
 def run(ctx):
     bad, files = [], 0
     for d in DIRS:
@@ -166,6 +218,13 @@ def run(ctx):
         raise TestFailure("non-ASCII text in string literals (VGA shows it as garbage):\n  "
                           + "\n  ".join(bad))
     ctx.note("%d C files, every string literal is ASCII" % files)
+
+    unterm = unterminated_arrays()
+    if unterm:
+        raise TestFailure("a char array has no room for the string's 0 "
+                          "(fails with GCC 15 and later, -Wunterminated-string-initialization):\n  "
+                          + "\n  ".join(unterm))
+    ctx.note("every char array initialized with a string has room for its 0")
 
     split = arch_split_problems()
     if split:
