@@ -13,7 +13,13 @@
 #include "arch/io.h"
 #include <stdint.h>
 
-#define KB_DATA_PORT 0x60
+#define KB_DATA_PORT   0x60
+#define KB_STATUS_PORT 0x64
+#define KB_STATUS_OUT_FULL 0x01   /* a byte waits in the output buffer */
+/* Bytes read at most while flushing: the controller holds one byte and the
+   keyboard a short queue behind it. A machine with no PS/2 controller reads
+   0xFF from port 0x64 forever, so the loop must stop on its own. */
+#define KB_FLUSH_MAX 64
 
 /* Set-1 make code -> key code, no prefix. */
 static const uint8_t g_plain[128] = {
@@ -54,9 +60,17 @@ static uint8_t extended(uint8_t make) {
 }
 
 static int g_e0 = 0;
+static int g_dropped = 0;
+
+int keyboard_dropped_at_init(void) { return g_dropped; }
 
 static void keyboard_callback(uint32_t int_no) {
     (void)int_no;
+    /* An IRQ1 with nothing to read: the flush in keyboard_init read the
+       byte this edge was for. Port 0x60 then still holds the last byte, and
+       reading it would replay that key. */
+    if (!(inb(KB_STATUS_PORT) & KB_STATUS_OUT_FULL))
+        return;
     uint8_t sc = inb(KB_DATA_PORT);
 
     if (sc == 0xE0) { g_e0 = 1; return; }
@@ -70,4 +84,17 @@ static void keyboard_callback(uint32_t int_no) {
 
 void keyboard_init(void) {
     arch_irq_install(1, keyboard_callback);   /* IRQ 1: the PS/2 keyboard */
+
+    /* A key that arrived before the PIC was set up (Enter to leave the GRUB
+       menu, released while the kernel boots) left its byte in the
+       controller, and the PIC's reset dropped the IRQ1 edge for it. The
+       controller raises IRQ1 again only after that byte is read, so without
+       this the keyboard stays silent until a reboot. Interrupts are still
+       off here (kmain enables them after keyboard_init), so the bytes are
+       dropped, not handled: they are leftovers from before the kernel. */
+    while (g_dropped < KB_FLUSH_MAX && (inb(KB_STATUS_PORT) & KB_STATUS_OUT_FULL)) {
+        (void)inb(KB_DATA_PORT);
+        g_dropped++;
+    }
+    g_e0 = 0;
 }

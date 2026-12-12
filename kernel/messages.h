@@ -366,6 +366,9 @@ typedef enum {
     MSG_FB_MAP_FAILED,
     MSG_FB_SCALE,
 
+    // PS/2 bytes left from before the kernel (0.30, kernel/keyboard.c)
+    MSG_KB_DROPPED,
+
     MSG_COUNT
 } msg_id_t;
 

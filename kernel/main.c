@@ -208,6 +208,11 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     keyboard_init();
     launcher_init();   /* the Super key opens Raster (kernel/launcher.h) */
     print_ok();
+    if (keyboard_dropped_at_init() > 0) {
+        print_tag(msg(MSG_TAG_KB));
+        console_put_dec((uint32_t)keyboard_dropped_at_init());
+        console_puts(msg(MSG_KB_DROPPED));
+    }
 
     cpu_irq_enable();
 
