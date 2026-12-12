@@ -319,7 +319,22 @@ static int raw_mode_pid = -1;
    user_ptr_valid() above for why. */
 #define SYS_READ_CHUNK 128
 
-static int g_boot_considered_up = 0;   /* set on the first keyboard read; see sys_read() */
+static int g_boot_considered_up = 0;   /* set on the first input read; see boot_mark_up() */
+
+/* The first interactive read of the system's lifetime (a keyboard read on
+   fd 0, or an input event read, which is how Raster waits for keys since
+   the default boot opens it before the shell's prompt) means a program has
+   reached its prompt or its screen: the boot is considered successful, so
+   the failure counter (docs/safemode.md) goes back to 0. Once only. */
+static void boot_mark_up(void) {
+    if (g_boot_considered_up) return;
+    g_boot_considered_up = 1;
+    if (bootcfg_is_available()) {
+        bootcfg_set_u32(BOOTCFG_KEY_FAIL_COUNT, 0);
+        crash_record_clear_if_acknowledged();   /* a crash record seen in Safe Mode is done with */
+        bootcfg_write();
+    }
+}
 
 static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     if (!buf || len == 0) return (uint32_t)-1;
@@ -368,14 +383,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
        reached its prompt: the boot is considered successful, so the failure
        counter (docs/safemode.md) goes back to 0. Once only, never per read.
        (fd 0 redirected to a file/pipe was resolved above and does not count.) */
-    if (!g_boot_considered_up) {
-        g_boot_considered_up = 1;
-        if (bootcfg_is_available()) {
-            bootcfg_set_u32(BOOTCFG_KEY_FAIL_COUNT, 0);
-            crash_record_clear_if_acknowledged();   /* a crash record seen in Safe Mode is done with */
-            bootcfg_write();
-        }
-    }
+    boot_mark_up();
 
     uint32_t n = 0;
     while (n < len) {
@@ -1027,6 +1035,7 @@ static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
        (docs/compatibility.md, R5). */
     if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return (uint32_t)-1;
     if (flags & INPUT_EV_FLUSH) input_flush_events();
+    boot_mark_up();
     input_event_t ev;
     /* A Raster opened with the Super key and its programs have the input
        while it is open: everyone else reads nothing (kernel/launcher.h). */

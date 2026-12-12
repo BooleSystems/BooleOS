@@ -621,7 +621,11 @@ def grub_titles(vm, timeout=30):
     The menu differs between builds (GUI debug is only in nightly builds,
     the previous release only with a snapshot), so a case finds an entry by
     its title, never by a fixed position."""
-    vm.wait_screen(r"BooleOS \(Safe Mode\)", timeout)
+    # GRUB draws the countdown line last, after every entry and the help
+    # text: the screen can be read in the middle of the drawing (an entry cut
+    # at "(previous rel" was seen), so wait for the countdown. It is there
+    # until the first key, and this is called before any key.
+    vm.wait_screen(r"BooleOS \(Safe Mode\)[\s\S]*executed automatically in", timeout)
     titles = []
     for line in vm.last_screen.splitlines():
         m = re.match(r"^\s*\*?(BooleOS\b.*?)\s*$", line)

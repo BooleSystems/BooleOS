@@ -4,9 +4,12 @@
 
 1. The menu lists, top to bottom: the default entry (BooleOS vX.Y.Z), GUI
    debug (only when the version is a -nightly), text mode, Safe Mode, and
-   the previous release when the ISO carries one.
+   the previous release when tools/prev/ holds a snapshot.
 2. Default entry: the shell opens Raster before its first prompt (no "> "
-   on serial before Raster's first line); End + Enter on the exit tile
+   on serial before Raster's first line). While Raster is still up, the
+   boot failure counter in the config sector (LBA 1) is back to 0: a boot
+   that stays in Raster counts as a good boot, or three such boots in a row
+   would send the next one to Safe Mode. End + Enter on the exit tile
    leaves Raster and the shell prompt comes up.
 3. GUI debug (nightly only): [DEBUG] boot lines on serial, the shell
    prompt, no Raster.
@@ -24,7 +27,7 @@ import shutil
 import time
 
 from qemu_driver import (Vm, TestFailure, grub_titles, grub_boot, boot_to_shell,
-                         PROMPT_RE, RASTER_AT_BOOT_RE, POLL, TEST_DIR)
+                         PROMPT_RE, RASTER_AT_BOOT_RE, POLL, TEST_DIR, ROOT)
 
 ORDER = 72
 COST = 45   # seconds on CI, for run.py --shard
@@ -40,6 +43,15 @@ def _after_shell_started(vm):
     return log[i:] if i >= 0 else ""
 
 
+def _fail_count(path):
+    """boot_fail_count from the config sector (LBA 1) of a disk image."""
+    with open(path, "rb") as f:
+        f.seek(512)
+        sec = f.read(512)
+    m = re.search(rb"boot_fail_count=(\d+)", sec)
+    return int(m.group(1)) if m else None
+
+
 def _expect_raster_then_exit(vm, ctx, what):
     vm.wait_serial(r"Shell started!", 60)
     vm.wait_serial(RASTER_AT_BOOT_RE, 20)
@@ -47,6 +59,12 @@ def _expect_raster_then_exit(vm, ctx, what):
     before = before[:before.find("raster: entries")]
     if re.search(PROMPT_RE, before):
         raise TestFailure("%s: the shell printed a prompt before Raster came up" % what)
+    deadline = time.monotonic() + 10
+    while _fail_count(vm.disk_path) != 0:
+        if time.monotonic() > deadline:
+            raise TestFailure("%s: boot_fail_count is %r with Raster up, want 0"
+                              % (what, _fail_count(vm.disk_path)))
+        time.sleep(POLL)
     vm.press("end")
     vm.press("ret")
     vm.wait_serial(r"raster: done", 10)
@@ -85,7 +103,7 @@ def run(ctx):
         if nightly:
             want.append(r"^BooleOS \(GUI debug\)$")
         want += [r"^BooleOS \(text mode\)$", r"^BooleOS \(Safe Mode\)$"]
-        if len(titles) == len(want) + 1:
+        if os.path.isfile(os.path.join(ROOT, "tools", "prev", "VERSION")):
             want.append(r"^BooleOS v\S+ \(previous release\)$")
         if len(titles) != len(want) or not all(re.search(w, t) for w, t in zip(want, titles)):
             raise TestFailure("GRUB menu is %r" % titles)

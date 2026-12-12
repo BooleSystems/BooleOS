@@ -55,6 +55,8 @@ at the time.
 - Safe Mode's Reboot submenu: "3. GUI debug (reset boot failure counter)" writes a one-shot `next_boot=guidebug` key; the next boot is a GUI debug boot (`[BOOT] GUI debug (asked for in Safe Mode)`), the one after it is normal. docs/safemode.md "Boot menu", test case `boot_menu`.
 
 ### Fixed
+- The boot failure counter went back to 0 only on the first keyboard read on fd 0. With the default entry opening Raster, which reads input events, a boot that stayed in Raster counted as a failed boot, and three of them would have sent the next boot to Safe Mode. The first input event read now counts too (`boot_menu` checks the counter with Raster up).
+- The test driver could read GRUB's menu while GRUB was still drawing it (an entry cut at "(previous rel"); it now waits for the countdown line, which is drawn last.
 - The `BooleOS (text mode)` and Safe Mode boot entries came up on the framebuffer: GRUB's multiboot2 loader set the graphics mode from the kernel's framebuffer request after `gfxpayload=text`. `gfxpayload=text` now comes after the `multiboot2` and `module2` lines.
 
 ## [0.27.0] - 2026-12-12 - Phase 27: Kernel memory and arch/x86
