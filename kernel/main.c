@@ -15,6 +15,7 @@
 #include "serial.h"
 #include "arch/cpu.h"
 #include "arch/interrupts.h"
+#include "arch/fpu.h"
 #include "timer.h"
 #include "keyboard.h"
 #include "memory/pmm.h"
@@ -181,6 +182,7 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     print_tag(msg(MSG_TAG_GDT));
     console_puts(msg(MSG_BOOT_GDT_INITIALIZING));
     arch_cpu_tables_init();
+    arch_fpu_init();   /* before any process exists: each starts from its state */
     print_ok();
 
     // PIC

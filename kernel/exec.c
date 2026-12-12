@@ -13,6 +13,7 @@
 #include "abi_note.h"
 #include "serial.h"
 #include "fs/fat16.h"
+#include "syscall.h"
 #include <arch/cpu.h>
 
 #define USER_STACK_VIRT  0x02000000U   /* virtual base of user stack */
@@ -26,6 +27,61 @@
 #define EXEC_MAX_FILE_SIZE 0x01000000u
 
 static void exec_fail(msg_id_t id, const char *name);
+
+/* At most this many argv entries, the program name included (Phase 31). The
+   argument string is at most 63 characters, so 32 words is all it can hold. */
+#define EXEC_ARGV_MAX 33
+
+/* Lays out argc, argv and an empty environment at the top of a new program's
+   stack (docs/compatibility.md R11, docs/sdk.md "Starting a program"), as if
+   _start(int argc, char **argv, char **envp) had been called: esp points at a
+   return address of 0, then argc, argv, envp, with esp + 4 on a 16-byte
+   boundary as the i386 C ABI expects at a function's first instruction.
+   argv[0] is the name the program was started by; the argument string is
+   split at spaces and tabs (no quoting) into argv[1..]. The strings and both
+   arrays live in the top page, which the caller has zeroed. Returns the new
+   esp. */
+static uint32_t exec_build_start_stack(uint8_t *top_page, uint32_t va_top,
+                                       const char *name, const char *arg) {
+    uint32_t va_page = va_top - PAGE_SIZE;
+    uint32_t nlen = 0, alen = 0;
+    while (name[nlen] && nlen < 63) nlen++;
+    while (arg && arg[alen] && alen < 63) alen++;
+
+    uint32_t str_va = (va_top - (nlen + 1) - (alen + 1)) & ~3u;
+    uint8_t *str = top_page + (str_va - va_page);
+    uint32_t argv_va[EXEC_ARGV_MAX];
+    uint32_t argc = 0;
+
+    for (uint32_t i = 0; i < nlen; i++) str[i] = (uint8_t)name[i];
+    str[nlen] = 0;
+    argv_va[argc++] = str_va;
+
+    uint8_t *a = str + nlen + 1;
+    uint32_t a_va = str_va + nlen + 1;
+    for (uint32_t i = 0; i < alen; i++) a[i] = (uint8_t)arg[i];
+    a[alen] = 0;
+    for (uint32_t i = 0; i < alen; i++) {
+        if (a[i] == ' ' || a[i] == '\t') { a[i] = 0; continue; }
+        if ((i == 0 || a[i - 1] == 0) && argc < EXEC_ARGV_MAX)
+            argv_va[argc++] = a_va + i;
+    }
+
+    /* argc, argv, envp, then argv[0..argc-1], NULL, then envp's NULL */
+    uint32_t words = 3 + argc + 1 + 1;
+    uint32_t argc_va = (str_va - words * 4) & ~15u;
+    uint32_t *w = (uint32_t *)(void *)(top_page + (argc_va - va_page));
+    uint32_t argv_arr = argc_va + 12;
+    uint32_t envp_arr = argv_arr + (argc + 1) * 4;
+    w[0] = argc;
+    w[1] = argv_arr;
+    w[2] = envp_arr;
+    for (uint32_t i = 0; i < argc; i++) w[3 + i] = argv_va[i];
+    w[3 + argc] = 0;       /* argv[argc] */
+    w[4 + argc] = 0;       /* envp[0]: no environment yet */
+    w[-1] = 0;             /* the return address _start never uses */
+    return argc_va - 4;
+}
 
 /* App directories (docs/compatibility.md, "Apps with more than one
    architecture"). The path is NAME.APP/ARCH_APP_ELF; 64 bytes is far more
@@ -263,6 +319,7 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
     }
 
     /* Allocate and map user stack pages */
+    uint8_t *top_page = 0;
     for (uint32_t i = 0; i < USER_STACK_PAGES; i++) {
         uint32_t va   = USER_STACK_VIRT + i * PAGE_SIZE;
         uint32_t phys = pmm_alloc_page();
@@ -277,6 +334,7 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
         /* A frame can hold whatever its last owner left there. */
         uint32_t *w = (uint32_t *)phys_to_virt(phys);
         for (uint32_t k = 0; k < PAGE_SIZE / 4; k++) w[k] = 0;
+        if (i == USER_STACK_PAGES - 1) top_page = (uint8_t *)w;
         if (vmm_map_user_page(cr3, va, phys) != 0) {
             *err = -NOS_ENOMEM;
             pmm_free_page(phys);
@@ -288,7 +346,9 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
         }
     }
 
-    uint32_t user_esp = USER_STACK_VIRT + USER_STACK_PAGES * PAGE_SIZE;
+    uint32_t user_esp = exec_build_start_stack(top_page,
+                                               USER_STACK_VIRT + USER_STACK_PAGES * PAGE_SIZE,
+                                               name, syscall_exec_arg());
 
     process_t *p = scheduler_spawn_user(name, entry, user_esp, cr3, cwd_cluster, start_blocked);
     if (!p) {

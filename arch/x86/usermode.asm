@@ -13,7 +13,10 @@ global jump_to_usermode
 ;   cs  = 0x1B  (SEG_USER_CODE | RPL=3)
 ;   ss/ds/es/fs/gs = 0x23  (SEG_USER_DATA | RPL=3)
 ;
-; eflags: keeps the current flags and forces IF=1 (interrupts enabled in ring 3).
+; Start state (Phase 31, docs/compatibility.md R11): EFLAGS = 0x202 (only IF
+; and the always-one bit 1), and eax, ebx, ecx, edx, esi, edi, ebp all zero.
+; Before 0.31 a program started with the kernel's flags and whatever the
+; kernel left in the registers; nothing may come to depend on that.
 
 jump_to_usermode:
     mov eax, [esp + 4]      ; entry  (destination eip)
@@ -29,9 +32,15 @@ jump_to_usermode:
     ; Build the iret frame (push bottom-up = ss first)
     push dword 0x23         ; ss  (user data, RPL=3)
     push ecx                ; esp (user stack pointer)
-    pushf
-    or dword [esp], 0x200   ; IF = 1  (enables interrupts in ring 3)
+    push dword 0x202        ; eflags: IF = 1, everything else clear
     push dword 0x1B         ; cs  (user code, RPL=3)
     push eax                ; eip (process entry point)
 
+    xor eax, eax
+    xor ebx, ebx
+    xor ecx, ecx
+    xor edx, edx
+    xor esi, esi
+    xor edi, edi
+    xor ebp, ebp
     iret                    ; does not return

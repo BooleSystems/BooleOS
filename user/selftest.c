@@ -6,6 +6,9 @@
    tool, and expected to grow as more subsystems get their own test. */
 
 #include "lib/booleos.h"
+#if defined(__i386__) || defined(__x86_64__)
+#include <cpuid.h>
+#endif
 
 /* ── tiny helpers (no libc) ───────────────────────────────────────── */
 
@@ -231,7 +234,79 @@ static int st_full_until_full(int first) {
     return -1;
 }
 
-void _start(void) {
+
+/* Test 46 helpers (Phase 31, docs/scheduler.md "Floating point"). Each loop
+   runs long enough that the timer switches processes in the middle of it, so
+   its running values sit in the floating point registers across a switch.
+   noinline keeps the parent's precomputed answer and the children's run on
+   the very same code, so the results must match bit for bit. */
+__attribute__((noinline)) static double st_fp_x87(double seed) {
+    double x = seed, y = 1.0 / seed;
+    for (int i = 0; i < 400000; i++) {
+        x = x * 1.0000001 + y * 1e-7;
+        y = y * 0.9999999 + x * 1e-9;
+    }
+    return x + y;
+}
+
+/* Not static: a static function built for SSE would pass its double in an
+   SSE register, which callers built without SSE cannot do. */
+double st_fp_sse(double seed);
+#if defined(__i386__)
+__attribute__((noinline, target("sse2,fpmath=sse")))
+#else
+__attribute__((noinline))
+#endif
+double st_fp_sse(double seed) {
+    double x = seed, y = 2.0 / seed;
+    for (int i = 0; i < 400000; i++) {
+        x = x * 0.99999993 + y * 3e-8;
+        y = y * 1.00000007 - x * 2e-9;
+    }
+    return x - y;
+}
+
+static int st_has_sse2(void) {
+#if defined(__i386__) || defined(__x86_64__)
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return 0;
+    return (d >> 26) & 1u;
+#else
+    return 0;   /* no SSE outside x86; the x87 half of test 46 is x86 too */
+#endif
+}
+
+/* EFLAGS as a program sees them; outside x86 a value that passes test 47. */
+static uint32_t st_flags(void) {
+#if defined(__i386__)
+    return __builtin_ia32_readeflags_u32();
+#elif defined(__x86_64__)
+    return (uint32_t)__builtin_ia32_readeflags_u64();
+#else
+    return 0x200u;
+#endif
+}
+
+/* Phase 31 start state (docs/sdk.md "Starting a program"): the kernel lays
+   out argc, argv and envp as if _start had been called with them. */
+void _start(int argc, char **argv, char **envp) {
+    uint32_t start_flags = st_flags();
+
+    /* Test 47 starts a second copy of this program with the argument
+       "argcheck a  b": that copy only checks its argv, leaves a file saying
+       so, and ends. */
+    if (argc >= 2 && argv[1] && strcmp(argv[1], "argcheck") == 0) {
+        char note[2] = "n";
+        if (argc == 4 && strcmp(argv[2], "a") == 0 && strcmp(argv[3], "b") == 0 &&
+            argv[4] == 0 && envp && envp[0] == 0)
+            note[0] = 'y';
+        int fd = nos_create("st_argv.txt");
+        if (fd >= 0) nos_close(fd);
+        fd = nos_open("st_argv.txt");
+        if (fd >= 0) { nos_write_file(fd, note, 1); nos_close(fd); }
+        nos_exit(0);
+    }
+
     st_puts("=== BooleOS selftest ===\n");
 
     /* 1. Memory: there's no userland-facing syscall that allocates a
@@ -1906,6 +1981,179 @@ void _start(void) {
                 name[6] = (char)('0' + i);
                 nos_unlink(name);
             }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 46. Floating point survives a switch (Phase 31, docs/scheduler.md
+       "Floating point"). Two children and the parent each run x87 loops (and
+       SSE loops where the CPU has SSE2) with different seeds at the same
+       time. Every process must get exactly the answer the parent worked out
+       alone before forking; a kernel that left one process's floating point
+       registers for the next would mix the loops up. */
+    {
+        const char *tname = "floating point survives a switch between programs";
+        const char *why = 0;
+        int sse = st_has_sse2();
+        double want[3][2];
+        for (int k = 0; k < 3; k++) {
+            want[k][0] = st_fp_x87(1.5 + k);
+            want[k][1] = sse ? st_fp_sse(2.5 + k) : 0.0;
+        }
+        int fds[2][2];
+        int kids[2] = { -1, -1 };
+        for (int k = 0; k < 2 && !why; k++) {
+            if (nos_pipe(fds[k]) != 0) { why = "pipe() failed"; break; }
+            int pid = nos_fork();
+            if (pid == 0) {
+                double got[2];
+                got[0] = st_fp_x87(1.5 + k);
+                got[1] = sse ? st_fp_sse(2.5 + k) : 0.0;
+                nos_write(fds[k][1], (const char *)got, sizeof got);
+                nos_exit(0);
+            }
+            if (pid < 0) { why = "fork() failed"; break; }
+            kids[k] = pid;
+            nos_close(fds[k][1]);
+        }
+        if (!why) {
+            double mine0 = st_fp_x87(3.5);
+            double mine1 = sse ? st_fp_sse(4.5) : 0.0;
+            if (memcmp(&mine0, &want[2][0], sizeof mine0) != 0 ||
+                memcmp(&mine1, &want[2][1], sizeof mine1) != 0)
+                why = "the parent's floating point result changed while the children ran";
+        }
+        for (int k = 0; k < 2; k++) {
+            if (kids[k] <= 0) continue;
+            double got[2];
+            int have = 0, n;
+            while (have < (int)sizeof got &&
+                   (n = nos_read(fds[k][0], (char *)got + have, (unsigned)(sizeof got - have))) > 0)
+                have += n;
+            nos_close(fds[k][0]);
+            nos_wait(kids[k]);
+            if (!why && (have != (int)sizeof got || memcmp(got, want[k], sizeof got) != 0))
+                why = "a child's floating point result changed while other programs ran";
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 47. Start state and argc/argv (Phase 31, docs/compatibility.md R11).
+       This program was started with no argument, so argc is 1, argv[0] is
+       its name and the lists end with NULL; the flags it started with have
+       the interrupt flag set and the direction flag and I/O privilege clear.
+       Then a second copy started with "argcheck a  b" must see exactly
+       argv = { name, "argcheck", "a", "b", NULL } (two spaces between a and
+       b count as one break), and nos_getarg() still returns the whole
+       string. */
+    {
+        const char *tname = "a program starts with argc, argv and clean flags";
+        const char *why = 0;
+        if (argc != 1 || !argv || !argv[0] || !argv[0][0] || argv[1] != 0)
+            why = "argc/argv of this program are not { name, NULL }";
+        else if (!envp || envp[0] != 0)
+            why = "envp is not an empty list";
+        else if (!(start_flags & 0x200u) || (start_flags & 0x400u) || (start_flags & 0x3000u))
+            why = "the start flags are not IF set, DF clear, IOPL 0";
+        if (!why) {
+            char got[2] = { 0, 0 };
+            nos_unlink("st_argv.txt");
+            int pid = nos_exec(argv[0], "argcheck a  b");
+            if (pid <= 0) why = "could not start a second copy";
+            else {
+                nos_wait(pid);
+                int fd = nos_open("st_argv.txt");
+                if (fd < 0) why = "the second copy left no result";
+                else {
+                    nos_read(fd, got, 1);
+                    nos_close(fd);
+                    if (got[0] != 'y') why = "the second copy got the wrong argv";
+                }
+                nos_unlink("st_argv.txt");
+            }
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 48. Seeking in a file (Phase 31, docs/syscalls.md SYS_SEEK). A
+       3000-byte file (more than one cluster) is read back from positions
+       set from the start, the current position and the end, written in the
+       middle after a seek, and the calls that must fail do (past the end,
+       before the start, an unknown whence, a pipe, the screen). */
+    {
+        const char *tname = "seek moves a file's position and refuses bad ones";
+        const char *why = 0;
+        static char sbuf[3000];
+        char got[16];
+        int64_t off;
+        for (unsigned j = 0; j < sizeof sbuf; j++) sbuf[j] = (char)('a' + j % 26);
+        nos_unlink("st_seek.txt");
+        int fd = nos_create("st_seek.txt");
+        if (fd >= 0) nos_close(fd);
+        fd = nos_open("st_seek.txt");
+        if (fd < 0) why = "could not create the file";
+        else if (nos_write_file(fd, sbuf, sizeof sbuf) < 0) why = "could not write the file";
+        if (fd >= 0) nos_close(fd);
+        if (!why) {
+            fd = nos_open("st_seek.txt");
+            if (fd < 0) why = "could not open the file again";
+        }
+        if (!why) {
+            off = 2500;
+            if (nos_seek(fd, &off, NOS_SEEK_SET) != 0 || off != 2500) why = "SEEK_SET 2500 failed";
+            else if (nos_read(fd, got, 10) != 10 || memcmp(got, sbuf + 2500, 10) != 0) why = "read after SEEK_SET gave the wrong bytes";
+        }
+        if (!why) {
+            off = -2000;
+            if (nos_seek(fd, &off, NOS_SEEK_CUR) != 0 || off != 510) why = "SEEK_CUR -2000 did not land at 510";
+            else if (nos_read(fd, got, 10) != 10 || memcmp(got, sbuf + 510, 10) != 0) why = "read after SEEK_CUR gave the wrong bytes";
+        }
+        if (!why) {
+            off = -5;
+            if (nos_seek(fd, &off, NOS_SEEK_END) != 0 || off != 2995) why = "SEEK_END -5 did not land at 2995";
+            else if (nos_read(fd, got, 10) != 5 || memcmp(got, sbuf + 2995, 5) != 0) why = "read after SEEK_END gave the wrong bytes";
+        }
+        if (!why) {
+            off = 1;
+            if (nos_seek(fd, &off, NOS_SEEK_END) != -NOS_EINVAL) why = "a seek past the end was not refused";
+            off = -1;
+            if (!why && nos_seek(fd, &off, NOS_SEEK_SET) != -NOS_EINVAL) why = "a seek before the start was not refused";
+            off = 0;
+            if (!why && nos_seek(fd, &off, 7) != -NOS_EINVAL) why = "an unknown whence was not refused";
+            off = 0;
+            if (!why && nos_seek(1, &off, NOS_SEEK_SET) != -NOS_ESPIPE) why = "a seek on the screen was not refused";
+        }
+        if (!why) {
+            off = 100;
+            if (nos_seek(fd, &off, NOS_SEEK_SET) != 0 || nos_write(fd, "XYZ", 3) != 3)
+                why = "a write after a seek failed";
+            else {
+                sbuf[100] = 'X'; sbuf[101] = 'Y'; sbuf[102] = 'Z';
+                static char back[3001];
+                off = 0;
+                int have = 0, n;
+                if (nos_seek(fd, &off, NOS_SEEK_SET) != 0) why = "SEEK_SET 0 failed";
+                while (!why && have < (int)sizeof back - 1 &&
+                       (n = nos_read(fd, back + have, (unsigned)(sizeof back - 1 - have))) > 0)
+                    have += n;
+                if (!why && (have != (int)sizeof sbuf || memcmp(back, sbuf, sizeof sbuf) != 0))
+                    why = "the write after a seek did not land in the middle of the file";
+            }
+        }
+        if (fd >= 0) nos_close(fd);
+        if (!why) {
+            int pfd[2];
+            if (nos_pipe(pfd) != 0) why = "pipe() failed";
+            else {
+                off = 0;
+                if (nos_seek(pfd[0], &off, NOS_SEEK_SET) != -NOS_ESPIPE) why = "a seek on a pipe was not refused";
+                nos_close(pfd[0]);
+                nos_close(pfd[1]);
+            }
+        }
+        nos_unlink("st_seek.txt");
         if (why) st_fail(tname, why);
         else     st_pass(tname);
     }

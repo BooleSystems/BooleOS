@@ -4,9 +4,11 @@
 #define PROCESS_H
 
 #include <stdint.h>
+#include <arch/fpu.h>
 
 #define PROCESS_MAX 16
 #define PROCESS_NAME_MAX 24
+#define PROCESS_ARG_MAX  64   /* the exec() argument string, SYS_GETARG (Phase 31) */
 #define PROCESS_STACK_SIZE 4096
 
 typedef enum {
@@ -62,6 +64,16 @@ typedef struct process {
                                before blocking, cleared by process_exit()
                                (or by the waiter itself right after waking)
                                — see docs/scheduler.md → "waitpid()". */
+    char exec_arg[PROCESS_ARG_MAX];  /* the argument this program was started
+                               with, for SYS_GETARG. Before 0.31 it was one
+                               global that the next exec() overwrote, so a
+                               program that asked late could get another
+                               program's argument (Phase 31). */
+    uint8_t fpu[ARCH_FPU_STATE_SIZE] __attribute__((aligned(ARCH_FPU_STATE_ALIGN)));
+                            /* the program's floating point and vector registers while it
+                               is not running (Phase 31): restored by the scheduler before
+                               it runs, saved when it stops. A new process starts from
+                               arch_fpu_fresh(); fork() copies the parent's. */
 } process_t;
 
 void process_init(void);

@@ -112,6 +112,38 @@ reset, Safe Mode.
   the `selftest` case checks the three `[FAULT]` lines and that the crash
   path never ran.
 
+## Floating point (Phase 31)
+
+Every process has its own x87 and SSE registers. Before 0.31 the kernel did
+not save them, so programs had to be built without floating point
+([compatibility.md](compatibility.md) R11).
+
+- `arch_fpu_init()` (`arch/x86/fpu.c`, called from `kmain` right after the
+  CPU tables) turns the unit on: CR0.EM and CR0.TS cleared, CR0.MP and CR0.NE
+  set, and on a CPU with `fxsave` CR4.OSFXSR (plus CR4.OSXMMEXCPT with SSE).
+  It then runs `fninit`, sets MXCSR to 0x1F80 where SSE exists, and keeps that
+  state as the clean state every new program starts from.
+- Each `process_t` has a 512-byte, 16-byte-aligned `fpu` area
+  (`ARCH_FPU_STATE_SIZE`, `ARCH_FPU_STATE_ALIGN` in `arch_fpu.h`).
+  `scheduler_run_once()` loads it (`fxrstor`, or `frstor` on a CPU without
+  `fxsave`) just before switching to the process and saves it (`fxsave` or
+  `fnsave`) as soon as the switch comes back. The kernel is built without the
+  unit (`-mno-sse -mno-mmx -mno-80387`), so between those two points nothing
+  else touches the registers, interrupt handlers included.
+- The save is eager, on every switch, not lazy on first use with CR0.TS.
+  Lazy saving is faster when few programs use floating point, but it is the
+  pattern behind the 2018 "LazyFP" leak (CVE-2018-3665), and 512 bytes per
+  switch is small next to the rest of a switch.
+- `process_spawn_user()` gives a new program the clean state. `fork()`
+  saves the parent's live registers straight into the child, so the child
+  continues with the same values, as it does with its general registers.
+- A floating point exception that a program unmasks raises `#MF` or `#XM`
+  in ring 3, which ends that program like any other fault (see above).
+- Selftest 46 runs x87 loops, and SSE loops where the CPU has SSE2, in the
+  parent and two children at once, long enough for the timer to switch in
+  the middle, and checks that each result is bit for bit what the parent
+  got alone.
+
 ## `waitpid` — real blocking (Phase 16)
 
 - `SYS_WAIT (20)`'s **interface never changed** — it already took a specific pid, not a generic "any child" — only its implementation did. Before Phase 16, `sys_wait()` polled: `scheduler_sleep_current(10)`, rechecking every 100ms whether the target pid was still alive. It now blocks for real, the same `PROCESS_BLOCKED`/`scheduler_block_current()` machinery `fork()` and the ATA IRQ wait already use.
@@ -144,9 +176,11 @@ kernel/
 include/arch/
   context.h           context_switch(), arch_set_kernel_stack(), arch_enter_user(), arch_stack_for_new/fork()
   cpu.h               irq_save()/irq_restore(), cpu_irq_enable_and_wait() (the idle loop's "sti; hlt")
+  fpu.h               arch_fpu_init/save/restore/fresh() (Phase 31)
 arch/x86/
   context.c           the x86 kernel stack layouts behind arch_stack_for_new/fork()
   context_switch.asm  ESP context switch
+  fpu.c               x87/SSE setup and the per-process save area
   usermode.asm        jump_to_usermode
   tss.c               Task State Segment
 kernel/

@@ -68,7 +68,7 @@ timer: 50 ticks done
 [FAULT] stopped selftest (pid 9): #GP General Protection at 0x...
 [PASS] a fault in a program ends only that program
 [PASS] two processes writing files at once do not mix them up
-Selftest: 45/45 passed
+Selftest: 48/48 passed
 ```
 
 A `[FAIL] <name>: <reason>` line pinpoints which subsystem broke without
@@ -76,7 +76,7 @@ needing to reproduce the bug by hand first.
 
 ## What each test checks
 
-**45 tests in total**; the cleanup (31) is a counted test too. Test 41
+**48 tests in total**; the cleanup (31) is a counted test too. Test 41
 (disk full) runs only on a disk that carries the marker file `FULLTEST.OK`
 (below); on any other disk it prints `[SKIP] disk full: ... (not counted)`
 and the total is 44. The harness always gives it a marked test disk.
@@ -360,6 +360,25 @@ and the total is 44. The harness always gives it a marked test disk.
     children each create and write six 3000-byte files (`st_cw00.txt` to
     `st_cw15.txt`, more than one cluster each) at the same time. The parent
     reads every file back and compares all its bytes, then deletes them.
+46. **Floating point survives a switch** (Phase 31,
+    [scheduler.md](scheduler.md) "Floating point"): the parent and two forked
+    children run x87 loops, and SSE loops when CPUID reports SSE2, with
+    different seeds at the same time, long enough for the timer to switch in
+    the middle. Each result, sent back through a pipe, must equal bit for bit
+    the one the parent worked out alone before forking.
+47. **Start state and argc/argv** (Phase 31, [sdk.md](sdk.md) "Starting a
+    program"): the selftest itself must have started with `argc` 1, a
+    non-empty `argv[0]`, `argv[1]` and `envp[0]` `NULL`, and EFLAGS with the
+    interrupt flag set and the direction flag and IOPL clear. It then starts a
+    second copy of itself with `argcheck a  b`, which checks that its `argv`
+    is exactly `{ name, "argcheck", "a", "b", NULL }` and leaves `y` in
+    `st_argv.txt`; the parent reads and deletes the file.
+48. **Seeking in a file** (Phase 31, [syscalls.md](syscalls.md)
+    `SYS_SEEK`): a 3000-byte `st_seek.txt` is read back after seeks from the
+    start (2500), the current position (-2000, landing at 510) and the end
+    (-5); `XYZ` written after a seek to 100 must land there and nowhere else;
+    a seek past the end, before the start, with an unknown `whence`, on the
+    screen (fd 1) and on a pipe must fail with `-EINVAL` or `-ESPIPE`.
 
 The disk-full test only runs when the root of the disk has a file
 `FULLTEST.OK` whose first line is `BooleOS selftest may fill this disk`,
@@ -565,7 +584,7 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 |---|---|
 | `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` line. A boot without the disk is only reported here (that is `boot_flake`'s job). |
 | `kbd_early` | a key that arrives while the kernel sets up its interrupts must not kill the keyboard (0.30; found on the site's "Try BooleOS" page). The CPU is stopped at `arch_interrupts_init`, before the PIC reset, through QEMU's gdb stub (`Vm(gdb=True)`, a small client in `qemu_driver.py`, no gdb needed). QEMU throws away a QMP key sent while the CPU is stopped, so the case writes a 10-byte stub over the start of that function that sends the controller's "write keyboard output buffer" command (0xD2) with the make code of X, lets it run to its last instruction, then puts the bytes and every register back. The kernel must print `[KB]   N byte(s) left in the controller from before the kernel, dropped` with N >= 1, boot to the prompt, and run `echo kbok` typed afterwards. QEMU's PIC re-arms IRQ1 on the next key, so an old kernel gets its keyboard back in QEMU (v86 and PCs stay silent): the dropped-byte line is the check that fails on a kernel without the fix. |
-| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 45, no `[FAIL]`, three `[FAULT] stopped selftest` lines (test 44), no crash banner, within 120 s. The test disk carries the `FULLTEST.OK` marker, so the disk-full test runs. It takes ~25 s, most of it filling the disk twice. The timer test's two lines must be 0.3 to 3.0 s apart by the host clock. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
+| `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 48, no `[FAIL]`, three `[FAULT] stopped selftest` lines (test 44), no crash banner, within 120 s. The test disk carries the `FULLTEST.OK` marker, so the disk-full test runs. It takes ~25 s, most of it filling the disk twice. The timer test's two lines must be 0.3 to 3.0 s apart by the host clock. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
 | `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then kills `selftest` with Ctrl+C after `[PASS] file create`: `Heap` and `Mem PMM` must come back to the same values. A kill inside `sys_write_file()` used to leave its 44-byte kernel buffer behind (229344 to 229300 B, 0.24.2 fixed it). |
 | `ata_kill` | starts `run selftest` 12 times and kills it with Ctrl+C after its 1st, 2nd, ... 8th `[PASS]`, so the kill lands in different disk operations (in practice every kill is inside an ATA command, and the case notes how many held the gate). After each one `ls` must list the disk within 20 s, and at the end there is no `[ATA] IRQ timeout` on the serial port and `Heap` and `Mem PMM` are unchanged. Before 0.24.2 a process killed inside an ATA command kept the gate, and the next disk access blocked for good. |
 | `source_rules` | host only, no QEMU: every string literal in the C code of `kernel/`, `user/` and `sdk/` is plain ASCII (comments are skipped). VGA text mode draws code page 437, so a UTF-8 em dash in a message came out as three wrong characters in 0.26.0. Since 27-B it also checks the architecture split: no assembly file and no inline assembly in `kernel/` or `include/`, and no include of an `arch/` header outside `arch/` ([arch.md](arch.md)). |
@@ -581,7 +600,7 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | `net_ping_out` | `ping 10.0.2.2` over slirp (it answers ICMP echo for its gateway address itself). On the screen: four `Reply from` lines and `Packets: 4 sent, 4 received`. In `net.pcap` (plain pcap, read by hand): 1 to 3 who-has 10.0.2.2 from 10.0.2.15, broadcast, and the gateway's reply; four echo requests with seq 1 to 4, valid IPv4 and ICMP checksums, TTL 64, no options, no fragment bits, id `0x424F`, 32 data bytes, distinct IP identifications; exactly one matching reply per request, same data. |
 | `net_ping_in` | the guest's NIC on a `dgram` socket backend, the test being the other end of the wire (slirp never delivers ICMP from outside, and tap needs root). The test injects an ARP who-has for 10.0.2.15 and checks the reply field by field, then three echo requests (seq 1 to 3, 0, 56 and 1472 data bytes) and checks each reply: MACs, IPs, both checksums, id, seq, TTL 64, total length, data. No other frame may come back, no red cell on screen. |
 | `net_malformed` | same `dgram` setup. One valid echo request first (proves the path works), then 17 bad frames: bad IPv4 checksum, bad ICMP checksum, frame cut short, total length larger than the frame, MF set, non-zero offset, foreign destination, broadcast destination, IHL 4, version 6, total length below the header, ICMP shorter than 8 bytes, echo request with code 1, ICMP type 13, IP protocol 253, ethertype 0x88b5, an unsolicited echo reply. Then a valid request (seq 100). The only frame after the valid first one must be the reply to seq 100, and `uname` must still answer. Every wait is on the frame or the prompt, never on time. |
-| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 45/45 on it (disk-full test included), a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
+| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 48/48 on it (disk-full test included), a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
 | `usb_hid` | the xHCI driver and Deflection (Phase 26, docs/usb.md, docs/input.md): a boot with `qemu-xhci`, `usb-kbd` and `usb-mouse`. The serial log must show the controller and both devices enumerated; `lsusb` lists them; a shell command typed on the USB keyboard runs; `inputmon` reports key events with the USB device id (16 + slot) and PS/2 events with id 0; a key held for 0.8 s gives repeated key-down events; a mouse move and a button click arrive as one movement event and a button event; after `inputmon` exits, nothing typed during it shows up at the prompt. The USB keyboard is bound to the `vga0` display (`-vga none -device VGA,id=vga0`, `usb-kbd,display=vga0`), so QMP `input-send-event device=vga0` reaches only the USB keyboard while `send-key` reaches only PS/2. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
 | `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATA]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case; with an explicit `RUNS=` it only reports. The probe bug it measured (about 1 boot in 100 reported no disk) was fixed in 0.24.2: 0 in 300 boots afterwards, 4 VMs in parallel. |

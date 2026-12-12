@@ -107,7 +107,7 @@ Done; see the table above, CHANGELOG `[0.18.0]`, `docs/hal.md` and `docs/safemod
 Done; see the table above, CHANGELOG `[0.19.0]` and `docs/sdk.md`. `exec()` finds programs with `vfs_open()` (ramfs, then FAT16) — no second lookup — the ELF loader validates the file against its real size, libnos has a minimal `printf` family, and `sdk/` plus `docs/sdk.md` let someone write, build and run a program without rebuilding the ISO. Carried over, not done in this phase:
 
 - Programs on FAT16 are limited to 192 KB and are read whole into a fixed 256 KB heap that cannot grow once processes exist (`PROGRESS.md`, "Known technical debt"). Phase 23 did not fix the underlying heap/identity-map design, so this limit is still there and that work is Phase 27; a program bigger than that, such as the DOOM engine of Phase 34, needs it first.
-- `run` passes no arguments to a program (`nos_exec()` can); there is no `argc`/`argv` convention yet.
+- `run` passes no arguments to a program (`nos_exec()` can); there is no `argc`/`argv` convention yet. Done in 0.31 (Phase 31, docs/sdk.md "Starting a program").
 - The printf family has no floating point, no 64-bit integers and no `#` flag.
 
 ### Phase 20 — Crash handler leads into Safe Mode (closed in 0.20.0)

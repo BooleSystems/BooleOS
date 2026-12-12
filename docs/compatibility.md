@@ -347,6 +347,14 @@ Things to settle before 1.0:
   instruction pointer, EFLAGS with only the interrupt flag set, and `argc`,
   `argv` (and later the environment) on the stack in a documented layout
   (Phase 31).
+  *Done in 0.31:* `jump_to_usermode` (`arch/x86/usermode.asm`) enters a new
+  program with EFLAGS 0x202 (interrupt flag only, so the direction flag is
+  clear as the C ABI expects) and `eax`, `ebx`, `ecx`, `edx`, `esi`, `edi`,
+  `ebp` zero. A `fork()` child still starts with its parent's registers, as
+  `fork()` promises. `argc`, `argv` and an empty `envp` are on the stack as
+  if `_start` had been called with them ([sdk.md](sdk.md) "Starting a
+  program"), and the `SYS_GETARG` argument is per process instead of one
+  global the next `exec()` overwrote.
 - **Text meant for people is not an interface.** `SYS_PS`, `SYS_READDIR`,
   `SYS_PCI_LIST` and `SYS_USB_LIST` print to the console. Either their output
   is documented as human-readable and free to change, or they get data
@@ -361,6 +369,12 @@ Things to settle before 1.0:
   `-mno-sse -mno-mmx -mno-80387`, so floating point is a build error rather
   than silent corruption. The FPU state and the defined start state come in
   Phase 31.
+  *Done in 0.31:* the kernel saves the x87 and SSE registers of each process
+  on every switch ([scheduler.md](scheduler.md) "Floating point"), and
+  programs and the SDK build without `-mno-sse -mno-mmx -mno-80387`. The
+  baseline is now i686 with the x87 unit: the default build uses x87 for
+  `float` and `double`, and a program that wants SSE builds with
+  `-msse2 -mfpmath=sse` and needs a CPU that has it.
 - *Done in 0.29:* the printing calls are documented as output for people,
   free to change and not to be parsed ([syscalls.md](syscalls.md)). Data
   versions come when a program needs one; none does today.

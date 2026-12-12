@@ -425,7 +425,19 @@ static void run_redirected(char *line) {
 static int cmd_run(char *name) {
     name = sh_trim(name);
     if (!*name) { sh_puts(msg(UMSG_SH_USAGE_RUN_PROGRAM)); return -1; }
-    int pid = nos_exec(name, 0);
+    /* "run prog a b": everything after the program name is its argument
+       string, which the kernel also splits into argv (Phase 31,
+       docs/sdk.md "Starting a program"). */
+    char *arg = 0;
+    for (char *p = name; *p; p++) {
+        if (*p == ' ' || *p == '\t') {
+            *p = '\0';
+            arg = sh_trim(p + 1);
+            if (!*arg) arg = 0;
+            break;
+        }
+    }
+    int pid = nos_exec(name, arg);
     if (pid < 0) {
         sh_puts(msg(UMSG_SH_RUN_NOT_FOUND));
         return -1;
