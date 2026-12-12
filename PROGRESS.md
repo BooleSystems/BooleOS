@@ -13,112 +13,18 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.23.0** (`kernel/version.h`). Last closed phase:
-**Phase 23** (process memory release: `process_exit()` frees the page
-directory and page tables), released as `0.23.0`, tagged `v0.23.0`.
-Working on `0.24.0-nightly` (`BOOLEOS_PHASE` stays `23` until Phase 24 closes).
+Current version: **0.24.0** (`kernel/version.h`). Last closed phase:
+**Phase 24** (e1000 driver, ARP, IPv4, ICMP echo, `ping`), released as
+`0.24.0`, tagged `v0.24.0`. Next: Phase 25 (AHCI). `nightly` carries
+`0.25.0-nightly` work from here on.
 
-### Test harness (2026-11-20)
-
-`cd tools && make test` validates headless (docs/testing.md); it builds into
-`build-test/` and never touches `build/`. Its first runs found the idle-loop
-lost wakeup (fixed: docs/scheduler.md "Idle loop", selftest ~120 s -> ~6 s)
-and added a timeout + channel reset to `ata_wait_irq()` (docs/filesystem.md).
-Still open in docs/TODO.md: the probe "no disk" (~3% of boots) and the
-selftest hangs seen only before the idle-loop fix. 24-C's ping is validated
-in QEMU by the `net_ping_out`, `net_ping_in` and `net_malformed` cases.
-
-### In progress: 0.24.0, all three sub-phases done; next is closing Phase 24
-
-**Where it stopped (2026-12-11):** 24-C (IPv4, ICMP echo, `SYS_PING` 37,
-shell `ping`) is done and validated in QEMU: `make test` has the three new
-net cases and they pass. Next step: close Phase 24 as `v0.24.0` (handoff P4,
-the end-of-phase flow and Definition of Done B in CLAUDE.md). Still open
-and not blocking: the ATA probe "no disk" (~3% of boots, `boot_flake`), and
-the owner's manual Safe Mode test of the new `read_key` (only the owner can
-run it, with a window).
-
-24-C design, the non-obvious part (`docs/network.md`, "Concurrency (24-C)"):
-the whole stack runs in the kmain idle loop (`net_service()` after
-`scheduler_run_once()`), which the timer never preempts into a process, so
-nothing in `kernel/net/` or the e1000 send/receive path is locked. A process
-in `SYS_PING` only posts a request into one state block and reads the result,
-under `irq_save()`/`irq_restore()`, sleeping one tick between reads. The
-handoff recommended the e1000 RX IRQ instead (option B); polling was chosen
-because it needs no lock here and the IRQ would only cut latency from one
-tick to less. `arp_resolve()` (a spin) became `arp_lookup()` +
-`arp_request()`, the boot self-test and its ~1.2 s delay are gone, and an
-e1000 init failure now restores the PCI command register.
-
-24-A (raw e1000 driver) is validated in QEMU (init, MAC, link up, TX and RX,
-selftest 34/34). 24-B added `kernel/net/` (net.c, arp.c) and fixed the
-TX-buffer reuse after a send timeout. QEMU's e1000 holds RX frames ~1 s after
-an RCTL write (`docs/network.md`), so a ping typed right after boot can need
-a second who-has.
-
-24-A investigation, from the code:
-
-a) **PCI (`kernel/drivers/pci.c`)** had reads only (`pci_config_read32/16/8`),
-   no config writes and no BAR sizing. Added `pci_config_write32/16`
-   (16-bit uses `outw` on `0xCFC + (offset & 2)`, so writing the command
-   register never rewrites the status register's write-1-to-clear bits) and
-   `pci_bar_size()` (memory decode off, write all ones, read, restore).
-   `pci_find_device()` finds a vendor:device in the boot scan table.
-b) **VMM:** `vmm_map_page()` maps into the kernel directory only, with any low
-   flag bits (so PCD 0x10 | PWT 0x08 work). `vmm_create_directory()` copied
-   ONLY PDE 0/1, so a kernel PDE added for MMIO would reach no process. Three
-   things had to change, all in `vmm.c`/`process.c`:
-   - `pt_next` started at `PAGE_TABLE_START` although `vmm_init()` already
-     used the first two tables there (known debt): the first new kernel page
-     table (the MMIO one) would have overwritten the 0–4 MB identity map.
-     Now starts after them.
-   - `vmm_create_directory()` copies every present kernel PDE, not just 0/1.
-     The PDE points at the same kernel page table, so later PTE changes inside
-     it reach every directory; a PDE added to the kernel directory AFTER a
-     directory was created does not. The driver maps at boot, before the
-     first `exec()`, so every process directory gets it.
-   - `process_fork()` walked every present PDE ≥ 2 as user memory: it would
-     have tried `pmm_page_ref()` on MMIO frames and failed every fork. It now
-     skips PDEs without `VMM_USER`. `vmm_destroy_directory()` already skipped
-     them (Phase 23). `vmm_map_user_page_flags()` now refuses a virt whose
-     PDE is present without `VMM_USER`, instead of writing a user PTE into a
-     shared kernel table.
-c) **PMM:** `pmm_alloc_page()` returns frames below 8 MB (`PMM_LIMIT_ADDR`),
-   all identity-mapped, so virt == phys and the frame address goes straight
-   into a DMA descriptor (32-bit, high half 0).
-d) **Boot order (`kernel/main.c`):** `sti` + PIT run from early boot, so
-   `timer_get_ticks()` advances during init. The driver goes right after
-   `pci_scan_bus()`/`pci_print_list()` and before the ramfs/"Loading shell".
-e) **`tools/Makefile`:** `run` = `qemu-system-x86_64` + `QEMU_FLAGS_RUN`
-   (cdrom, IDE disk, 256 MB, serial stdio, sdl, -no-shutdown, -no-reboot), no
-   network option at all, so QEMU's `pc` machine adds its default NIC: an
-   e1000 at 00:03.0 on a user-mode (slirp) backend. `make run` therefore
-   already has the device and, normally, an ARP reply. `run-net` gives the
-   same device explicitly (a `-netdev` option turns the default NIC off) plus
-   a pcap dump.
-
-**24-A RX review (QEMU showed TX working, the ARP reply in the pcap, but the
-boot self-test saw no reply).** Checked against `kernel/drivers/e1000.c`
-(`setup_rings()`, `e1000_poll_rx()`, `read_mac()`, `e1000_init()`):
-a) all 16 descriptors are filled with their buffer address, then RDBAL/
-   RDBAH/RDLEN/RDH=0, then RDT=15, then RCTL with EN: correct.
-b) the ring is read through `desc()`, a `volatile uint32_t *`, on every
-   poll: correct. Added a compiler barrier after the DD check anyway.
-c) RAL0/RAH0 hold the MAC with AV set (from the card, or written back from
-   the EEPROM), MTA zeroed, RCTL = EN|BAM|SECRC, BSIZE 2048, BSEX 0: correct.
-d) `g_rx_next` starts at 0 (= RDH), advances mod 16, status cleared and
-   RDT set to the consumed index: correct.
-e) buffer addresses are PMM frames (< 8 MB, virt == phys), high half 0:
-   correct.
-Nothing wrong found in the RX path itself. Two suspects in the self-test
-wait instead: (1) its loop also stopped after 10M spins of RAM-only polls,
-which can be far less than its 100-tick budget; (2) QEMU's e1000 model
-(from memory of hw/net/e1000.c, `flush_queue_timer`, not checked against the
-QEMU source here) refuses to receive for ~1 s after every RCTL write and
-queues frames meanwhile, so a reply to a request sent right after init only
-arrives after that. The wait is now 300 ticks with a PIT-counted delay per
-empty poll, and a `[NET] diag:` serial line (RX registers, descriptor 0,
-GPRC/MPC/RNBC) prints when no reply comes. Pending QEMU validation.
+`cd tools && make test` validates headless (docs/testing.md, 8 cases); it
+builds into `build-test/` and never touches `build/`. CI runs it on every
+push to `nightly`. Still open in docs/TODO.md: the ATA probe "no disk"
+(~3% of boots, the `boot_flake` case is XFAIL) and the selftest hangs seen
+only before the idle-loop fix. The harness does not cover Safe Mode, the
+editor, a crash/reboot, or the GRUB previous-release entry: those stay
+manual, with a window.
 
 ### Closed phases (one line each; detail in CHANGELOG.md / README.md)
 
@@ -150,8 +56,11 @@ GPRC/MPC/RNBC) prints when no reply comes. Pending QEMU validation.
 - Phase 23 — Process memory release (23-B): `vmm_destroy_directory()`,
   `process_exit()` frees the PD and page tables, selftest expanded to 34
   tests — `0.23.0`. 23-A/23-C had landed in Phase 21.
+- Phase 24 — `e1000` driver + minimal TCP/IP: raw driver (24-A), ARP
+  (24-B), IPv4 + ICMP echo, `SYS_PING`, shell `ping` (24-C); headless QEMU
+  harness `make test` and CI; idle-loop lost-wakeup fix — `0.24.0`.
 
-### Next: Phase 24 — `e1000` driver + minimal TCP/IP
+### Next: Phase 25 — AHCI driver
 
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
@@ -163,7 +72,7 @@ before the DOOM port (Phase 31).
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 24–31, v1.0.0 closes right after Phase 31, the DOOM port). A
+(Phases 25–31, v1.0.0 closes right after Phase 31, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
@@ -175,6 +84,14 @@ package manager phase was deliberately decided against — don't add one.
   (`process_fork()`, `vmm_destroy_directory()`), and kernel mappings above
   8 MB must be made before the first `exec()`. See `docs/memory.md`,
   `docs/network.md`.
+- **The network stack runs only in the kmain idle loop (24-C), so it has no
+  locks.** `net_service()` runs after `scheduler_run_once()`, where the timer
+  never preempts into a process. Nothing in `kernel/net/` or the e1000
+  send/receive path may be called from a process or an IRQ handler; a
+  process (`SYS_PING`) only touches the ping state block under
+  `irq_save()`/`irq_restore()` and sleeps a tick between reads. A new
+  network user (UDP, TCP) or turning on the e1000 IRQ has to keep that rule
+  or add a hand-off. See `docs/network.md`, "Concurrency (24-C)".
 - **`vga_putchar()`/`vga_clear()`/`vga_set_cursor()` run with interrupts off
   for their whole body (0.22.1).** Any process can reach them through
   `SYS_WRITE`/`SYS_CLEAR`/`SYS_GOTOXY` (echo included, since `SYS_READ`'s

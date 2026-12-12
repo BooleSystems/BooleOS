@@ -396,7 +396,7 @@ PASS  net_malformed    5.3s
 PASS  ata_timeout     11.0s
 XFAIL boot_flake     109.1s  TestFailure: 2/30 boots without a disk (see .../build-test/test/boot_flake/fail_*)
 
-Summary: 5 passed, 0 failed, 1 xfail, 0 xpass (6 cases, ~210s total)
+Summary: 7 passed, 0 failed, 1 xfail, 0 xpass (8 cases, ~220s total)
 ```
 
 The exit code is non-zero if any case is FAIL or XPASS.

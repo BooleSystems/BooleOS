@@ -1,4 +1,4 @@
-# Networking (Phase 24, in progress)
+# Networking (Phase 24)
 
 Status: 24-A (raw e1000 driver), 24-B (ARP) and 24-C (IPv4, ICMP echo, `ping`) are done and validated in QEMU by the `net_ping_out`, `net_ping_in` and `net_malformed` harness cases (`docs/testing.md`). The guest answers ping and can ping. Userland reaches the stack through one syscall, `SYS_PING` (37), and one shell command, `ping <a.b.c.d>`.
 
@@ -98,7 +98,7 @@ The 24-C plan offered two designs: (A) polling from the idle loop and from the p
 
 **Waking.** The network context wakes no process: the ping caller sleeps one tick at a time and checks. The idle loop rule from `docs/scheduler.md` (check the run queue with interrupts off, then `sti; hlt` adjacent) is untouched, since `net_service()` runs before the `cli`.
 
-**Latency.** With nothing READY, `hlt` lasts until the next IRQ, at most one tick, so a received frame waits at most 10 ms. With a process keeping the CPU busy, the idle loop runs between its time slices, so a frame can wait up to one slice (`PREEMPT_TICKS`, 100 ms). Turning on the RX interrupt would cut that and would then need option B's hand-off; `docs/TODO.md` keeps the note.
+**Latency.** With nothing READY, `hlt` lasts until the next IRQ, at most one tick, so a received frame waits at most 10 ms. With a process keeping the CPU busy, the idle loop runs between its time slices, so a frame can wait up to one slice (`PREEMPT_TICKS`, 100 ms). Turning on the RX interrupt would cut that and would then need option B's hand-off ("Limits" below).
 
 **A killed caller.** If the process is killed while it sleeps in `SYS_PING`, nobody sets the block back to `IDLE`. Each request records a deadline (start + `ARP_TRIES * ARP_WAIT_TICKS` + timeout + 10 ticks, the longest a ping can legitimately take). Past it, the next `icmp_ping()` takes the block over.
 
@@ -144,7 +144,17 @@ The driver keeps 11 PMM pages (44 KB) from boot on: two descriptor rings, 8 page
 
 ## Kernel mappings above 8 MB
 
-The e1000 register window is the first kernel mapping outside the identity map. `vmm_create_directory()` copies the kernel PDEs present when a process directory is made, so a mapping made at boot, before the first `exec()`, reaches every process. A kernel mapping made later would reach only processes created after it, and would need its PDE pushed into every live directory. 24-C makes no such mapping and leaves this documented, not solved (`docs/TODO.md`).
+The e1000 register window is the first kernel mapping outside the identity map. `vmm_create_directory()` copies the kernel PDEs present when a process directory is made, so a mapping made at boot, before the first `exec()`, reaches every process. A kernel mapping made later would reach only processes created after it, and would need its PDE pushed into every live directory. No driver makes such a mapping today, so this is documented, not solved.
+
+## Limits
+
+Known and left for later phases:
+
+- **One ping at a time.** A second caller gets -4 until the first finishes or its deadline passes. Enough for the shell; a second network user (UDP, TCP) needs a request queue (`kernel/net/icmp.c`).
+- **Latency.** The RTT has the PIT's 10 ms resolution, and the idle loop reads a received frame up to one tick late, or up to one 100 ms time slice while a process keeps the CPU busy. `ping` prints `<10 ms` for a reply inside the same tick. The e1000 IRQ stays masked; turning it on would cut the latency but needs a hand-off from the IRQ to the network code, which runs only in the idle loop.
+- **IPv4 subset.** No ICMP errors are sent (no "destination unreachable" for an unknown protocol), fragments are dropped rather than reassembled, and IPv4 options are skipped, never read (`kernel/net/ip.c`).
+- **Late kernel mappings.** See "Kernel mappings above 8 MB" above.
+- **QEMU's receive hold.** QEMU's e1000 holds received frames for about 1 s after `RCTL` is written, so a ping typed within a second of boot may need a second who-has.
 
 ## Running with the network
 

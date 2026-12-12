@@ -17,9 +17,9 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.24.0-nightly"
-#define BOOLEOS_PHASE        "23"
-#define BOOLEOS_PHASE_DESC   "process memory release"
+#define BOOLEOS_VERSION      "0.24.0"
+#define BOOLEOS_PHASE        "24"
+#define BOOLEOS_PHASE_DESC   "e1000 network driver and ping"
 
 // Composed strings so callers don't have to concatenate these by hand.
 #define BOOLEOS_BANNER       "BooleOS v" BOOLEOS_VERSION " - Phase " BOOLEOS_PHASE ": " BOOLEOS_PHASE_DESC

@@ -84,30 +84,3 @@ Found during Phase 23-B, outside its scope (not memory release):
   structure) is not released by the kill, or it is allocator fragmentation.
   Related files: kernel/syscall.c (`sys_kill()`, `close_all_fds()`),
   kernel/fs/fat16.c, kernel/memory/heap.c.
-
-Phase 24-A (raw e1000 driver), left for later:
-
-- WIP: `docs/network.md` is a work in progress until Phase 24 closes; link it
-  from the README documentation list at that point (the README is only touched
-  when a phase closes). Related files: docs/network.md, README.md.
-- TODO later: kernel mappings above 8 MB only reach process directories
-  created after them (`vmm_create_directory()` copies the kernel PDEs present
-  at that moment). Fine for drivers mapped at boot; a mapping made later
-  needs the PDE pushed into every live directory. Related files:
-  kernel/memory/vmm.c.
-
-Phase 24-C (IP, ICMP, `ping`), left for later:
-
-- TODO later: one ping at a time. A second caller gets -4 (busy) until the
-  first finishes or its deadline passes. Enough for the shell; a second
-  network user (UDP, 25+) needs a request queue. Related files:
-  kernel/net/icmp.c.
-- TODO later: the RTT has the PIT's 10 ms resolution, and the idle loop reads
-  a received frame up to one tick late (up to one 100 ms time slice while a
-  process keeps the CPU busy). `ping` prints `<10 ms` for a reply
-  inside the same tick. The e1000 IRQ stays masked; turning it on would cut
-  the latency but needs the IRQ-to-network-context hand-off in
-  docs/network.md. Related files: kernel/net/icmp.c, kernel/main.c.
-- TODO later: no ICMP errors are sent (no "destination unreachable" for an
-  unknown protocol), fragments are dropped rather than reassembled, and IPv4
-  options are skipped, never read. Related files: kernel/net/ip.c.
