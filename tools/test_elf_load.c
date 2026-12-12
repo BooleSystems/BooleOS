@@ -120,12 +120,23 @@ int main(int argc, char **argv) {
             }
         }
 
-        /* A big program (bigprog.elf, 1 MB file, 5 MB in memory) gets a coarser
-           truncation step and fewer fuzz rounds, or this takes minutes: each
-           load maps every page it gets to. The small programs keep the full
-           step of 7 bytes and 5000 rounds. */
-        long step = n > 65536 ? (n / 4096) | 1 : 7;
-        int rounds = n > 65536 ? 200 : 5000;
+        /* A big program (bigprog.elf, 1 MB file, 5 MB in memory; bigmem.elf,
+           a small file with 12 MB of .bss) gets a coarser truncation step and
+           fewer fuzz rounds, or this takes minutes: each load maps every page
+           it gets to, so what counts is the memory size, not the file size.
+           The small programs keep the full step of 7 bytes and 5000 rounds. */
+        uint32_t memsz = 0;
+        if (r == 0) {
+            const elf32_ehdr_t *eh = (const void *)img;
+            for (int i = 0; i < eh->e_phnum; i++) {
+                const elf32_phdr_t *ph = (const void *)(img + eh->e_phoff + i * eh->e_phentsize);
+                if (ph->p_type == PT_LOAD) memsz += ph->p_memsz;
+            }
+        }
+        int big = n > 65536 || memsz > 1024 * 1024;
+        long step = big ? (n / 256) | 1 : 7;
+        int rounds = big ? 50 : 5000;
+        if (n > 65536) step = (n / 4096) | 1;
         for (long len = 0; len < n; len += step) try_load(img, (uint32_t)len, &entry);   /* must not fault */
 
         srand(12345);

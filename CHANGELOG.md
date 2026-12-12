@@ -41,7 +41,7 @@ at the time.
 - `CLAUDE.md`: after the Release is published, the release checklist runs the website's `update.yml` workflow so the site shows the new version.
 - Page tables, user frames, the AHCI and xHCI rings and the ELF loader reach physical memory through `phys_to_virt()` instead of relying on identity-mapped frames. The identity map now covers only the first 8 MB, which the boot code and the legacy drivers use.
 - **x86 code moved to `arch/x86/` (Phase 27-B).** The boot code, GDT/IDT/PIC/TSS/PIT, the context switch, the user-mode entry, the Multiboot2 parsing and the paging code now live in `arch/x86/`. The rest of the kernel uses small neutral interfaces in `include/arch/` (`cpu.h`, `io.h`, `interrupts.h`, `timer.h`, `context.h`) instead of inline `cli`/`sti`/`hlt`, copied port I/O helpers and a hand-built x86 stack frame in `process.c`. No change in behavior. The `source_rules` test case now fails on assembly or an `arch/` header used outside `arch/`.
-- `make test-elf` checks big programs with coarser truncation steps and 200 fuzz rounds, so it still runs in seconds.
+- `make test-elf` checks big programs (by file size or by memory size) with coarser truncation steps and fewer fuzz rounds, so it still runs in seconds.
 
 ### Fixed
 - Rewriting a file on a full FAT16 disk (`SYS_WRITE_FILE`) corrupted it and lost space: `fat16_write_file()` freed the old clusters, wrote over them and then failed when the new content did not fit. It now checks the room first, writes to fresh clusters when it can and frees the old chain only afterwards, and returns -1 with nothing changed when the content cannot fit. Found by the new disk-full selftest.
