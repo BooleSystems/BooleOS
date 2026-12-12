@@ -23,6 +23,17 @@ See [testing.md](testing.md) for `run selftest`, the automated regression suite 
 - Every error message starts with the command's name and a colon (`rm: could not delete ...`, `kill: no such process`); a usage line starts with `usage:`. Before 0.31 some started with `error:` and some with nothing.
 - A line longer than the 127 bytes the shell reads at once is read in pieces, each run as a command; the shell never crashes on it (`shell_files` case).
 
+## Several commands on one line (Phase 31)
+
+`a ; b ; c` runs `a`, then `b`, then `c`, each exactly as if it had been typed
+on its own line: a part can be a pipeline (`forktest | cat`), a redirection
+or any built-in. Empty parts (`a ;; b`, a trailing `;`) are skipped. The shell
+has no quoting, so a `;` inside `echo` text also splits the line. A part that
+starts a program with `run` does not wait for it, the same as a lone `run`;
+`cat`, `edit`, `raster` and the pipelines do wait, so the next part starts
+after them. The split happens in the main loop (`_start`), which calls
+`sh_line()` for each part.
+
 ## Relevant files
 
 ```

@@ -210,7 +210,7 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 - Stress test with a huge command line / many spaces
 - Measure boot time as a reference for future performance
 - Re-read the README with "a stranger's eyes" before the release
-- Multiple commands per line with `;` (low priority, optional)
+- Multiple commands per line with `;` (low priority, optional). Done in 0.31.
 - Actually test `docs/setup.md` on Windows (not blocking; no environment was available when this was written — carried over from Phase 17; macOS is out of scope)
 
 ### Phase 32 — FAT32 and an installer

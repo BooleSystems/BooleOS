@@ -84,6 +84,16 @@ def run(ctx):
         if "usage: cp" not in out:
             raise TestFailure("cp with one word printed:\n%s" % out)
 
+        # Several commands on one line (Phase 31).
+        out = vm.command("echo one ; echo two;echo three ;; touch semi.txt")
+        if not ("one" in out and "two" in out and "three" in out):
+            raise TestFailure("'a ; b ; c' did not run every part:\n%s" % out)
+        if out.find("one") > out.find("two") or out.find("two") > out.find("three"):
+            raise TestFailure("'a ; b ; c' ran out of order:\n%s" % out)
+        out = vm.command("ls")
+        if "SEMI.TXT" not in out.upper():
+            raise TestFailure("the last part of a ';' line did not run (no SEMI.TXT):\n%s" % out)
+
         # Long lines. The 100 spaces are typed and echoed like any text.
         out = vm.command("echo a" + " " * 100 + "b")
         if "a" not in out or "b" not in out:
@@ -100,4 +110,4 @@ def run(ctx):
         whole = vm.serial()
         if "KERNEL EXCEPTION" in whole.upper() or "Restarting into Safe Mode" in whole:
             raise TestFailure("the kernel crashed during the shell commands")
-    ctx.note("cp, mv, rm, rmdir and their refusals work; 100 spaces and a 300-character line are survived")
+    ctx.note("cp, mv, rm, rmdir and their refusals work; ';' runs each part in order; 100 spaces and a 300-character line are survived")

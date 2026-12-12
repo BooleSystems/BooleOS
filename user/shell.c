@@ -615,9 +615,96 @@ static void run_command(char *line, int len) {
 
 /* ── entry point ────────────────────────────────────────────────── */
 
+/* The program the shell waits on, or the last one `run` started: Ctrl+C
+   kills it. File scope since Phase 31 (sh_line uses it too). */
+static int foreground_pid = 0;
+
+/* One command (Phase 31: the main loop splits a line on ';' and calls this
+   for each part, in order). Pipelines, redirection and every built-in are
+   handled here, exactly as a whole line was before. */
+static void sh_line(char *line) {
+    /* "cmd1 | cmd2" — checked first, before any other dispatch,
+       so it can never be shadowed by "edit"/"run" special-casing
+       below (a pipeline's LHS could itself be named "run..." as
+       plain text, e.g. "run1 | cat", and must still split on '|'
+       correctly). Splitting on '|' commits to pipeline handling
+       for the rest of this line — including the invalid-usage
+       case below — since '|' is never a valid character in any
+       other command form here. */
+    char *bar = 0;
+    for (char *p = line; *p; p++) { if (*p == '|') { bar = p; break; } }
+
+    int has_redirect = 0;
+    for (char *p = line; *p; p++) { if (*p == '<' || *p == '>') { has_redirect = 1; break; } }
+
+    if (bar && has_redirect) {
+        sh_puts(msg(UMSG_SH_REDIRECT_WITH_PIPE));
+    } else if (bar) {
+        *bar = '\0';
+        char *cmd1 = sh_trim(line);
+        char *cmd2 = sh_trim(bar + 1);
+        if (!*cmd1 || !*cmd2) {
+            sh_puts(msg(UMSG_SH_USAGE_CMD1_CMD2));
+        } else {
+            foreground_pid = 0;
+            run_pipeline(cmd1, cmd2);
+        }
+    } else if (has_redirect) {
+        foreground_pid = 0;
+        run_redirected(line);
+    } else if (strncmp(line, "cat", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
+        char *arg = sh_trim(line + 3);
+        if (!*arg) {
+            sh_puts(msg(UMSG_SH_USAGE_CAT_FILE));
+        } else {
+            int pid = nos_exec("cat", arg);
+            if (pid < 0) {
+                sh_puts(msg(UMSG_SH_ERROR_CAT_NOT_FOUND));
+            } else {
+                foreground_pid = pid;
+                nos_wait(pid);   /* the output appears before the next prompt */
+                foreground_pid = 0;
+            }
+        }
+    } else if (strncmp(line, "edit", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
+        char *arg = line[4] == ' ' ? line + 5 : "";
+        unsigned int alen = strlen(arg);
+        if (alen > 0 && arg[alen - 1] == '\n') arg[alen - 1] = '\0';
+        int pid = nos_exec("edit", arg);
+        if (pid < 0) {
+            sh_puts(msg(UMSG_SH_ERROR_EDIT_NOT_FOUND));
+        } else {
+            foreground_pid = pid;
+            nos_wait(pid);   /* blocks until the editor exits */
+            foreground_pid = 0;
+        }
+    } else if (strcmp(line, "raster") == 0) {
+        /* foreground, like inputmon: Raster reads every input event */
+        int pid = nos_exec("raster", "");
+        if (pid >= 0) {
+            foreground_pid = pid;
+            nos_wait(pid);
+            foreground_pid = 0;
+        }
+    } else if (strcmp(line, "inputmon") == 0) {
+        /* foreground: the shell must not read the keyboard meanwhile */
+        int pid = nos_exec("inputmon", "");
+        if (pid >= 0) {
+            foreground_pid = pid;
+            nos_wait(pid);
+            foreground_pid = 0;
+        }
+    } else if (strncmp(line, "run", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
+        int pid = cmd_run(line[3] == ' ' ? line + 4 : line + 3);
+        foreground_pid = pid > 0 ? pid : 0;
+    } else {
+        foreground_pid = 0;
+        run_command(line, (int)strlen(line));
+    }
+}
+
 void _start(void) {
     static char line[128];
-    static int foreground_pid = 0;
 
     sh_puts(msg(UMSG_SH_WELCOME));
 
@@ -657,83 +744,19 @@ void _start(void) {
             line[--n] = '\0';
         if (n == 0) continue;
 
-        /* "cmd1 | cmd2" — checked first, before any other dispatch,
-           so it can never be shadowed by "edit"/"run" special-casing
-           below (a pipeline's LHS could itself be named "run..." as
-           plain text, e.g. "run1 | cat", and must still split on '|'
-           correctly). Splitting on '|' commits to pipeline handling
-           for the rest of this line — including the invalid-usage
-           case below — since '|' is never a valid character in any
-           other command form here. */
-        char *bar = 0;
-        for (char *p = line; *p; p++) { if (*p == '|') { bar = p; break; } }
-
-        int has_redirect = 0;
-        for (char *p = line; *p; p++) { if (*p == '<' || *p == '>') { has_redirect = 1; break; } }
-
-        if (bar && has_redirect) {
-            sh_puts(msg(UMSG_SH_REDIRECT_WITH_PIPE));
-        } else if (bar) {
-            *bar = '\0';
-            char *cmd1 = sh_trim(line);
-            char *cmd2 = sh_trim(bar + 1);
-            if (!*cmd1 || !*cmd2) {
-                sh_puts(msg(UMSG_SH_USAGE_CMD1_CMD2));
-            } else {
-                foreground_pid = 0;
-                run_pipeline(cmd1, cmd2);
-            }
-        } else if (has_redirect) {
-            foreground_pid = 0;
-            run_redirected(line);
-        } else if (strncmp(line, "cat", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
-            char *arg = sh_trim(line + 3);
-            if (!*arg) {
-                sh_puts(msg(UMSG_SH_USAGE_CAT_FILE));
-            } else {
-                int pid = nos_exec("cat", arg);
-                if (pid < 0) {
-                    sh_puts(msg(UMSG_SH_ERROR_CAT_NOT_FOUND));
-                } else {
-                    foreground_pid = pid;
-                    nos_wait(pid);   /* the output appears before the next prompt */
-                    foreground_pid = 0;
-                }
-            }
-        } else if (strncmp(line, "edit", 4) == 0 && (line[4] == ' ' || line[4] == '\0')) {
-            char *arg = line[4] == ' ' ? line + 5 : "";
-            unsigned int alen = strlen(arg);
-            if (alen > 0 && arg[alen - 1] == '\n') arg[alen - 1] = '\0';
-            int pid = nos_exec("edit", arg);
-            if (pid < 0) {
-                sh_puts(msg(UMSG_SH_ERROR_EDIT_NOT_FOUND));
-            } else {
-                foreground_pid = pid;
-                nos_wait(pid);   /* blocks until the editor exits */
-                foreground_pid = 0;
-            }
-        } else if (strcmp(line, "raster") == 0) {
-            /* foreground, like inputmon: Raster reads every input event */
-            int pid = nos_exec("raster", "");
-            if (pid >= 0) {
-                foreground_pid = pid;
-                nos_wait(pid);
-                foreground_pid = 0;
-            }
-        } else if (strcmp(line, "inputmon") == 0) {
-            /* foreground: the shell must not read the keyboard meanwhile */
-            int pid = nos_exec("inputmon", "");
-            if (pid >= 0) {
-                foreground_pid = pid;
-                nos_wait(pid);
-                foreground_pid = 0;
-            }
-        } else if (strncmp(line, "run", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
-            int pid = cmd_run(line[3] == ' ' ? line + 4 : line + 3);
-            foreground_pid = pid > 0 ? pid : 0;
-        } else {
-            foreground_pid = 0;
-            run_command(line, n);
+        /* "a ; b ; c": each part runs in order (Phase 31, docs/shell.md).
+           A part that starts a program with `run` does not wait for it,
+           the same as a lone `run`; cat, edit and the pipelines do. */
+        char *part = line;
+        for (;;) {
+            char *semi = part;
+            while (*semi && *semi != ';') semi++;
+            int last = (*semi == '\0');
+            *semi = '\0';
+            char *cmd = sh_trim(part);
+            if (*cmd) sh_line(cmd);
+            if (last) break;
+            part = semi + 1;
         }
     }
 }
