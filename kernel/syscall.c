@@ -668,11 +668,17 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
     if (user_arg)
         copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
 
+    /* Spawned blocked: a short program could otherwise run, exit and free
+       its slot (pid 0, no zombie state) before this reads p->pid or sets
+       its focus group, so exec() would report a failure for a program that
+       ran, and the write would land on whatever reused the slot. */
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 0, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
-    return p->pid;
+    uint32_t pid = p->pid;
+    process_make_ready(p);
+    return pid;
 }
 
 /* Launches a program exactly like sys_exec(), except the NEW process's
@@ -763,8 +769,9 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
         if (!placed) { process_exit(p); return NOS_ERR(NOS_EMFILE); }
     }
 
+    uint32_t pid = p->pid;   /* read before it can run and exit (see sys_exec) */
     process_make_ready(p);
-    return p->pid;
+    return pid;
 }
 
 static uint32_t sys_getarg(char *user_buf, uint32_t len) {

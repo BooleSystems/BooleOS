@@ -79,14 +79,16 @@ void launcher_service(void) {
     }
     syscall_set_boot_arg("");   /* Raster takes no argument */
     exec_quiet_next();
-    process_t *p = exec("raster", 0, 0);
+    process_t *p = exec("raster", 0, 1 /* start_blocked: set its group first */);
     if (!p) {
         slog("launcher: cannot start raster\n");
         return;
     }
-    p->focus_group = p->pid;
-    g_group[g_depth++] = p->pid;
+    uint32_t pid = p->pid;
+    p->focus_group = pid;
+    g_group[g_depth++] = pid;
+    process_make_ready(p);
     slog("launcher: Super key opened raster, pid ");
-    slog_dec(p->pid);
+    slog_dec(pid);
     slog("\n");
 }
