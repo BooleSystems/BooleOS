@@ -127,16 +127,16 @@ void nos_kbd_flush(void) {
     (void)ret;
 }
 
-void nos_setcolor(unsigned fg, unsigned bg) {
+int nos_setcolor(unsigned fg, unsigned bg) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_SETCOLOR, (uintptr_t)(fg), (uintptr_t)(bg), 0);
-    (void)ret;
+    return ret;
 }
 
-void nos_set_raw_mode(unsigned enable) {
+int nos_set_raw_mode(unsigned enable) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_SET_RAW_MODE, (uintptr_t)(enable), 0, 0);
-    (void)ret;
+    return ret;
 }
 
 void nos_wait(int pid) {
@@ -262,6 +262,18 @@ int nos_fb_take(int on) {
 int nos_fb_blit(const fb_rect_t *rect, const uint32_t *pixels) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_FB_BLIT, (uintptr_t)(rect), (uintptr_t)(pixels), 0);
+    return ret;
+}
+
+int nos_clock(int which, uint64_t *ns) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_CLOCK, (uintptr_t)(which), (uintptr_t)(ns), 0);
+    return ret;
+}
+
+int nos_icmp_echo(nos_echo_t *req) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_ICMP_ECHO, (uintptr_t)(req), 0, 0);
     return ret;
 }
 

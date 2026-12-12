@@ -99,7 +99,7 @@ the selftest on the default machine with the AHCI controller added.
 
 1. AHCI-only boot: the `[AHCI] port 0: SATA disk, 65536 sectors` line,
    FAT16 mounted, `ls` shows `readme.txt`.
-2. `run selftest` passes 42/42 (file create, write, read, delete and
+2. `run selftest` passes 43/43 (file create, write, read, delete and
    directories go through the driver).
 3. `mkdir` and `touch`, power off, boot the same image again: both are there.
 4. IDE disk plus an AHCI disk: the IDE one is used, no `[AHCI]` line.

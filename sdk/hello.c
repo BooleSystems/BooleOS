@@ -16,7 +16,9 @@
 void _start(void) {
     printf("Hello from BooleOS!\n");
     printf("  my pid is %u\n", nos_getpid());
-    printf("  the system has been up for %u ticks (100 per second)\n", nos_uptime());
+    uint64_t ns = 0;
+    if (nos_clock(NOS_CLOCK_MONOTONIC, &ns) == 0)
+        printf("  the system has been up for %u ms\n", (unsigned)(ns / 1000000u));
 
     uint32_t free_pages = 0, heap_free = 0, procs = 0;
     nos_meminfo(&free_pages, &heap_free, &procs);

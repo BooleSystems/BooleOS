@@ -75,6 +75,21 @@ The edit-run loop is: change the `.c` file, `make inject PROG=...`, start QEMU, 
 
 If the shell says `[EXEC] not found: name`, the file is not on the disk (or the name is wrong). `[EXEC] elf_load failed: name` means the file is not a valid BooleOS program (for example it was built with the wrong compiler or flags, or it is cut short).
 
+## Ship it as an app
+
+A single `.elf` file is enough for a program that runs on 32-bit x86 only. To
+ship one download that will also carry the builds of later ports, make an app
+directory:
+
+```
+python3 tools/mkapp.py out hello 1.0 i686=sdk/build/hello.elf
+```
+
+writes `out/HELLO.APP/` with `I686.ELF` and a `MANIFEST`. Copy the directory to
+the disk (`mcopy -s -i build/disk.img out/HELLO.APP ::/`) and `run hello.app`
+loads the build for the machine it runs on. The layout is in
+`docs/compatibility.md`, "Apps with more than one architecture".
+
 ## Put it in Raster
 
 Raster, the graphical launcher, shows one tile per line of `/apps.txt` on
@@ -92,7 +107,7 @@ The next `raster` shows it. The format and the paging are in
 
 The header `user/lib/booleos.h` is the reference; what each system call does is described in [syscalls.md](syscalls.md). In short:
 
-**Process and time:** `nos_exit(code)`, `nos_getpid()`, `nos_yield()`, `nos_uptime()` (ticks, 100 per second), `nos_fork()`, `nos_wait(pid)`, `nos_kill(pid)`, `nos_ps()`, `nos_meminfo(&pages, &heap, &procs)`.
+**Process and time:** `nos_exit(code)`, `nos_getpid()`, `nos_yield()`, `nos_clock(NOS_CLOCK_MONOTONIC, &ns)` (nanoseconds since boot in a `uint64_t`, 0.29+; `nos_uptime()` in ticks is obsolete), `nos_fork()`, `nos_wait(pid)`, `nos_kill(pid)`, `nos_ps()`, `nos_meminfo(&pages, &heap, &procs)`.
 
 **Running other programs:** `nos_exec(name, arg)`, `nos_exec_pipe(name, stdin_fd, stdout_fd)`, `nos_pipe(fds)`.
 
@@ -101,6 +116,12 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 **Files and directories:** `nos_open(name)`, `nos_create(name)`, `nos_close(fd)`, `nos_read`/`nos_write` on file descriptors, `nos_write_file(fd, buf, len)` (replace the whole file), `nos_readdir(path)` (prints a listing), `nos_chdir(path)`, `nos_mkdir(path)`, `nos_unlink(path)` (delete a file; fails if it is open anywhere), `nos_rmdir(path)` (delete an empty directory; fails if it is some process's cwd), `nos_getcwd(buf, len)`.
 
 **System:** `nos_getarg(buf, len)`, `nos_pci_list()`, `nos_pci_find(vendor, device)`, `nos_reboot()`, `nos_shutdown()`.
+
+**Network:** `nos_icmp_echo(&req)` (one ping; `nos_echo_t` in `kernel/clock_ping.h`, 0.29+).
+
+**Errors:** a call that fails returns a negative code from `nos_errno.h` (`-NOS_ENOENT`, `-NOS_EBADF`, ...), listed in [syscalls.md](syscalls.md#errors). Test with `< 0`, not `== -1`.
+
+**64-bit math:** programs link libgcc (`-lgcc`, last on the link line, as `sdk/Makefile` does), so dividing a `uint64_t`, like the nanoseconds from `nos_clock()`, works. Floating point does not: the SDK builds with `-mno-80387` ([compatibility.md](compatibility.md) R11).
 
 **Screen (framebuffer, 0.28+):** `nos_fb_info(&info)`, `nos_fb_take(1)` / `nos_fb_take(0)`, `nos_fb_blit(&rect, pixels)`. See [graphics.md](graphics.md).
 

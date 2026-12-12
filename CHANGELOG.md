@@ -22,6 +22,34 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.29.0] - 2026-12-12 - Phase 29: Syscall compatibility
+
+Programs get named error codes, a clock that does not wrap, and calls that refuse what they do not know. Every release from now on stores a test program that later kernels must keep running unchanged, and an app can ship one build per architecture in a single directory.
+
+### Added
+- Error codes (Phase 29, docs/compatibility.md R6): `kernel/nos_errno.h` names them with Linux's numbers (`NOS_ENOENT` 2, `NOS_EBADF` 9, `NOS_EINVAL` 22, ...), and a failed system call now returns the negative code that says why instead of a bare -1. `docs/syscalls.md` has an "Errors" section with what each code means here. A program that tests `< 0` keeps working; one that tests `== -1` no longer sees most failures.
+- `SYS_CLOCK` (43): the time since boot in nanoseconds, as a `uint64_t` the program passes in (R4). The realtime clock id is reserved and returns `-ENODEV` until there is an RTC driver. The kernel keeps a 64-bit tick count, so the clock does not wrap after 497 days like `SYS_UPTIME`.
+- `SYS_ICMP_ECHO` (44): `SYS_PING` with the timeout in milliseconds, the round trip in nanoseconds, a size field in `nos_echo_t` (R5) and error codes. The shell's `ping` uses it; its output is the same.
+- libnos: `nos_clock()` and `nos_icmp_echo()`. `nos_setcolor()` and `nos_set_raw_mode()` now return the kernel's result.
+- Selftest 43, "error codes and the nanosecond clock" (43 tests). The `ahci_disk` case reads the expected total from the `selftest` case instead of a fixed number.
+- `docs/syscalls.md` has *since* and *status* columns (R12), and `release_checklist` checks them: every call has both, *since* is not newer than the release, and nothing is `stable` before 1.0.
+- **Binary compatibility test** (`make test` case `compat`, the check behind the 1.0 promise): `tools/compat/X.Y/` keeps compiled programs of earlier releases with the lines each must print (`*.out`, one regular expression per line), and the case runs every one of them on the current kernel. It starts with the SDK `hello` of 0.27 (built before programs carried the ABI note) and of 0.28. Every release from 0.29 adds `ABICHECK.ELF`, built by the new `user/abicheck.c`: it calls the process, file, pipe and clock calls and prints the error codes it gets back, so a change to any of them in a later kernel fails the build. `release_checklist` checks that the release's own `ABICHECK` files are there. Format in `tools/compat/README.md`.
+- `docs/syscalls.md` is split: the list of calls, their arguments and results is the same on every architecture, and the "x86 32-bit binding" section says how a program enters the kernel there (`int 0x80`, registers). It also says which calls print text meant for people (`SYS_PS`, `SYS_READDIR`, `SYS_PCI_LIST`, `SYS_USB_LIST`) and are not a format to parse (R11).
+
+### Changed
+- `kernel/version.h` is `0.29.0`, phase 29.
+- The program ABI is 0.29 (`kernel/abi_note.h`), since the error values and two new calls changed it. A 0.28 program still loads (pre-1.0 policy, R10).
+- `SYS_UPTIME` and `SYS_PING` are obsolete: they keep working unchanged until 1.0 removes them. `fetch` and `sdk/hello.c` read the time with `nos_clock()`.
+- `SYS_SET_RAW_MODE` takes only 0 and 1, and `SYS_SETCOLOR` only colors 0 to 15; anything else is `-EINVAL` (R5).
+- **Apps with more than one architecture** (`docs/compatibility.md`): an app can be a directory `NAME.APP` with one ELF per architecture (`I686.ELF` today) and a `key=value` `MANIFEST` (name, version, arches, abi). `run name.app` loads the file for this machine; an app with no build for it fails with `-ENOEXEC` and says so. The kernel reads none of the manifest: the ELF's ABI note decides, as for every program. `tools/mkapp.py` makes the directory; `make test` case `app_dir`. The test harness can now put files in directories on the test disk.
+- `CLAUDE.md`: two Definition of Done items: a release from 0.29 stores its `ABICHECK` files, and a new system call gets *since*/*status* in `docs/syscalls.md` and named error codes.
+- User programs and the SDK samples link libgcc (`-lgcc`), the compiler's integer helpers for 64-bit division on a 32-bit CPU. A program that divides a `uint64_t` did not link before.
+- `tools/prev/` holds the v0.28.0 snapshot (kernel and ramfs built from the `v0.28.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.28.0.
+- CI has a second job, `newest-gcc`: `source_rules` and `portable_build` with the newest GCC release (`gcc:latest`), so a warning that only a newer compiler gives fails on CI too (docs/testing.md, "CI").
+
+### Fixed
+- `edit` built a 32-space line in a `char[32]` with no room for the string's 0. GCC 15 and later warn about it (`-Wunterminated-string-initialization`), so `portable_build` failed on a machine with GCC 16 while CI's older compiler passed. The array has room for the 0 now, and `source_rules` fails on any `char` array a string fills exactly.
+
 ## [0.28.0] - 2026-12-12 - Phase 28: Framebuffer and the Raster GUI
 
 BooleOS boots into a graphical launcher by default. The console draws on the framebuffer with BooleOS's own font, Raster shows the programs as tiles you open with the keyboard or the mouse, and the Windows key opens Raster from anywhere. Programs now carry the ABI version they were built for, and the source follows rules that keep it portable to the architectures planned after 1.0.

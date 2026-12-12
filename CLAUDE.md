@@ -88,6 +88,14 @@ All the items below, none skipped silently:
 - [ ] PROGRESS.md updated (current phase, technical debt, next phase).
 - [ ] `docs/syscalls.md` checked against `kernel/syscall.h` (see the syscall
   numbers section).
+- [ ] `tools/compat/<X.Y>/ABICHECK.ELF` and `ABICHECK.out` in the closing
+  commit (from 0.29, `tools/compat/README.md`): the `user/abicheck.elf` of the
+  closing build and a copy of `tools/compat/abicheck.out` whose first line
+  names the release's ABI version. `release_checklist` fails without them,
+  and the `compat` case runs every stored copy on each new kernel.
+- [ ] A new or changed system call has its *since* and *status* in
+  `docs/syscalls.md`, and a failure returns a code from `kernel/nos_errno.h`,
+  never a bare -1 (docs/compatibility.md R6, R12).
 - [ ] `make test` (faithful mode, not `test-fast`) with no FAIL and no XPASS,
   and selftest 100% passing in it. If the `selftest` case is still XFAIL, the
   user runs the selftest in QEMU and pastes the output. This is the

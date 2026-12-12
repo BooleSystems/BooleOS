@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/kernel/fs/vfs.c — filesystem dispatcher */
 #include "vfs.h"
+#include "../nos_errno.h"
 #include "fat16.h"
 #include "../ramfs.h"
 #include "../pipe.h"
@@ -24,7 +25,7 @@ static void vfs_store_final_component(vfs_fd_t *fd, const char *path) {
 }
 
 int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
-    if (!name || !fd) return -1;
+    if (!name || !fd) return -NOS_EINVAL;
 
     /* try ramfs first (flat namespace, no subdirectories) */
     uint32_t off, sz;
@@ -53,24 +54,26 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
             vfs_store_final_component(fd, name);
             return 0;
         }
+        if (found < 0) return -NOS_EIO;
     }
 
-    return -1;
+    return -NOS_ENOENT;
 }
 
 int vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
-    if (!name || !fd) return -1;
+    if (!name || !fd) return -NOS_EINVAL;
 
     /* already exists (ramfs or FAT16)? just open it */
     if (vfs_open(cwd_cluster, name, fd) == 0) return 0;
 
-    if (!fat16_available()) return -1;
+    if (!fat16_available()) return -NOS_ENODEV;
 
     uint32_t parent = 0;
-    if (fat16_create(cwd_cluster, name, &parent) < 0) return -1;
+    int r = fat16_create(cwd_cluster, name, &parent);
+    if (r < 0) return r;
 
     uint32_t cluster = 0, size = 0;
-    if (fat16_find(cwd_cluster, name, &cluster, &size, 0) != 1) return -1;
+    if (fat16_find(cwd_cluster, name, &cluster, &size, 0) != 1) return -NOS_EIO;
 
     fd->used    = 1;
     fd->backend = VFS_FAT16;

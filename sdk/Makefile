@@ -53,7 +53,7 @@ $(LIBSTDIO): $(USER)/lib/nosstdio.c $(USER)/lib/booleos.h
 
 $(BUILD)/%.elf: %.c $(LINK) $(LIBNOS) $(LIBSTDIO)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T $(LINK) -o $@ $< $(LIBNOS) $(LIBSTDIO)
+	$(CC) $(CFLAGS) -T $(LINK) -o $@ $< $(LIBNOS) $(LIBSTDIO) -lgcc
 
 # `make hello.elf` as a shortcut for `make build/hello.elf`
 %.elf: $(BUILD)/%.elf

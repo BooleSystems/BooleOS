@@ -11,6 +11,7 @@
 #define PREEMPT_TICKS  10       /* time slice: 10 ticks = 100ms at 100Hz */
 
 static volatile uint32_t ticks = 0;
+static volatile uint32_t ticks_hi = 0;   /* bumped when ticks wraps (about 497 days at 100 Hz) */
 static uint32_t tick_freq = 0;
 
 /* Is this code running on p's kernel stack? */
@@ -23,6 +24,7 @@ static int on_own_stack(const process_t *p) {
 static void timer_callback(uint32_t int_no) {
     (void)int_no;
     ticks++;
+    if (ticks == 0) ticks_hi++;
     xhci_poll();   /* USB input: no-op until the boot enumeration is done */
     scheduler_tick(ticks);
 
@@ -54,6 +56,18 @@ void timer_init(uint32_t freq_hz) {
 
 uint32_t timer_get_ticks(void) {
     return ticks;
+}
+
+/* Both halves read with interrupts off, so a tick cannot land between them. */
+uint64_t timer_get_ticks64(void) {
+    uint32_t flags = irq_save();
+    uint64_t t = ((uint64_t)ticks_hi << 32) | ticks;
+    irq_restore(flags);
+    return t;
+}
+
+uint32_t timer_freq(void) {
+    return tick_freq;
 }
 
 /* Check with interrupts off, then enable them and wait as one step, so the tick

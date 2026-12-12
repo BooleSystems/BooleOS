@@ -25,8 +25,9 @@ static void cmd_fetch(void) {
     uint32_t pmm_pages = 0, heap_bytes = 0, nprocs = 0;
     nos_meminfo(&pmm_pages, &heap_bytes, &nprocs);
 
-    uint32_t ticks  = nos_uptime();
-    uint32_t uptime = ticks / 100;   /* 100 Hz */
+    uint64_t ns = 0;
+    nos_clock(NOS_CLOCK_MONOTONIC, &ns);
+    uint32_t uptime = (uint32_t)(ns / 1000000000u);   /* seconds */
 
     char nbuf[16];
     char *n;
@@ -172,7 +173,9 @@ static void cmd_ping(const char *arg) {
     sh_puts(msg(UMSG_SH_PING_HEADER_END));
 
     for (unsigned seq = 1; seq <= 4; seq++) {
-        int r = nos_ping(ip, seq, 0);
+        nos_echo_t e;
+        e.size = sizeof e; e.ip = ip; e.seq = seq; e.timeout_ms = 0; e.rtt_ns = 0;
+        int r = nos_icmp_echo(&e);
         if (r >= 0) {
             sent++;
             received++;
@@ -181,21 +184,21 @@ static void cmd_ping(const char *arg) {
             sh_puts(msg(UMSG_SH_PING_SEQ));
             sh_puts(nos_uitoa(seq, nbuf, sizeof(nbuf)));
             sh_puts(msg(UMSG_SH_PING_TIME));
-            if (r == 0) {
+            if (e.rtt_ns == 0) {
                 sh_puts(msg(UMSG_SH_PING_UNDER_ONE_TICK_NL));
             } else {
-                sh_puts(nos_uitoa((uint32_t)r * 10, nbuf, sizeof(nbuf)));
+                sh_puts(nos_uitoa((uint32_t)(e.rtt_ns / 1000000u), nbuf, sizeof(nbuf)));
                 sh_puts(msg(UMSG_SH_PING_MS_NL));
             }
-        } else if (r == -3) {
+        } else if (r == -NOS_ETIMEDOUT) {
             sent++;
             sh_puts(msg(UMSG_SH_PING_TIMED_OUT));
             sh_puts(nos_uitoa(seq, nbuf, sizeof(nbuf)));
             sh_puts("\n");
         } else {
-            sh_puts(msg(r == -1 ? UMSG_SH_PING_NO_CARD :
-                        r == -2 ? UMSG_SH_PING_NO_ARP :
-                        r == -4 ? UMSG_SH_PING_BUSY : UMSG_SH_PING_SEND_FAILED));
+            sh_puts(msg(r == -NOS_ENODEV ? UMSG_SH_PING_NO_CARD :
+                        r == -NOS_EHOSTUNREACH ? UMSG_SH_PING_NO_ARP :
+                        r == -NOS_EBUSY ? UMSG_SH_PING_BUSY : UMSG_SH_PING_SEND_FAILED));
             break;
         }
     }

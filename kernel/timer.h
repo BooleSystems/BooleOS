@@ -5,6 +5,8 @@
 #include <stdint.h>
 void timer_init(uint32_t freq_hz);
 uint32_t timer_get_ticks(void);
+uint64_t timer_get_ticks64(void);   /* ticks since boot, does not wrap */
+uint32_t timer_freq(void);          /* ticks per second (100) */
 void timer_sleep(uint32_t ms);
 
 /* Busy-waits about `ms` milliseconds by reading the PIT's counter DIRECTLY

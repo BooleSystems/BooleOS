@@ -70,6 +70,14 @@
 #define SYS_FB_BLIT       42  /* fb_blit(rect, pixels) — copies 0x00RRGGBB pixels to the screen
                                   (fb_rect_t, kernel/fb_info.h); only while this process has the
                                   screen → 0, or -1 (not the owner, bad pointer, bad size) */
+#define SYS_CLOCK         43  /* clock(which, ns) — NOS_CLOCK_MONOTONIC: nanoseconds since boot into the
+                                  uint64_t at ns (kernel/clock_ping.h) → 0, or -EINVAL (unknown which),
+                                  -ENODEV (NOS_CLOCK_REALTIME: no RTC driver yet), -EFAULT (Phase 29) */
+#define SYS_ICMP_ECHO     44  /* icmp_echo(req) — one ICMP echo request (nos_echo_t, kernel/clock_ping.h);
+                                  fills req->rtt_ns → 0, or -EINVAL (bad size or seq), -EFAULT,
+                                  -ENODEV (no network card), -EHOSTUNREACH (next hop did not
+                                  answer ARP), -ETIMEDOUT, -EBUSY (another ping in flight),
+                                  -EIO (the card did not take the frame) (Phase 29) */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 
