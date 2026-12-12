@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.30.0"
+#define BOOLEOS_VERSION      "0.31.0-nightly"
 #define BOOLEOS_PHASE        "30"
 #define BOOLEOS_PHASE_DESC   "Second pass of audit fixes"
 

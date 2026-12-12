@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.31.0-nightly`.
+- `tools/prev/` holds the v0.30.0 snapshot (kernel and ramfs built from the `v0.30.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.30.0.
+
 ## [0.30.0] - 2026-12-12 - Phase 30: Second pass of audit fixes
 
 A crash in a program now ends only that program, two programs writing files at once can no longer corrupt the disk, and the kernel states its machine assumptions so it can be ported. A key pressed while the machine boots no longer leaves the keyboard dead.
