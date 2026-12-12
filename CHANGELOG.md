@@ -24,6 +24,10 @@ at the time.
 
 ## [Unreleased]
 
+### Changed
+- `kernel/version.h` is `0.25.0-nightly`.
+- `tools/prev/` now holds the v0.24.2 snapshot (kernel + ramfs built from the `v0.24.2` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.24.2.
+
 ## [0.24.2] - 2026-12-12 - Patch: known bugs of 0.24.0 fixed
 
 The bugs left open in `docs/TODO.md` by 0.24.0, each reproduced or traced first, fixed at the cause, and covered by a `make test` case where a test can reach it.
