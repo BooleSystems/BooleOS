@@ -63,6 +63,8 @@ static uint16_t g_base      = 0;    /* data base (e.g. 0x1F0) */
 static uint16_t g_ctrl      = 0;    /* control base (e.g. 0x3F6) */
 static uint8_t  g_drive_sel = 0;    /* 0xA0=master, 0xB0=slave */
 static uint8_t  g_lba_sel   = 0;    /* 0xE0=master LBA, 0xF0=slave LBA */
+static uint32_t g_probe_sectors = 0; /* IDENTIFY words 60-61 of the last probe */
+static uint32_t g_sectors   = 0;    /* LBA28 sectors on the disk in use (Phase 32-B) */
 
 /* ── IRQ-driven completion wait ──────────────────────────────
    Only one ATA command is ever in flight at a time (serialized by
@@ -386,8 +388,14 @@ static int probe(uint16_t base, uint16_t ctrl, uint8_t drive_sel) {
         if (i == 0x0FFFFFFF) { return 0; }
     }
 
-    /* drain the 256 IDENTIFY words */
-    for (int i = 0; i < 256; i++) inw(base + REG_DATA);
+    /* read the 256 IDENTIFY words; 60-61 are the LBA28 sector count */
+    uint32_t lo = 0, hi = 0;
+    for (int i = 0; i < 256; i++) {
+        uint16_t w = inw(base + REG_DATA);
+        if (i == 60) lo = w;
+        if (i == 61) hi = w;
+    }
+    g_probe_sectors = lo | (hi << 16);
     return 1;
 }
 
@@ -454,6 +462,7 @@ static int ata_scan(void) {
                 g_drive_sel = drv_sel[dr];
                 g_lba_sel   = lba_sel[dr];
                 g_present   = 1;
+                g_sectors   = g_probe_sectors;
                 ata_irq_init(ch);
                 return 1;
             }
@@ -623,3 +632,5 @@ int ata_crash_write_sector(uint32_t lba, const void *buf) {
     crash_wait_not_busy();
     return 0;
 }
+
+uint32_t ata_sector_count(void) { return g_present ? g_sectors : 0; }

@@ -145,6 +145,8 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 **Files and directories:** `nos_open(name)`, `nos_create(name)`, `nos_close(fd)`, `nos_read`/`nos_write` on file descriptors, `nos_write_file(fd, buf, len)` (replace the whole file), `nos_readdir(path)` (prints a listing), `nos_chdir(path)`, `nos_mkdir(path)`, `nos_unlink(path)` (delete a file; fails if it is open anywhere), `nos_rmdir(path)` (delete an empty directory; fails if it is some process's cwd), `nos_getcwd(buf, len)`.
 
+**Disk (0.32, for installers):** `nos_disk_info(&info)`, `nos_disk_io(&req)` (whole sectors by LBA, only while no volume is mounted), `nos_disk_format(&req)` (an empty FAT32 volume, then mounted), `nos_boot_image(offset, buf, len)` (the ramfs image the system booted with); the structures are in `kernel/disk_api.h`. `user/install.c` is the example.
+
 **System:** `nos_getarg(buf, len)`, `nos_pci_list()`, `nos_pci_find(vendor, device)`, `nos_reboot()`, `nos_shutdown()`.
 
 **Network:** `nos_icmp_echo(&req)` (one ping; `nos_echo_t` in `kernel/clock_ping.h`, 0.29+).

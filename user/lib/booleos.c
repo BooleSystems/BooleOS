@@ -283,6 +283,22 @@ int nos_seek(int fd, int64_t *offset, int whence) {
     return ret;
 }
 
+int nos_disk_info(nos_disk_info_t *info) {
+    return (int)nos_arch_syscall(SYS_DISK_INFO, (uintptr_t)(info), 0, 0);
+}
+
+int nos_disk_io(nos_disk_io_t *req) {
+    return (int)nos_arch_syscall(SYS_DISK_IO, (uintptr_t)(req), 0, 0);
+}
+
+int nos_disk_format(nos_disk_format_t *req) {
+    return (int)nos_arch_syscall(SYS_DISK_FORMAT, (uintptr_t)(req), 0, 0);
+}
+
+int nos_boot_image(uint32_t offset, void *buf, unsigned len) {
+    return (int)nos_arch_syscall(SYS_BOOT_IMAGE, (uintptr_t)(offset), (uintptr_t)(buf), (uintptr_t)(len));
+}
+
 int nos_reboot(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_REBOOT, 0, 0, 0);

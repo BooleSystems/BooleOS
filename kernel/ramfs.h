@@ -22,5 +22,6 @@ void ramfs_init(void *data, uint32_t size);
 int  ramfs_find(const char *name, uint32_t *out_offset, uint32_t *out_size);
 uint32_t             ramfs_count(void);          /* 0 when there is no ramfs */
 const ramfs_entry_t *ramfs_entry(uint32_t i);    /* NULL past the end */
+uint32_t ramfs_image_size(void);                 /* bytes of the whole image (SYS_BOOT_IMAGE), 0 when none */
 
 #endif

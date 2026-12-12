@@ -8,6 +8,11 @@
    Returns 1 if a disk is present and FAT16 is valid, 0 otherwise. */
 int fat16_init(void);
 
+/* Looks for the volume again (volume_rescan()) and mounts it: after the
+   installer wrote a partition table and formatted it (Phase 32-B). Only
+   while nothing is mounted. Returns what fat16_init() returns. */
+int fat16_remount(void);
+
 /* Looks up a file by path (case-insensitive 8.3 components, "/"-separated,
    e.g. "docs/notes.txt"). dir_cluster is the base directory a relative
    path (one that doesn't start with "/") is resolved against — 0 means

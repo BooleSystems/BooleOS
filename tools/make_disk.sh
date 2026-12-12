@@ -48,6 +48,14 @@ truncate -s 3G "$IMG"
 mkfs.vfat -F 32 -s 8 -R 32 -n BOOLEOS "$IMG" >/dev/null
 SIZE="3GB"
 ;;
+blank)
+# Phase 32-B: the installer's target, 64 MB of zeros (no partition table,
+# no file system, so no readme either).
+rm -f "$IMG"
+truncate -s 64M "$IMG"
+echo "  disk: 64MB blank → $IMG"
+exit 0
+;;
 fat32-mbr)
 # Phase 32-B: a partitioned disk, as the installer makes one. An MBR with
 # one FAT32 partition (type 0x0C) from LBA 2048 to the end, no boot code;
@@ -70,7 +78,7 @@ SIZE="64MB"
 IMG_AT="$IMG@@1M"
 ;;
 *)
-echo "make_disk.sh: unknown kind $KIND (fat16, fat32, fat32-big, fat32-mbr)" >&2
+echo "make_disk.sh: unknown kind $KIND (fat16, fat32, fat32-big, fat32-mbr, blank)" >&2
 exit 1
 ;;
 esac

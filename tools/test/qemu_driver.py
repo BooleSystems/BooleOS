@@ -140,7 +140,7 @@ def process_h_sizes():
             int(re.search(r"#define PROCESS_NAME_MAX (\d+)", text).group(1)))
 
 
-DISK_KINDS = ("fat16", "fat32", "fat32-big", "fat32-mbr")
+DISK_KINDS = ("fat16", "fat32", "fat32-big", "fat32-mbr", "blank")
 
 # Where the FAT volume starts inside each kind of disk, in bytes: 0 for a
 # superfloppy, 1 MiB (LBA 2048) for "fat32-mbr", the partitioned disk the
@@ -158,7 +158,8 @@ def mtools_target(img, kind="fat16"):
 def make_disk_template(kind="fat16"):
     """A pristine disk (tools/make_disk.sh), built once per run: 32 MB FAT16
     by default; "fat32" (64 MB) and "fat32-big" (3 GB sparse) since Phase 32; "fat32-mbr" (64 MB, one
-    FAT32 partition at LBA 2048) since Phase 32-B.
+    FAT32 partition at LBA 2048) and "blank" (64 MB of zeros, the
+    installer's target) since Phase 32-B.
     Tests never touch the developer's build/ (nor its disk.img). TEST_DISK=<img> uses
     that image as the FAT16 template instead (it is copied, never written)."""
     if kind not in DISK_KINDS:
@@ -186,7 +187,8 @@ USB = "vga0"
 
 class Vm:
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
-                 disk_files=(), mem="256M", gdb=False, disk="fat16"):
+                 disk_files=(), mem="256M", gdb=False, disk="fat16", cdrom=True,
+                 disk_image=None):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -209,13 +211,19 @@ class Vm:
         own; gdb_stub() then gives a GdbStub to stop the kernel at a symbol
         (a case that needs the kernel frozen at an exact point of the boot).
         Nothing runs until GdbStub.cont().
-        disk: which template the disk is a copy of (DISK_KINDS, Phase 32)."""
+        disk: which template the disk is a copy of (DISK_KINDS, Phase 32).
+        disk_image: a file to copy as the disk instead of a template (Phase
+        32-B: the disk an earlier VM of the same case installed to).
+        cdrom: False boots from the disk alone, with no install media
+        (QEMU's -boot c and no -cdrom), as an installed machine does."""
         self.case = case
         self.usb = usb
         self.ahci = ahci
         self.mem = mem
         self.disk_files = list(disk_files)
         self.disk_kind = disk
+        self.disk_image = disk_image
+        self.cdrom = cdrom
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -258,7 +266,7 @@ class Vm:
         return False
 
     def start(self, timeout=10):
-        copy_disk(make_disk_template(self.disk_kind), self.disk_path)
+        copy_disk(self.disk_image or make_disk_template(self.disk_kind), self.disk_path)
         made = set()
         for host_path, name in self.disk_files:
             parts = name.split("/")
@@ -275,9 +283,9 @@ class Vm:
                 os.remove(p)
         # QEMU_FLAGS of tools/Makefile, with -display none instead of sdl and
         # the serial port in a file instead of stdio.
+        media = ["-boot", "d", "-cdrom", ISO] if self.cdrom else ["-boot", "c"]
         args = [QEMU,
-                "-boot", "d",
-                "-cdrom", ISO,
+                *media,
                 *self.disk_args(),
                 "-m", self.mem,
                 "-serial", "file:%s" % self.serial_path,

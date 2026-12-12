@@ -67,7 +67,8 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/memory.md](docs/memory.md) — PMM (with the per-page reference count), VMM, kernel heap, copy-on-write `fork()`
 - [docs/scheduler.md](docs/scheduler.md) — process table, scheduler, `fork()`, real `waitpid`
 - [docs/syscalls.md](docs/syscalls.md) — full syscall table (number, signature, description)
-- [docs/filesystem.md](docs/filesystem.md) — ATA PIO driver, FAT16, VFS
+- [docs/filesystem.md](docs/filesystem.md) — ATA PIO driver, FAT16 and FAT32, partitioned disks, VFS
+- [docs/install.md](docs/install.md) — the installer: `run install` puts the system on a disk that boots without the ISO
 - [docs/pipes.md](docs/pipes.md) — in-kernel pipes, `SYS_EXEC_PIPE`, the shell's `cmd1 | cmd2`
 - [docs/hal.md](docs/hal.md) — hardware abstraction layer (console, input, block I/O, power, boot memory map)
 - [docs/arch.md](docs/arch.md) — what is specific to x86 (`arch/x86/`), the neutral interfaces in `include/arch/`, and how a port is added
@@ -153,7 +154,9 @@ kernel/
     ip.c/h            IPv4 receive checks, next hop, send
     icmp.c/h          echo reply, the ping state machine (SYS_PING)
   fs/
-    fat16.c/h         FAT16 read/write over ATA
+    fat16.c/h         FAT16 and FAT32 read/write over the HAL's block device
+    fat_format.c/h    writes an empty FAT32 volume (the installer, docs/install.md)
+    volume.c/h        where the FAT volume starts: sector 0 or an MBR partition
     vfs.c/h           ramfs + FAT16 dispatcher
   memory/
     pmm.c             Physical Memory Manager (per-page reference count)
@@ -175,6 +178,7 @@ user/
   bigprog.c           a 5 MB program for the bigprog test case (not in the ramfs; tools/gen_bigprog_data.py makes its data)
   forktest.c          calls fork(), prints the parent/child paths and PIDs
   selftest.c          automated regression suite ("run selftest") — see docs/testing.md
+  install.c           the installer: puts BooleOS on a blank disk with GRUB (docs/install.md)
   link.ld             user linker script (entry @ 0x01000000)
   Makefile            builds libnos and links every program above against it
 tools/

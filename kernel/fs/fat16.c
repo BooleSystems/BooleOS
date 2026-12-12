@@ -323,6 +323,12 @@ int fat16_init(void) {
     return 1;
 }
 
+int fat16_remount(void) {
+    if (g_ready) return 0;
+    volume_rescan();
+    return fat16_init();
+}
+
 int fat16_available(void) { return g_ready; }
 
 int fat16_type(void) { return g_ready ? (int)g_fat_type : 0; }

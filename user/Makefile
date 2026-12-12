@@ -41,7 +41,7 @@ LIBSTDIO = $(BUILD)/lib/nosstdio.o
 
 .PHONY: all clean
 
-all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(LIBSTDIO)
+all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(BUILD)/install.elf $(LIBSTDIO)
 
 $(LIBNOS): lib/booleos.c lib/booleos.h lib/arch/$(ARCH)/nos_arch.h ../kernel/abi_note.h
 	@mkdir -p $(BUILD)/lib
@@ -95,6 +95,11 @@ $(BUILD)/bigmem.elf: bigmem.c link.ld $(LIBNOS)
 $(BUILD)/abicheck.elf: abicheck.c link.ld ../kernel/abi_note.h $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ abicheck.c $(LIBNOS) $(LDLIBS)
+
+# install (Phase 32-B): the installer, run from the install media.
+$(BUILD)/install.elf: install.c link.ld ../kernel/disk_api.h $(LIBNOS) $(LIBSTDIO)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -T link.ld -o $@ install.c $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 $(BUILD)/forktest.elf: forktest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)

@@ -33,6 +33,7 @@
 #include "fb_info.h"
 #include "clock_ping.h"
 #include "file_seek.h"
+#include "disk_api.h"
 #include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */
@@ -161,6 +162,18 @@ int nos_icmp_echo(nos_echo_t *req);
    0, or a negative NOS_E* code: -EINVAL for a position before 0 or past the
    end of the file, -ESPIPE for a pipe or the keyboard/screen. */
 int nos_seek(int fd, int64_t *offset, int whence);
+
+/* Disk calls (Phase 32-B, the installer; kernel/disk_api.h). Each takes a
+   structure whose size field the caller sets. nos_disk_info() says what
+   disk there is and whether a volume is mounted. nos_disk_io() reads or
+   writes whole sectors and nos_disk_format() makes and mounts an empty
+   FAT32 volume; both return -EBUSY while a volume is mounted. nos_boot_image()
+   copies up to len bytes of the ramfs image the system booted with, from
+   offset, and returns how many (0 at the end). Negative NOS_E* on failure. */
+int nos_disk_info(nos_disk_info_t *info);
+int nos_disk_io(nos_disk_io_t *req);
+int nos_disk_format(nos_disk_format_t *req);
+int nos_boot_image(uint32_t offset, void *buf, unsigned len);
 
 /* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
    had no effect (the kernel prints why). */

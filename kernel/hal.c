@@ -56,6 +56,11 @@ const char *block_backend_name(void) {
     return g_block == BLOCK_ATA ? "ATA" : g_block == BLOCK_AHCI ? "AHCI" : "none";
 }
 
+uint32_t block_sector_count(void) {
+    if (g_block == BLOCK_ATA)  return ata_sector_count();
+    if (g_block == BLOCK_AHCI) return ahci_sector_count();
+    return 0;
+}
 int block_read_sector(uint32_t lba, void *buf) {
     if (g_block == BLOCK_ATA)  return ata_read_sector(lba, buf);
     if (g_block == BLOCK_AHCI) return ahci_read_sector(lba, buf);

@@ -76,8 +76,8 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **30** | Second pass of audit fixes | ✅ Done | CHANGELOG `[0.30.0]`, `docs/scheduler.md`, `docs/filesystem.md`, `docs/compatibility.md` |
 | **31** | General polish | ✅ Done | CHANGELOG `[0.31.0]`, `docs/sdk.md`, `docs/shell.md`, `docs/input.md` |
 | **32** | FAT32 (FAT16 keeps working) + an installer that puts the system on a disk | 🔜 Planned | below |
-| **32-A** | FAT32 driver next to FAT16 (format detected at mount) | 🔜 Planned | below |
-| **32-B** | Installer: copy the system to a disk and boot from it | 🔜 Planned | below |
+| **32-A** | FAT32 driver next to FAT16 (format detected at mount) | 🚧 Done on `nightly`, ships in 0.32.0 | CHANGELOG `[Unreleased]`, `docs/filesystem.md` |
+| **32-B** | Installer: copy the system to a disk and boot from it | 🚧 Done on `nightly`, ships in 0.32.0 | CHANGELOG `[Unreleased]`, `docs/install.md`, `docs/filesystem.md` |
 | **33** | Run the test suite outside QEMU (Bochs, VirtualBox), headless | 🔜 Planned | below |
 | **34** | DOOM engine port | 🔜 Planned | below |
 | **34-A0** | Minimal C library in libnos for the engine: stdio on files, string/ctype/stdlib, `malloc`, a sleep | 🔜 Planned | below |

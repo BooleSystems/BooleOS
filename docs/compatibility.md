@@ -486,7 +486,10 @@ with a bug must not take down a new system.
 of R11, FPU state saving.
 
 **Phase 32 (FAT32 and installer).** 64-bit sizes and LBAs in every call and
-structure that touches the disk.
+structure that touches the disk. Done for the installer's calls in 0.32:
+`SYS_DISK_INFO`, `SYS_DISK_IO` and `SYS_DISK_FORMAT` take structures that start
+with their own size, carry sector numbers, sizes and the buffer address as
+`uint64_t`, and have a reserved field that must be zero (R1, R4, R8).
 
 **Phase 33 (tests outside QEMU).** Run the `compat` programs on Bochs and
 VirtualBox too. Emulators differ in exactly the undefined corners (start

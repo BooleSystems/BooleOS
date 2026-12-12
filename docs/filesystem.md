@@ -173,6 +173,31 @@ and be forgotten in the other.
   FAT32 (disk-full test included), grows the root, checks the image with
   `fsck.vfat -n` and mtools, and mounts the 3 GB volume.
 
+## Formatting (Phase 32-B)
+
+`kernel/fs/fat_format.c` writes an empty FAT32 volume (`SYS_DISK_FORMAT`, used
+by the installer), with the values `mkfs.vfat` picks, so other systems and
+`fsck.vfat` read it as theirs:
+
+- 32 reserved sectors, written as zeros first: the boot sector at 0, FSInfo
+  at 1, the backup boot sector at 6 and its FSInfo at 7. Sector 2 stays zero
+  for the boot config.
+- Cluster size from the volume size, as Microsoft's table: 1 sector up to
+  260 MB, 8 sectors (4 KB) up to 8 GB, 16 up to 16 GB, 32 above. The FAT
+  size comes from Microsoft's formula, two FAT copies.
+- Fewer than 65525 clusters is refused (that would be FAT16 by the spec's
+  count), and so is more than 32 GB.
+- The boot sector carries the volume's start as its hidden sectors, a volume
+  id from the timer, the label (default `BOOLEOS`) and, in place of boot
+  code, a loop that halts: the MBR's code boots GRUB, never the volume's.
+- FAT entries 0 and 1 are the reserved values and entry 2 ends the root's
+  chain; the root directory is cluster 2, holding only the volume label
+  entry (fsck.vfat reports a label in the boot sector with no root entry).
+- FSInfo: free count = clusters - 1, next free = 3.
+
+The format runs only while no volume is mounted, and mounts the new one
+after (`fat16_remount()`).
+
 ## Partitioned disks (Phase 32-B)
 
 A disk made by `mkfs.vfat` on the whole device has the FAT boot sector at
@@ -193,7 +218,7 @@ PC ships with, has an MBR there and the volume in a partition.
 it to every sector they address. The MBR, and the gap before the first
 partition where GRUB's core image goes on an installed disk, are never
 written by the file system. Extended partitions and GPT are not read; the
-installer makes neither. `tools/make_disk.sh <img> fat32-mbr` makes a 64 MB
+installer makes neither ([install.md](install.md)). `tools/make_disk.sh <img> fat32-mbr` makes a 64 MB
 disk with one FAT32 partition at sector 2048, and the harness reaches it with
 `mtools_target()`.
 
@@ -202,6 +227,7 @@ disk with one FAT32 partition at sector 2048, and the harness reaches it with
 ```
 kernel/
   fs/volume.c/h       where the FAT volume starts: sector 0 or an MBR partition (Phase 32-B)
+  fs/fat_format.c/h   writes an empty FAT32 volume (Phase 32-B, the installer)
   drivers/ata.c/h     ATA PIO driver (LBA28, IRQ14/15-driven waits + exclusion gate)
   fs/fat16.c/h        FAT16 and FAT32 read/write over the HAL's block device
   fs/vfs.c/h          ramfs + FAT16 dispatcher

@@ -87,6 +87,7 @@ int block_vmm_ready(void);
 const char *block_backend_name(void);
 
 int block_read_sector(uint32_t lba, void *buf);
+uint32_t block_sector_count(void);   // 512-byte sectors on the disk, 0 if unknown (Phase 32-B)
 int block_write_sector(uint32_t lba, const void *buf);
 
 // Polling-only, interrupt-independent variants for the crash path (an exception
