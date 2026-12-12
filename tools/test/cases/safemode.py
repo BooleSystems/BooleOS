@@ -58,8 +58,7 @@ def _one_boot(vm):
         raise TestFailure("Safe Mode menu does not give the command-line reason")
 
     # 3: disk info of the FAT16 boot sector, then any key back to the menu.
-    _key(vm, "3", r"Disk info \(boot sector, LBA 0\)")
-    vm.wait_screen(r"Press any key to continue\.", KEY_WAIT)
+    _key(vm, "3", r"Disk info \(boot sector, LBA 0\)[\s\S]*Press any key to continue\.")
     s = vm.last_screen
     if "Bytes per sector    : 512" not in s or "valid (55 AA)" not in s:
         if "Could not read sector 0" in s:
@@ -72,10 +71,11 @@ def _one_boot(vm):
     _key(vm, "4", r"LBA \(decimal, Enter = read, ESC = back\):\s*$")
     _key(vm, "0", r"ESC = back\): 0\s*$")
     vm.press("ret")
-    vm.wait_screen(r"Sector 0\b", KEY_WAIT)
-    vm.wait_screen(r"Press any key to continue\.", KEY_WAIT)
+    # Each page is drawn after a clear, and the screen can be read mid-draw:
+    # wait for the page's header AND its closing prompt in one match.
+    vm.wait_screen(r"bytes 0-255[\s\S]*Press any key to continue\.", KEY_WAIT)
     vm.press("spc")
-    vm.wait_screen(r"bytes 256", KEY_WAIT)
+    vm.wait_screen(r"bytes 256-511[\s\S]*Press any key to continue\.", KEY_WAIT)
     if "55 AA" not in vm.last_screen:
         raise TestFailure("hexdump of LBA 0: no 55 AA boot signature on the second page")
     vm.press("spc")
