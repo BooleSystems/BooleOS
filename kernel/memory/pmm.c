@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/memory/pmm.c
 #include "pmm.h"
+#include "vmm.h"
 #include "../hal.h"
 #include "../messages.h"
 #include "../irq.h"
@@ -8,19 +9,27 @@
 #include "../serial.h"
 #include <stdint.h>
 
-// Bitmap at a fixed safe address: 0x202000 (right after the IDT at 0x200000)
-#define PMM_BITMAP_ADDR 0x202000
+// The PMM manages physical RAM up to VMM_DMAP_MAX (512 MB): the kernel
+// reaches every frame it hands out through the direct map (phys_to_virt(),
+// vmm.h), which covers exactly that range. RAM above it is left unused.
+// Before Phase 27 the limit was 8 MB, the end of the identity map.
+#define PMM_LIMIT_ADDR  VMM_DMAP_MAX
+#define PMM_MAX_PAGES   (PMM_LIMIT_ADDR / PAGE_SIZE)   // 131072 pages
+#define PMM_BITMAP_SIZE (PMM_MAX_PAGES / 32)           // 4096 words, 16 KB
 
-// The PMM only manages physical memory the kernel can actually touch. The
-// kernel reaches a page by its physical address (elf_load() zeroes user pages,
-// process_fork() copies them) and only 0-8MB is identity-mapped, so nothing
-// above PMM_LIMIT_ADDR may be handed out. This is a MITIGATION of a
-// pre-existing bug (see PROGRESS.md, "Known technical debt": identity map): an
-// exhausted PMM now fails an allocation instead of faulting in the kernel.
-// The real fix (Phase 23) is to stop accessing frames by physical address.
-#define PMM_LIMIT_ADDR  0x800000u
-#define PMM_MAX_PAGES   (PMM_LIMIT_ADDR / PAGE_SIZE)   // 2048 pages = 8MB
-#define PMM_BITMAP_SIZE (PMM_MAX_PAGES / 32)
+// The low 8 MB is identity-mapped, so a frame there is reachable at its own
+// address even without the direct map: pmm_alloc_page_low() hands those out
+// (DMA buffers of the drivers). Everything else comes from the top of RAM
+// down, which keeps the low frames free for the drivers.
+#define PMM_LOW_LIMIT   0x800000u
+
+// Bitmap and reference counts live at fixed addresses inside the 1-4 MB
+// region pmm_init() reserves (the IDT is at 0x200000, the kernel page
+// directory at 0x300000): 16 KB of bitmap at 0x202000, then 256 KB of
+// counts at 0x210000. Fixed addresses work before paging and through the
+// identity map after it, like the bitmap always did.
+#define PMM_BITMAP_ADDR   0x202000u
+#define PMM_REFCOUNT_ADDR 0x210000u
 
 static uint32_t pmm_total = 0;
 static uint32_t pmm_used  = 0;
@@ -32,7 +41,9 @@ static uint32_t pmm_used  = 0;
 typedef uint16_t pmm_ref_t;
 #define PMM_REF_MAX 0xFFFFu
 typedef char pmm_ref_size_check[(PROCESS_MAX < PMM_REF_MAX) ? 1 : -1];   // C99: no _Static_assert
-static pmm_ref_t pmm_refcount[PMM_MAX_PAGES];
+typedef char pmm_layout_check[(PMM_BITMAP_ADDR + PMM_BITMAP_SIZE * 4 <= PMM_REFCOUNT_ADDR &&
+                               PMM_REFCOUNT_ADDR + PMM_MAX_PAGES * sizeof(pmm_ref_t) <= 0x300000u) ? 1 : -1];
+#define pmm_refcount ((pmm_ref_t *)PMM_REFCOUNT_ADDR)
 
 static uint32_t *get_bitmap(void) {
     return (uint32_t *)PMM_BITMAP_ADDR;
@@ -75,24 +86,48 @@ uint32_t pmm_total_pages(void) { return pmm_total; }
 // counts, and a timer tick in the middle of a read-modify-write would lose
 // an update.
 
+// Highest free page in [lo, hi) (page numbers), or 0. Interrupts off.
+static uint32_t take_highest(uint32_t lo, uint32_t hi) {
+    uint32_t page = hi;
+    while (page > lo) {
+        page--;
+        // A whole bitmap word in use: jump to the word below.
+        if ((page & 31) == 31 && page - 31 >= lo && get_bitmap()[page / 32] == 0xFFFFFFFFu) {
+            page -= 31;
+            continue;
+        }
+        if (!bitmap_test(page)) {
+            bitmap_set(page); pmm_used++;
+            pmm_refcount[page] = 1;
+            return page * PAGE_SIZE;
+        }
+    }
+    return 0;
+}
+
 uint32_t pmm_alloc_page(void) {
-    uint32_t i, bit;
     uint32_t flags = irq_save();
-    for (i = 0; i < PMM_BITMAP_SIZE; i++) {
-        if (get_bitmap()[i] == 0xFFFFFFFF) continue;
-        for (bit = 0; bit < 32; bit++) {
-            uint32_t page = i * 32 + bit;
-            if (page >= pmm_total) { irq_restore(flags); return 0; }
-            if (!bitmap_test(page)) {
-                bitmap_set(page); pmm_used++;
-                pmm_refcount[page] = 1;
-                irq_restore(flags);
-                return page * PAGE_SIZE;
-            }
+    uint32_t addr = take_highest(PMM_LOW_LIMIT / PAGE_SIZE, pmm_total);
+    if (!addr)   /* nothing above 8 MB left: fall back to the low frames */
+        addr = take_highest(0, pmm_total < PMM_LOW_LIMIT / PAGE_SIZE ? pmm_total : PMM_LOW_LIMIT / PAGE_SIZE);
+    irq_restore(flags);
+    return addr;
+}
+
+uint32_t pmm_alloc_page_low(void) {
+    uint32_t flags = irq_save();
+    uint32_t lim = pmm_total < PMM_LOW_LIMIT / PAGE_SIZE ? pmm_total : PMM_LOW_LIMIT / PAGE_SIZE;
+    uint32_t addr = 0;
+    for (uint32_t page = 0; page < lim; page++) {
+        if (!bitmap_test(page)) {
+            bitmap_set(page); pmm_used++;
+            pmm_refcount[page] = 1;
+            addr = page * PAGE_SIZE;
+            break;
         }
     }
     irq_restore(flags);
-    return 0;
+    return addr;
 }
 
 uint32_t pmm_alloc_page_at(uint32_t addr) {
@@ -171,6 +206,7 @@ void pmm_init(const boot_mem_region_t *map, int nregions) {
 
     console_puts(msg(MSG_PMM_1_BITMAP_AT)); console_put_hex(PMM_BITMAP_ADDR); console_puts("\n");
     for (i = 0; i < PMM_BITMAP_SIZE; i++) get_bitmap()[i] = 0xFFFFFFFF;
+    for (i = 0; i < PMM_MAX_PAGES; i++) pmm_refcount[i] = 0;
 
     console_puts(msg(MSG_PMM_2_FREEING_HIGH_MEM));
     if (nregions > 0) {
@@ -185,8 +221,8 @@ void pmm_init(const boot_mem_region_t *map, int nregions) {
             pmm_mark_free((uint32_t)start, (uint32_t)(end - start));
             if (end > highest) highest = end;
         }
-        // On a machine with less than 8MB, the pages past the last usable
-        // byte don't exist; don't count them as managed.
+        // Pages past the last usable byte (on any machine with less than
+        // 512 MB) don't exist; don't count them as managed.
         if (highest && highest < PMM_LIMIT_ADDR) {
             uint32_t managed = (uint32_t)(highest / PAGE_SIZE);
             pmm_used -= (PMM_MAX_PAGES - managed);   // those pages were counted as used
@@ -194,12 +230,14 @@ void pmm_init(const boot_mem_region_t *map, int nregions) {
         }
     } else {
         console_puts(msg(MSG_PMM_NO_MEMORY_MAP));
-        pmm_mark_free(0x100000, PMM_LIMIT_ADDR - 0x100000);
+        pmm_mark_free(0x100000, PMM_LOW_LIMIT - 0x100000);
+        pmm_used -= (PMM_MAX_PAGES - PMM_LOW_LIMIT / PAGE_SIZE);
+        pmm_total = PMM_LOW_LIMIT / PAGE_SIZE;
     }
 
     console_puts(msg(MSG_PMM_3_MARKING_USED_REGIONS));
     pmm_mark_used(0x0, 0x100000);       // first MB: real-mode area, BIOS, VGA
-    pmm_mark_used(0x100000, 0x300000);  // 1-4MB: kernel image, ramfs module, IDT, bitmap, page tables
+    pmm_mark_used(0x100000, 0x300000);  // 1-4MB: kernel image, ramfs module, IDT, bitmap, counts, page tables
 
     console_puts(msg(MSG_PMM_4_FREE)); console_put_dec(pmm_free_pages()); console_puts(msg(MSG_PMM_PAGES_NL));
 }

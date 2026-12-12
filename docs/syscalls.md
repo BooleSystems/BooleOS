@@ -18,7 +18,7 @@ before the kernel touches it, see [security.md](security.md).
 | 7 | `SYS_MEMINFO` | `meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0` |
 | 8 | `SYS_PS` | `ps() → 0` (prints the process table via VGA) |
 | 9 | `SYS_KILL` | `kill(pid) → 0 or -1` |
-| 10 | `SYS_EXEC` | `exec(name, arg) → pid or -1` (`name` is resolved like any file open: the ramfs first, then FAT16 relative to the caller's current directory, so `dir/prog.elf` works; a FAT16 program is read from disk and can be at most 192 KB. `arg` is optional, retrieved by the new process via `SYS_GETARG`; `run <prog>` passes none, `edit <file>` passes the filename. Returns -1 if the program is not found or is not a valid ELF — see `docs/kernel.md`) |
+| 10 | `SYS_EXEC` | `exec(name, arg) → pid or -1` (`name` is resolved like any file open: the ramfs first, then FAT16 relative to the caller's current directory, so `dir/prog.elf` works; a FAT16 program is read from disk and can be at most 16 MB. `arg` is optional, retrieved by the new process via `SYS_GETARG`; `run <prog>` passes none, `edit <file>` passes the filename. Returns -1 if the program is not found or is not a valid ELF — see `docs/kernel.md`) |
 | 11 | `SYS_OPEN` | `open(name) → fd (≥3) or -1` |
 | 12 | `SYS_CLOSE` | `close(fd) → 0 or -1` |
 | 13 | `SYS_READ_RAW` | `read_raw() → scancode\|(ctrl<<8)\|(shift<<9)` (blocking, no echo; the Shift bit exists because the kernel consumes the Shift make/break scancodes itself) |

@@ -24,11 +24,23 @@ at the time.
 
 ## [Unreleased]
 
+### Added
+- **Kernel memory above 8 MB (Phase 27-A).** The kernel now has a direct map of physical RAM at `0xC0000000` (4 MB pages, up to 512 MB), a 64 MB heap at `0xE0000000` and an MMIO window at `0xE4000000` (`vmm_map_mmio()`). The PMM manages up to 512 MB and hands out high frames first; `pmm_alloc_page_low()` gives frames below 16 MB for drivers that need them (e1000 rings). The address space table is in `docs/memory.md`.
+- `exec()` takes programs up to 16 MB (it stopped at 192 KB). Test case `bigprog`: a program with 1 MB of initialized data and 4 MB of `.bss` is copied to the disk and run four times; every byte is checked and `Heap`/`PMM` must not move after the first run. Test case `heap`: after one such run `Heap` free is above 1 MB, and rounds of short programs plus another big one leave `Heap` and `PMM` unchanged.
+- Test case `mem_sizes`: boots with 32 MB and with 1 GB of RAM; the PMM manages what is there up to its 512 MB limit and `bigprog` runs on both.
+- `Vm(disk_files=...)` in the test driver copies host files onto the VM's FAT16 disk before boot, and `Vm(mem=...)` sets the RAM size.
+
 ### Changed
 - `kernel/version.h` is `0.27.0-nightly`.
 - `tools/prev/` holds the v0.26.0 snapshot (kernel and ramfs built from the `v0.26.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.26.0.
 - `tools/verify_release.sh` reads the Release and downloads its zip through GitHub's REST API (`gh api`) instead of `gh release view`/`gh release download`, so it also runs where the GraphQL API is not available.
 - `CLAUDE.md`: after the Release is published, the release checklist runs the website's `update.yml` workflow so the site shows the new version.
+- Page tables, user frames, the AHCI and xHCI rings and the ELF loader reach physical memory through `phys_to_virt()` instead of relying on identity-mapped frames. The identity map now covers only the first 8 MB, which the boot code and the legacy drivers use.
+- `make test-elf` checks big programs with coarser truncation steps and 200 fuzz rounds, so it still runs in seconds.
+
+### Fixed
+- A new program's user stack was not cleared, so it could start with bytes an earlier process left in the same frames. `exec()` now zeroes the stack frames, as the ELF loader already did for code and data.
+- The shell's welcome line showed `BooleOS shell ΓÇö type 'help'`: the message had a UTF-8 em dash, which VGA text mode (code page 437) draws as three other characters. That line, the `help` text and the kernel's "no module" boot line now use plain ASCII, and the new host case `source_rules` fails if a string literal in `kernel/`, `user/` or `sdk/` has a non-ASCII character.
 
 ## [0.26.0] - 2026-12-12 - Phase 26: USB HID via xHCI
 

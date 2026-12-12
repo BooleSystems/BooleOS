@@ -112,7 +112,8 @@ USB = "vga0"
 
 
 class Vm:
-    def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False):
+    def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
+                 disk_files=(), mem="256M"):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -121,13 +122,20 @@ class Vm:
         that inject frames pass a dgram backend (tools/test/netpkt.py).
         ahci: put the disk on an ICH9 AHCI controller (SATA) instead of the
         IDE controller; the kernel then has no IDE disk (Phase 25).
+        mem: guest RAM, QEMU's -m (256M like `make run` unless a case
+        tests another size).
         usb: add an xHCI controller with a USB keyboard and a USB mouse on it
         (Phase 26). press(..., device=USB) then types on the USB keyboard
         only, press() without device still on the PS/2 keyboard, and
-        mouse_*() moves the USB mouse."""
+        mouse_*() moves the USB mouse.
+        disk_files: (host path, 8.3 name) pairs copied with mcopy into the
+        root of this VM's disk copy before boot (Phase 27: a program too big
+        for the ramfs). The template itself is never written."""
         self.case = case
         self.usb = usb
         self.ahci = ahci
+        self.mem = mem
+        self.disk_files = list(disk_files)
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -169,6 +177,9 @@ class Vm:
 
     def start(self, timeout=10):
         shutil.copyfile(make_disk_template(), self.disk_path)
+        for host_path, name in self.disk_files:
+            subprocess.run(["mcopy", "-o", "-i", self.disk_path, host_path, "::/" + name],
+                           check=True, stdout=subprocess.DEVNULL)
         for p in (self.serial_path, self.pcap_path):
             if os.path.exists(p):
                 os.remove(p)
@@ -178,7 +189,7 @@ class Vm:
                 "-boot", "d",
                 "-cdrom", ISO,
                 *self.disk_args(),
-                "-m", "256M",
+                "-m", self.mem,
                 "-serial", "file:%s" % self.serial_path,
                 "-no-shutdown",
                 "-display", "none",

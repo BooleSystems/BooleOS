@@ -19,7 +19,16 @@ typedef uint32_t pte_t;
    PAGE_TABLE_START made the first new one overwrite the 0-4MB table.) */
 static uint32_t pt_next      = PAGE_TABLE_START + 2 * PAGE_SIZE;
 static uint8_t  paging_active = 0;
+static uint32_t mmio_next     = VMM_MMIO_BASE;   /* next free page of the device window */
 
+/* A process page directory or page table is a PMM frame, which can be
+   anywhere in RAM: always reached through the direct map. The kernel
+   directory and its static tables (0x300000-0x341000) are below 8 MB, so
+   the direct map reaches them too. */
+static inline pde_t *dir_ptr(uint32_t pd_phys) { return (pde_t *)phys_to_virt(pd_phys); }
+static inline pte_t *table_ptr(pde_t pde)     { return (pte_t *)phys_to_virt(pde & 0xFFFFF000); }
+
+/* addr is a kernel pointer (identity map before paging, direct map after) */
 static void zero_4kb(uint32_t addr) {
     uint32_t *p = (uint32_t *)addr;
     uint32_t i;
@@ -33,6 +42,7 @@ static int map_page_early(uint32_t virt, uint32_t phys, uint32_t flags) {
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
     pde_t *pd = (pde_t *)PAGE_DIR_ADDR;
+    if (pd[di] & VMM_PS) return VMM_ERR_RANGE;   /* inside the direct map */
     if (!(pd[di] & VMM_PRESENT)) {
         if (pt_next >= PAGE_TABLE_END) return VMM_ERR_NOMEM;
         zero_4kb(pt_next);
@@ -57,7 +67,7 @@ void vmm_unmap_page(uint32_t virt) {
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
     pde_t *pd = (pde_t *)PAGE_DIR_ADDR;
-    if (!(pd[di] & VMM_PRESENT)) return;
+    if (!(pd[di] & VMM_PRESENT) || (pd[di] & VMM_PS)) return;
     pte_t *pt = (pte_t *)(pd[di] & 0xFFFFF000);
     pt[ti] = 0;
     if (paging_active)
@@ -69,6 +79,8 @@ uint32_t vmm_get_phys(uint32_t virt) {
     uint32_t ti = (virt >> 12) & 0x3FF;
     pde_t *pd = (pde_t *)PAGE_DIR_ADDR;
     if (!(pd[di] & VMM_PRESENT)) return 0;
+    if (pd[di] & VMM_PS)
+        return (pd[di] & 0xFFC00000u) | (virt & 0x3FFFFFu);
     pte_t *pt = (pte_t *)(pd[di] & 0xFFFFF000);
     if (!(pt[ti] & VMM_PRESENT)) return 0;
     return (pt[ti] & 0xFFFFF000) | (virt & 0xFFF);
@@ -77,9 +89,11 @@ uint32_t vmm_get_phys(uint32_t virt) {
 uint32_t vmm_get_phys_from_dir(uint32_t pd_phys, uint32_t virt) {
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
-    pde_t *pd = (pde_t *)pd_phys;
+    pde_t *pd = dir_ptr(pd_phys);
     if (!(pd[di] & VMM_PRESENT)) return 0;
-    pte_t *pt = (pte_t *)(pd[di] & 0xFFFFF000);
+    if (pd[di] & VMM_PS)   /* a 4 MB page of the direct map */
+        return (pd[di] & 0xFFC00000u) | (virt & 0x3FFFFFu);
+    pte_t *pt = table_ptr(pd[di]);
     if (!(pt[ti] & VMM_PRESENT)) return 0;
     return (pt[ti] & 0xFFFFF000) | (virt & 0xFFF);
 }
@@ -98,9 +112,9 @@ uint32_t vmm_get_phys_from_dir(uint32_t pd_phys, uint32_t virt) {
 uint32_t vmm_get_user_phys_from_dir(uint32_t pd_phys, uint32_t virt) {
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
-    pde_t *pd = (pde_t *)pd_phys;
-    if (!(pd[di] & VMM_PRESENT) || !(pd[di] & VMM_USER)) return 0;
-    pte_t *pt = (pte_t *)(pd[di] & 0xFFFFF000);
+    pde_t *pd = dir_ptr(pd_phys);
+    if (!(pd[di] & VMM_PRESENT) || !(pd[di] & VMM_USER) || (pd[di] & VMM_PS)) return 0;
+    pte_t *pt = table_ptr(pd[di]);
     if (!(pt[ti] & VMM_PRESENT) || !(pt[ti] & VMM_USER)) return 0;
     return (pt[ti] & 0xFFFFF000) | (virt & 0xFFF);
 }
@@ -119,25 +133,21 @@ int vmm_map_user_page(uint32_t pd_phys, uint32_t virt, uint32_t phys) {
 
 int vmm_map_user_page_flags(uint32_t pd_phys, uint32_t virt, uint32_t phys, uint32_t flags) {
     /* The first 8MB (PDE 0/1) is the kernel's identity map, cloned into
-       every process's directory. A user mapping there would either
-       overwrite a shared kernel PTE or hand ring 3 access to kernel
+       every process's directory, and everything from VMM_USER_TOP up is the
+       kernel's (direct map, heap, device window). A user mapping there would
+       either overwrite a shared kernel entry or hand ring 3 access to kernel
        memory, so refuse it outright. */
-    if (virt < 0x800000)
+    if (virt < 0x800000 || virt >= VMM_USER_TOP)
         return VMM_ERR_RANGE;
 
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
-    pde_t *pd = (pde_t *)pd_phys;   /* pd_phys is identity-mapped (<8MB) */
+    pde_t *pd = dir_ptr(pd_phys);
 
     if (!(pd[di] & VMM_PRESENT)) {
         uint32_t pt_phys = pmm_alloc_page();
         if (!pt_phys) return VMM_ERR_NOMEM;
-        if (pt_phys >= 0x800000) {
-            /* can't be zeroed/written through its physical address */
-            pmm_free_page(pt_phys);
-            return VMM_ERR_NOMEM;
-        }
-        zero_4kb(pt_phys);
+        zero_4kb((uint32_t)phys_to_virt(pt_phys));
         pd[di] = pt_phys | VMM_PRESENT | VMM_WRITABLE | VMM_USER;
     } else if (!(pd[di] & VMM_USER)) {
         /* A kernel page table shared by every directory (an MMIO mapping,
@@ -146,7 +156,7 @@ int vmm_map_user_page_flags(uint32_t pd_phys, uint32_t virt, uint32_t phys, uint
         return VMM_ERR_RANGE;
     }
 
-    pte_t *pt = (pte_t *)(pd[di] & 0xFFFFF000);
+    pte_t *pt = table_ptr(pd[di]);
     pt[ti] = (phys & 0xFFFFF000) | (flags & 0xFFF) | VMM_PRESENT | VMM_USER;
     return 0;
 }
@@ -154,9 +164,9 @@ int vmm_map_user_page_flags(uint32_t pd_phys, uint32_t virt, uint32_t phys, uint
 uint32_t *vmm_get_user_pte(uint32_t pd_phys, uint32_t virt) {
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
-    pde_t *pd = (pde_t *)pd_phys;
-    if (!(pd[di] & VMM_PRESENT) || !(pd[di] & VMM_USER)) return 0;
-    pte_t *pt = (pte_t *)(pd[di] & 0xFFFFF000);
+    pde_t *pd = dir_ptr(pd_phys);
+    if (!(pd[di] & VMM_PRESENT) || !(pd[di] & VMM_USER) || (pd[di] & VMM_PS)) return 0;
+    pte_t *pt = table_ptr(pd[di]);
     if (!(pt[ti] & VMM_PRESENT) || !(pt[ti] & VMM_USER)) return 0;
     return &pt[ti];
 }
@@ -192,9 +202,8 @@ int vmm_cow_break(uint32_t pd_phys, uint32_t virt) {
             irq_restore(flags);
             return -1;
         }
-        /* Both frames are below PMM_LIMIT_ADDR, inside the identity map. */
-        uint32_t *src = (uint32_t *)old_phys;
-        uint32_t *dst = (uint32_t *)new_phys;
+        uint32_t *src = (uint32_t *)phys_to_virt(old_phys);
+        uint32_t *dst = (uint32_t *)phys_to_virt(new_phys);
         for (uint32_t w = 0; w < PAGE_SIZE / 4; w++) dst[w] = src[w];
         *pte = new_phys | bits;
     }
@@ -216,27 +225,20 @@ uint32_t vmm_create_directory(void) {
     uint32_t pd_phys = pmm_alloc_page();
     if (!pd_phys) return 0;
 
-    /* Must be within the identity-mapped region (first 8MB) so we can
-       write to it via its physical address before mapping it elsewhere. */
-    if (pd_phys >= 0x800000) {
-        pmm_free_page(pd_phys);
-        return 0;
-    }
-
-    pde_t *new_pd = (pde_t *)pd_phys;
+    pde_t *new_pd = dir_ptr(pd_phys);
     pde_t *kernel_pd = (pde_t *)PAGE_DIR_ADDR;
 
     for (int i = 0; i < 1024; i++)
         new_pd[i] = 0;
 
-    /* Clone every kernel PDE: PDE 0/1 (the 0-8MB identity map) and any
-       kernel mapping made at boot, such as a device's MMIO registers. The
-       PDE points at the kernel's own page table, so a PTE changed in it
-       later is seen by every directory; a kernel PDE created AFTER this
-       directory is not. Kernel mappings above 8MB must therefore be made
-       before the first process is created (drivers map at boot). None of
-       these PDEs has VMM_USER, which is what fork() and
-       vmm_destroy_directory() use to leave them alone. */
+    /* Clone every kernel PDE: PDE 0/1 (the 0-8MB identity map), the 4 MB
+       pages of the direct map, and the page tables of the heap and of the
+       device window. Those tables are made in vmm_init(), before any
+       directory exists, so a page the heap or a driver maps there later is
+       seen by every directory. A kernel PDE created AFTER this directory
+       (vmm_map_page() outside those ranges) is not. None of these PDEs has
+       VMM_USER, which is what fork() and vmm_destroy_directory() use to
+       leave them alone. */
     for (int i = 0; i < 1024; i++)
         if (kernel_pd[i] & VMM_PRESENT)
             new_pd[i] = kernel_pd[i];
@@ -261,21 +263,21 @@ void vmm_destroy_directory(uint32_t pd_phys) {
     if (read_cr3() == pd_phys)
         vmm_switch_directory((uint32_t)PAGE_DIR_ADDR);
 
-    pde_t *pd = (pde_t *)pd_phys;
+    pde_t *pd = dir_ptr(pd_phys);
     for (uint32_t di = 2; di < 1024; di++) {
         if (!(pd[di] & VMM_PRESENT)) continue;
         /* Only vmm_map_user_page_flags() creates PDEs from 2 up in a process
            directory, always with VMM_USER and a PT of its own. A PDE without
            VMM_USER would be a kernel page table: leave it alone. */
         if (!(pd[di] & VMM_USER)) continue;
-        pte_t *pt = (pte_t *)(pd[di] & 0xFFFFF000);
+        pte_t *pt = table_ptr(pd[di]);
         for (uint32_t ti = 0; ti < 1024; ti++) {
             if (pt[ti] & VMM_PRESENT)
                 pmm_free_page(pt[ti] & 0xFFFFF000);   /* drops one reference */
             pt[ti] = 0;
         }
+        pmm_free_page(pd[di] & 0xFFFFF000);
         pd[di] = 0;
-        pmm_free_page((uint32_t)pt);
     }
     pmm_free_page(pd_phys);
 
@@ -306,6 +308,31 @@ void vmm_init(void) {
     pd[0] = PAGE_TABLE_START | VMM_KERNEL | VMM_PRESENT;
     pd[1] = (PAGE_TABLE_START + PAGE_SIZE) | VMM_KERNEL | VMM_PRESENT;
 
+    /* Direct map: physical 0 up to the end of the RAM the PMM manages, at
+       VMM_DMAP_BASE, in 4 MB pages (no page tables needed). The PMM never
+       manages more than VMM_DMAP_MAX (pmm.c), so every frame it hands out
+       is reachable through phys_to_virt(). */
+    uint32_t ram = pmm_total_pages() * PAGE_SIZE;
+    if (ram > VMM_DMAP_MAX || ram == 0) ram = VMM_DMAP_MAX;
+    uint32_t big_pages = (ram + 0x3FFFFFu) >> 22;
+    for (i = 0; i < big_pages; i++)
+        pd[(VMM_DMAP_BASE >> 22) + i] = (i << 22) | VMM_PS | VMM_KERNEL;
+
+    /* The heap and the device window get their page tables now, before any
+       process directory clones the kernel's, so mappings made in them later
+       are shared by every directory. */
+    for (uint32_t va = VMM_HEAP_BASE; va < VMM_MMIO_BASE + VMM_MMIO_SIZE; va += 0x400000u) {
+        zero_4kb(pt_next);
+        pd[va >> 22] = pt_next | VMM_KERNEL;
+        pt_next += PAGE_SIZE;
+    }
+
+    /* 4 MB pages need CR4.PSE; every i686 CPU has it (CPUID.1:EDX bit 3). */
+    uint32_t cr4;
+    __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
+    cr4 |= 0x10u;
+    __asm__ volatile ("mov %0, %%cr4" : : "r"(cr4) : "memory");
+
     console_puts(msg(MSG_VMM_4_CR3_CR0_PG));
     __asm__ volatile ("mov %0, %%cr3" : : "r"((uint32_t)PAGE_DIR_ADDR) : "memory");
     uint32_t cr0;
@@ -318,6 +345,19 @@ void vmm_init(void) {
 
     paging_active = 1;
     console_puts(msg(MSG_VMM_5_OK));
+}
+
+void *vmm_map_mmio(uint32_t phys, uint32_t size) {
+    uint32_t first = phys & ~0xFFFu;
+    uint32_t span  = ((phys & 0xFFFu) + size + 0xFFFu) & ~0xFFFu;
+    if (size == 0 || span > VMM_MMIO_BASE + VMM_MMIO_SIZE - mmio_next)
+        return 0;
+    uint32_t virt = mmio_next;
+    for (uint32_t off = 0; off < span; off += PAGE_SIZE)
+        if (vmm_map_page(virt + off, first + off, VMM_KERNEL | VMM_PCD | VMM_PWT) != 0)
+            return 0;   /* cannot happen: the window's tables exist */
+    mmio_next += span;
+    return (void *)(virt + (phys & 0xFFFu));
 }
 
 void vmm_dump(void) {

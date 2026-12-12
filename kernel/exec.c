@@ -13,11 +13,12 @@
 #define USER_STACK_VIRT  0x02000000U   /* virtual base of user stack */
 #define USER_STACK_PAGES 2             /* 8 KB user stack */
 
-/* A program file bigger than this is refused (it is read whole into a kernel
-   heap buffer before loading). The heap is a fixed 256 KB that cannot grow once
-   processes exist (see heap_expand()), so the limit stays well inside it;
-   today's programs are 10-30 KB. */
-#define EXEC_MAX_FILE_SIZE 0x30000u
+/* A program file bigger than this is refused. It is read whole into a kernel
+   heap buffer before loading, and the heap grows on demand up to 64 MB
+   (Phase 27-A, docs/memory.md); 16 MB is also as much as a program linked at
+   16 MB can use below the user stack (ELF_USER_LIMIT). Before Phase 27 the
+   heap could not grow once processes existed and the limit was 192 KB. */
+#define EXEC_MAX_FILE_SIZE 0x01000000u
 
 static void exec_fail(msg_id_t id, const char *name) {
     console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
@@ -113,6 +114,9 @@ process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
             console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
             return 0;
         }
+        /* A frame can hold whatever its last owner left there. */
+        uint32_t *w = (uint32_t *)phys_to_virt(phys);
+        for (uint32_t k = 0; k < PAGE_SIZE / 4; k++) w[k] = 0;
         if (vmm_map_user_page(cr3, va, phys) != 0) {
             pmm_free_page(phys);
             vmm_destroy_directory(cr3);

@@ -36,7 +36,7 @@ Every wait has a timeout in PIT ticks and a spin cap, so even a stopped timer ca
 
 - 16 RX and 16 TX descriptors, 16 bytes each, one zeroed PMM page per ring (aligned, and inside one page).
 - 16 RX buffers of 2048 bytes (8 PMM pages, two buffers per page) and one 2048-byte TX buffer (one page).
-- PMM frames are below 8 MB, inside the identity map, so the address the kernel writes through is the bus address handed to the card. The high halves (`RDBAH`, `TDBAH`, descriptor bits 63:32) are 0.
+- The ring and buffer frames come from `pmm_alloc_page_low()`, below 8 MB, inside the identity map, so the address the kernel writes through is the bus address handed to the card. The high halves (`RDBAH`, `TDBAH`, descriptor bits 63:32) are 0.
 - `RCTL = EN | BAM | SECRC`, buffer size 2048, no promiscuous mode. `RDH = 0`, `RDT = 15`: the card owns every descriptor but one.
 - `TCTL = EN | PSP | CT 0x10 | COLD 0x40`, `TIPG = 0x0060200A`. Every TX descriptor points at the single TX buffer.
 - Descriptors are read and written as four 32-bit words at fixed offsets. No struct is laid over hardware memory.
@@ -144,7 +144,7 @@ The driver keeps 11 PMM pages (44 KB) from boot on: two descriptor rings, 8 page
 
 ## Kernel mappings above 8 MB
 
-The e1000 register window is the first kernel mapping outside the identity map. `vmm_create_directory()` copies the kernel PDEs present when a process directory is made, so a mapping made at boot, before the first `exec()`, reaches every process. A kernel mapping made later would reach only processes created after it, and would need its PDE pushed into every live directory. No driver makes such a mapping today, so this is documented, not solved.
+The e1000 register window is mapped with `vmm_map_mmio()` into the kernel's device window (`0xE4000000`–`0xE8000000`, docs/memory.md "Address space"). Since 0.27 the page tables of that window are made in `vmm_init()` and shared by every page directory, so a device mapping made at any time reaches every process. Before 0.27 the window was mapped at its physical address and only a mapping made before the first `exec()` reached every process.
 
 ## Limits
 

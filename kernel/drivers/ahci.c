@@ -81,7 +81,7 @@ static uint8_t           g_fis[256]     __attribute__((aligned(256)));
 static ahci_cmd_table_t  g_table        __attribute__((aligned(128)));
 static uint8_t           g_bounce[512]  __attribute__((aligned(16)));
 
-static uint32_t g_abar = 0;          /* physical = virtual until ahci_vmm_ready() */
+static uint32_t g_abar = 0;          /* physical until ahci_vmm_ready(), then its address in the device window */
 static int      g_port = -1;
 static int      g_ready = 0;
 static uint32_t g_sectors = 0;
@@ -274,16 +274,17 @@ int ahci_init(void) {
 }
 
 int ahci_vmm_ready(void) {
-    if (!g_ready) return 0;
-    /* ports 0-31 end at 0x100 + 32 * 0x80 = 0x1100: two pages */
-    uint32_t first = g_abar & ~0xFFFu;
-    for (uint32_t off = 0; off < 0x2000; off += 0x1000) {
-        if (vmm_map_page(first + off, first + off, VMM_KERNEL | VMM_PCD | VMM_PWT) != 0) {
-            log_s("[AHCI] cannot map the registers: driver off\n");
-            g_ready = 0;
-            return -1;
-        }
+    static int mapped = 0;
+    if (!g_ready || mapped) return 0;
+    mapped = 1;
+    /* ports 0-31 end at 0x100 + 32 * 0x80 = 0x1100 */
+    void *v = vmm_map_mmio(g_abar, 0x1100);
+    if (!v) {
+        log_s("[AHCI] cannot map the registers: driver off\n");
+        g_ready = 0;
+        return -1;
     }
+    g_abar = (uint32_t)v;
     return 0;
 }
 

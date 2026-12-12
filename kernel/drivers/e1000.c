@@ -211,10 +211,10 @@ static void e1000_release(void) {
     if (g_tx_buf)  { pmm_free_page(g_tx_buf);  g_tx_buf = 0; }
     if (g_rx_ring) { pmm_free_page(g_rx_ring); g_rx_ring = 0; }
     if (g_tx_ring) { pmm_free_page(g_tx_ring); g_tx_ring = 0; }
-    /* The page table holding these PTEs stays: it belongs to the static
-       kernel pool, and the PDE is already in the kernel directory. */
+    /* The registers stay in the device window (vmm_map_mmio() never takes
+       a mapping back); unmapping the pages makes a stray access fault. */
     for (uint32_t off = 0; off < g_mmio_mapped; off += PAGE_SIZE)
-        vmm_unmap_page(g_mmio_phys + off);
+        vmm_unmap_page(((uint32_t)g_mmio & ~0xFFFu) + off);
     g_mmio_mapped = 0;
     g_mmio = 0;
     g_ready = 0;
@@ -263,15 +263,15 @@ static int read_mac(void) {
 }
 
 static int setup_rings(void) {
-    g_rx_ring = pmm_alloc_page();
-    g_tx_ring = pmm_alloc_page();
-    g_tx_buf  = pmm_alloc_page();
+    g_rx_ring = pmm_alloc_page_low();
+    g_tx_ring = pmm_alloc_page_low();
+    g_tx_buf  = pmm_alloc_page_low();
     if (!g_rx_ring || !g_tx_ring || !g_tx_buf) return 0;
     for (uint32_t i = 0; i < RX_PAGES; i++) {
-        g_rx_buf[i] = pmm_alloc_page();
+        g_rx_buf[i] = pmm_alloc_page_low();
         if (!g_rx_buf[i]) return 0;
     }
-    /* PMM frames are below 8 MB, inside the identity map: the address the
+    /* pmm_alloc_page_low() frames are below 8 MB, inside the identity map: the address the
        kernel writes through is the bus address the card uses. One page per
        ring keeps each ring 16-byte aligned (the card needs that) and
        inside a single page. */
@@ -349,12 +349,10 @@ int e1000_init(void) {
     /* Uncached (PCD|PWT): a cached register read would return a stale value
        and a write could sit in the cache. Kernel only, no VMM_USER. */
     g_mmio_phys = base;
-    for (uint32_t off = 0; off < MMIO_SIZE; off += PAGE_SIZE) {
-        if (vmm_map_page(base + off, base + off, VMM_KERNEL | VMM_PCD | VMM_PWT) != 0)
-            return init_fail(MSG_NET_ERR_MAP);
-        g_mmio_mapped = off + PAGE_SIZE;
-    }
-    g_mmio = (volatile uint32_t *)base;
+    g_mmio = (volatile uint32_t *)vmm_map_mmio(base, MMIO_SIZE);
+    if (!g_mmio)
+        return init_fail(MSG_NET_ERR_MAP);
+    g_mmio_mapped = MMIO_SIZE;
 
     /* Reset. Interrupts masked before and after (the reset re-enables
        nothing, but a stale cause must not stay latched). */

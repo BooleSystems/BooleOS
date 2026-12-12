@@ -185,9 +185,9 @@ package manager phase was deliberately decided against — don't add one.
   companion).
 - **`process_exit()` frees the whole address space immediately; no zombie,
   no reaper (23-B).** `vmm_destroy_directory()` loads the kernel directory
-  first if the dying process is running on the one being freed (same 0–8 MB
-  identity map, so its kernel code and static per-slot kernel stack stay
-  mapped), then frees user page references, PTs with `VMM_USER` at PDE ≥ 2,
+  first if the dying process is running on the one being freed (same kernel
+  half, so its kernel code and static per-slot kernel stack stay mapped),
+  then frees user page references, PTs with `VMM_USER` at PDE ≥ 2,
   and the PD, all in one interrupt-off section with `PROCESS_UNUSED`. Never
   free a PDE 0/1 table or one without `VMM_USER` (kernel). `sys_kill()` of
   one's own pid must not return to user mode. `pmm_free_page()` of a page
@@ -270,9 +270,11 @@ package manager phase was deliberately decided against — don't add one.
   file**, so it works when FAT16/VFS/heap are broken; unavailable (defaults,
   no writes) if the boot sector's `reserved_sectors` < 2. See
   `docs/safemode.md`.
-- **PMM manages only 0–8 MB (`PMM_LIMIT_ADDR`)** because the kernel touches
-  frames by physical address and only 0–8 MB is identity-mapped; a mitigation,
-  not the fix (Phase 27). See `docs/memory.md`.
+- **Kernel direct map instead of identity-mapped frames (0.27):** the kernel
+  reaches every frame at `phys_to_virt()` (0xC0000000 + physical, 4 MB pages),
+  the heap has its own 64 MB virtual range at 0xE0000000, devices are mapped at
+  0xE4000000, and the PMM manages RAM up to 512 MB. All kernel page tables are
+  made in `vmm_init()` so every directory shares them. See `docs/memory.md`.
 - **HAL (`kernel/hal.h`) is a forwarding layer, not a rewrite**: the
   interface is arch-neutral, `hal.c` just calls the existing drivers; the
   exception handler (`idt.c`) and driver bring-up deliberately bypass it.
@@ -290,27 +292,6 @@ package manager phase was deliberately decided against — don't add one.
 
 ## Known technical debt
 
-- **The heap is virt == phys inside the process page pool (Phase 27 since 0.25.0; prerequisite of the DOOM port, Phase 34).** The
-  kernel heap (4–8 MB virtual) is the identity-mapped range that the PMM also
-  hands to processes; `heap_expand()` takes the exact physical page at
-  `heap_end` and `heap_init()` pre-grows to 256 KB, but the heap cannot grow
-  after processes exist. An `exec()` of a program bigger than what is free in
-  the heap fails ("out of memory to load the program file"). Found when the
-  first `exec()` from FAT16 grew the heap with the lowest free page and
-  repointed the identity view of a process's page directory.
-- **The kernel writes to physical pages through the 0–8 MB identity map
-  without checking (pre-existing, real; Phase 27).** The PMM can hand out
-  frames above 8 MB while only 0–8 MB is identity-mapped, yet `elf.c:54`
-  (`memzero8((uint8_t *)phys, ...)`) and `vmm_cow_break()` (the copy-on-write
-  copy via `old_phys`/`new_phys`) access a frame by its physical
-  address with no range check; only the page-table allocations are guarded
-  (`vmm.c:126`, `:146`). Once the low region is used up that is a kernel page
-  fault. **Mitigation (18-A):** the PMM ceiling is 8 MB (`PMM_LIMIT_ADDR`), so
-  exhaustion is now a failed allocation, at the cost of ~4 MB of free pages
-  (1024 at boot; since 23-B `process_exit()` leaks nothing). Real fix: stop touching frames by physical
-  address (a temporary-mapping mechanism, or a kernel direct map at a high
-  address) and then lift the cap. The widening is not trivial: user code lives
-  at 16 MB and `vmm_map_user_page()` rejects `virt < 0x800000`.
 - **`edit` with no file name cannot save.** `user/edit.c` only calls
   `load_file()` when a name was given, so `file_fd` stays -1 and Ctrl+S takes
   its `else` branch, reporting the misleading "saved (no disk)" — a message

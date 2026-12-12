@@ -94,8 +94,8 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
             if (!phys)
                 return -1;
 
-            /* Zero the physical page (identity-mapped, <8MB) */
-            memzero8((uint8_t *)phys, PAGE_SIZE);
+            /* Zero the frame through the direct map */
+            memzero8((uint8_t *)phys_to_virt(phys), PAGE_SIZE);
             if (vmm_map_user_page(cr3, va, phys) != 0) {
                 pmm_free_page(phys);
                 return -1;
@@ -104,7 +104,7 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
 
         /* Copy file data into mapped virtual pages.
          * Since we're still in the kernel with the process CR3 not yet active,
-         * we write through the identity-mapped physical addresses.
+         * we write through the direct map (phys_to_virt()).
          * Walk page by page to resolve vaddr → phys via the page directory. */
         const uint8_t *src = base + ph->p_offset;
         uint32_t       copied = 0;
@@ -117,7 +117,7 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
             if (chunk > filesz - copied)
                 chunk = filesz - copied;
 
-            memcpy8((uint8_t *)phys + pg_off, src + copied, chunk);
+            memcpy8((uint8_t *)phys_to_virt(phys) + pg_off, src + copied, chunk);
             copied += chunk;
         }
     }

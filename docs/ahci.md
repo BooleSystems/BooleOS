@@ -58,9 +58,11 @@ IDE wins when both exist, so a machine that booted before keeps its disk.
 - **Before and after paging.** The ABAR sits near 4 GB. Before `vmm_init()`
   paging is off and the physical address is used directly. Right after
   `vmm_init()` (in `kmain`, and in Safe Mode's own initialisation) `block_vmm_ready()`
-  maps the two pages of registers uncached into the kernel directory; it has to
-  be before the first `exec()` because process directories copy the kernel's
-  page-directory entries at creation (the same rule as the e1000, docs/network.md).
+  maps the two pages of registers uncached into the kernel's device window with
+  `vmm_map_mmio()` and the driver switches to that virtual address. The device
+  window's page tables exist from `vmm_init()` on and are shared by every
+  directory (docs/memory.md, "Address space"), so the mapping reaches every
+  process whenever it is made.
 - Reads and writes at or past the end of the disk fail without touching the
   controller.
 

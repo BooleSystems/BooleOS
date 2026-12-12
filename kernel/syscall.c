@@ -48,8 +48,8 @@ static int slot_of(process_t *p) {
     return -1;
 }
 
-/* Resolves a byte in cur's virtual address space to its identity-mapped
-   physical address — but ONLY if that byte's page is both mapped and
+/* Resolves a byte in cur's virtual address space to a kernel pointer to it
+   (through the direct map, phys_to_virt()) — but ONLY if that byte's page is both mapped and
    user-accessible (VMM_USER) in cur's OWN directory, via
    vmm_get_user_phys_from_dir(). This is deliberately stricter than the
    plain vmm_get_phys_from_dir(): every process's directory clones the
@@ -66,11 +66,11 @@ static int slot_of(process_t *p) {
 static char *user_kptr(process_t *cur, uint32_t uaddr) {
     uint32_t phys = vmm_get_user_phys_from_dir(cur->cr3, uaddr);
     if (!phys) return (char *)0;
-    return (char *)((phys & ~0xFFFu) | (uaddr & 0xFFFu));
+    return (char *)phys_to_virt((phys & ~0xFFFu) | (uaddr & 0xFFFu));
 }
 
 /* user_kptr() for a byte the kernel is about to WRITE. The kernel writes
-   through the identity-mapped physical address, not through the process's
+   through the direct map, not through the process's
    page tables, so a read-only copy-on-write PTE would not stop it: it would
    write straight into a frame still shared with another process. Breaking
    the copy-on-write first gives this process its own frame (or takes the

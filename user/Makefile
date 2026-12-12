@@ -3,6 +3,7 @@
 
 CC     = i686-elf-gcc
 LD     = i686-elf-ld
+OBJCOPY = i686-elf-objcopy
 BUILD  = ../build/user
 
 CFLAGS = -m32 \
@@ -25,7 +26,7 @@ LIBSTDIO = $(BUILD)/lib/nosstdio.o
 
 .PHONY: all clean
 
-all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(LIBSTDIO)
+all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/bigprog.elf $(LIBSTDIO)
 
 $(LIBNOS): lib/booleos.c lib/booleos.h
 	@mkdir -p $(BUILD)/lib
@@ -62,6 +63,20 @@ $(BUILD)/inputmon.elf: inputmon.c link.ld lib/messages.h ../kernel/input_event.h
 $(BUILD)/forktest.elf: forktest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ forktest.c $(LIBNOS)
+
+# bigprog (Phase 27): a large program for the bigprog test case, NOT put in
+# the ramfs. Its 1 MB of initialized data comes from tools/gen_bigprog_data.py;
+# objcopy names the symbols after the input file, so it runs inside $(BUILD).
+$(BUILD)/bigprog_data.o: ../tools/gen_bigprog_data.py
+	@mkdir -p $(BUILD)
+	python3 ../tools/gen_bigprog_data.py $(BUILD)/bigprog_data.bin
+	cd $(BUILD) && $(OBJCOPY) -I binary -O elf32-i386 -B i386 \
+	    --rename-section .data=.data.bigprog,alloc,load,data,contents \
+	    bigprog_data.bin bigprog_data.o
+
+$(BUILD)/bigprog.elf: bigprog.c link.ld $(BUILD)/bigprog_data.o $(LIBNOS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -T link.ld -o $@ bigprog.c $(BUILD)/bigprog_data.o $(LIBNOS)
 
 $(BUILD)/selftest.elf: selftest.c link.ld $(LIBNOS) $(LIBSTDIO)
 	@mkdir -p $(BUILD)

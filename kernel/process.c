@@ -237,7 +237,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
         return 0;
     }
 
-    uint32_t *parent_pd = (uint32_t *)parent->cr3;
+    uint32_t *parent_pd = (uint32_t *)phys_to_virt(parent->cr3);
     uint32_t cur_cr3;
     __asm__ volatile ("mov %%cr3, %0" : "=r"(cur_cr3));
     int failed = 0;
@@ -248,7 +248,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
         /* A kernel PDE (MMIO mapped at boot): the child already has it from
            vmm_create_directory(), and its frames are not PMM pages. */
         if (!(parent_pd[di] & VMM_USER)) continue;
-        uint32_t *parent_pt = (uint32_t *)(parent_pd[di] & 0xFFFFF000);
+        uint32_t *parent_pt = (uint32_t *)phys_to_virt(parent_pd[di] & 0xFFFFF000);
 
         for (uint32_t ti = 0; ti < 1024; ti++) {
             uint32_t pte = parent_pt[ti];

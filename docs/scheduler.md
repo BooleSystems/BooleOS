@@ -79,7 +79,7 @@ window was closed in the Safe Mode `read_key()`s, the keyboard read (then `keybo
 
 ## Exit and the CR3 in use (Phase 23-B)
 
-- A process that exits itself runs `process_exit()` on its own directory. `vmm_destroy_directory()` loads the kernel directory before freeing it, inside the same interrupt-off section that marks the slot `PROCESS_UNUSED`. The kernel directory maps the same 0–8 MB, so the exit path keeps running on the slot's static kernel stack until `scheduler_yield()`.
+- A process that exits itself runs `process_exit()` on its own directory. `vmm_destroy_directory()` loads the kernel directory before freeing it, inside the same interrupt-off section that marks the slot `PROCESS_UNUSED`. The kernel directory maps the same kernel half (docs/memory.md, "Address space"), so the exit path keeps running on the slot's static kernel stack until `scheduler_yield()`.
 - From `PROCESS_UNUSED` on, `timer_callback()` no longer preempts it and `scheduler_run_once()` never picks it, so it never resumes. `switch_back_to_scheduler()` loads the kernel directory anyway.
 - `sys_kill()` of the caller's own pid now ends like `sys_exit()` (`scheduler_yield()`, never returns). Returning to user mode would land in an address space that no longer exists.
 - No zombie state: `PROCESS_ZOMBIE` is only a name in `process_state_name()`, and `sys_wait()` only waits for the slot to stop being in use.
