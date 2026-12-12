@@ -22,6 +22,29 @@ def read(*p):
         return f.read()
 
 
+def git(*args):
+    """Output of a git command, or None when git or the checkout is missing
+    (the CI container checks out through the API: no git, no .git)."""
+    if not os.path.isdir(os.path.join(ROOT, ".git")) and not os.path.isfile(os.path.join(ROOT, ".git")):
+        return None
+    try:
+        r = subprocess.run(["git", "-C", ROOT] + list(args), stdout=subprocess.PIPE, universal_newlines=True)
+    except OSError:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def tracked_files():
+    out = git("ls-files")
+    if out is not None:
+        return out.split()
+    found = []
+    for d, dirs, files in os.walk(ROOT):
+        dirs[:] = [x for x in dirs if x not in (".git", "build", "build-test", ".claude")]
+        found += [os.path.relpath(os.path.join(d, f), ROOT) for f in files]
+    return found
+
+
 def macro(text, name):
     m = re.search(r'#define %s\s+"([^"]*)"' % name, text)
     return m.group(1) if m else None
@@ -100,7 +123,7 @@ def run(ctx):
                     bad.append("%s: accented text (Portuguese?): %s" % (os.path.relpath(f, ROOT), hit[0][:60]))
 
     # every source file names its license
-    out = subprocess.run(["git", "-C", ROOT, "ls-files"], stdout=subprocess.PIPE, universal_newlines=True).stdout.split()
+    out = tracked_files()
     for f in out:
         base = os.path.basename(f)
         if f.startswith("tools/prev/") or f.startswith("LICENSES/"):
@@ -114,9 +137,10 @@ def run(ctx):
             bad.append("%s is missing" % f)
 
     # the tree is a clean checkout
-    out = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--untracked-files=no"],
-                         stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
-    if out and not os.environ.get("BOOLEOS_TEST_DIRTY_OK"):
+    out = git("status", "--porcelain", "--untracked-files=no")
+    if out is None:
+        ctx.note("no git checkout here (CI container): the clean-tree check is skipped")
+    elif out.strip() and not os.environ.get("BOOLEOS_TEST_DIRTY_OK"):
         bad.append("working tree has uncommitted changes")
 
     ctx.note("version %s, %d check group(s), %d problem(s)" % (ver, 9, len(bad)))
