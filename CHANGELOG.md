@@ -24,6 +24,10 @@ at the time.
 
 ## [Unreleased]
 
+### Changed
+- `kernel/version.h` is `0.25.0-nightly`.
+- `tools/prev/` now holds the v0.24.0 snapshot (kernel + ramfs built from the `v0.24.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.24.0.
+
 ## [0.24.0] - 2026-12-12 - Phase 24: e1000 network driver and ping
 
 ### Added
