@@ -24,9 +24,24 @@ at the time.
 
 ## [Unreleased]
 
+### Added
+- Selftest 44, "a fault in a program ends only that program", and 45, "two processes writing files at once do not mix them up" (45 tests).
+- `portable_build` also checks every kernel C file for x86-64 with the R8 warnings as errors (`-fsyntax-only`, x86 arch headers; there is no `arch/x86_64` yet).
+- Test case `kbd_early`: stops the CPU before the PIC reset with QEMU's gdb stub (a small client in `tools/test/qemu_driver.py`, no gdb needed), puts a key's byte in the PS/2 controller and checks that the keyboard still works (docs/testing.md).
+- `include/arch/page.h` (`ARCH_PAGE_SIZE`, 4096 on x86) and the barrier helpers `cpu_wmb()`, `cpu_rmb()` and `cpu_mb()` in `include/arch/cpu.h`.
+
 ### Changed
 - `kernel/version.h` is `0.30.0-nightly`.
 - `tools/prev/` holds the v0.29.0 snapshot (kernel and ramfs built from the `v0.29.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.29.0.
+- **A crash in a program no longer stops the machine** (Phase 30): a divide error, bad address, protection fault or any other exception raised in ring 3 ends only that program. Its files are closed, its children reaped, whoever waits for it is woken, and the serial log and the screen get `[FAULT] stopped NAME (pid N): <exception> at 0x..., address 0x...`. The boot shell is the exception: nothing would restart it, so a fault there still takes the crash pipeline into Safe Mode, which is what the shell's `crash` command tests. An NMI, a double fault or a machine check still stops the machine wherever it happens.
+- **FAT16 does one operation at a time** (Phase 30): every public FAT16 call takes one lock for the whole operation, not only per sector, so two programs writing files at once can no longer both pick the same free cluster or directory slot. The lock sleeps instead of spinning, is recursive, and is released if its owner dies holding it; before the scheduler runs (boot, Safe Mode) it is not taken.
+- **Machine assumptions in the kernel** (docs/compatibility.md R8): the page size comes from `PAGE_SIZE` everywhere instead of `0x1000`/`0xFFF`; the AHCI, xHCI and e1000 drivers put a write barrier before ringing the device and a read barrier after reading what it wrote; the syscall handlers keep user addresses as `uaddr_t` (pointer-sized) and MMIO addresses as `uintptr_t`; `arch_enter_user()` takes `uintptr_t`. The places where a driver relies on i686's 1:1 map of low memory say so in a comment.
+- The ramfs reads its entry count byte by byte, and keeps no ramfs if the image is not 4-byte aligned or its table runs past the end. `ramfs_count()` and `ramfs_entry()` replace reading the table through `ramfs_base` from outside `ramfs.c`.
+
+### Fixed
+- **A key pressed while the kernel boots no longer kills the keyboard** (found on the site's "Try BooleOS" page): Enter to leave the GRUB menu, released while the kernel set up its interrupts, left its byte in the PS/2 controller and the PIC reset lost its IRQ1, so the keyboard stayed silent until a reboot on v86 and real PCs. `keyboard_init()` now drops such bytes (the boot screen says how many, on a `[KB]` line) and the IRQ1 handler ignores an interrupt with nothing to read.
+- `kmalloc()` rounded sizes with `& ~3U`, which is only 32 bits wide: on a 64-bit build it would have cut every size down. Sizes are rounded to the pointer size now (4 bytes on i686, so nothing changes here).
+- The FAT16 race documented since 0.22 (two processes writing the same directory sector) is closed by the lock above.
 
 ## [0.29.0] - 2026-12-12 - Phase 29: Syscall compatibility
 
