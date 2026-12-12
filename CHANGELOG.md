@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.29.0-nightly`.
+- `tools/prev/` holds the v0.28.0 snapshot (kernel and ramfs built from the `v0.28.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.28.0.
+
 ## [0.28.0] - 2026-12-12 - Phase 28: Framebuffer and the Raster GUI
 
 BooleOS boots into a graphical launcher by default. The console draws on the framebuffer with BooleOS's own font, Raster shows the programs as tiles you open with the keyboard or the mouse, and the Windows key opens Raster from anywhere. Programs now carry the ABI version they were built for, and the source follows rules that keep it portable to the architectures planned after 1.0.

@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.28.0"
+#define BOOLEOS_VERSION      "0.29.0-nightly"
 #define BOOLEOS_PHASE        "28"
 #define BOOLEOS_PHASE_DESC   "Framebuffer and the Raster GUI"
 
