@@ -24,6 +24,12 @@ ORDER = 3
 COST = 30   # seconds on CI, for run.py --shard
 
 
+def selftest_total():
+    """EXPECTED_TOTAL of the selftest case, so the two never disagree."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "selftest.py")) as f:
+        return int(re.search(r"^EXPECTED_TOTAL = (\d+)", f.read(), re.M).group(1))
+
+
 def run(ctx):
     keep = os.path.join(TEST_DIR, ctx.name, "persist.img")
     os.makedirs(os.path.dirname(keep), exist_ok=True)
@@ -45,11 +51,12 @@ def run(ctx):
         start = vm.cursor
         vm.type_line("run selftest")
         mm = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", 150)
-        if mm.group(1) != mm.group(2) or int(mm.group(2)) != 42:
+        if mm.group(1) != mm.group(2) or int(mm.group(2)) != selftest_total():
             raise TestFailure("selftest on AHCI: %s/%s" % (mm.group(1), mm.group(2)))
         if "[FAIL]" in vm.serial()[start:]:
             raise TestFailure("[FAIL] line during the selftest on AHCI")
-        ctx.note("selftest 43/43 on the AHCI disk, disk-full test included")
+        ctx.note("selftest %s/%s on the AHCI disk, disk-full test included"
+                 % (mm.group(1), mm.group(2)))
 
         vm.command("mkdir ahcidir")
         vm.command("touch ahci.txt")
