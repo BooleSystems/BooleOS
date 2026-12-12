@@ -24,6 +24,10 @@ at the time.
 
 ## [Unreleased]
 
+### Changed
+- `kernel/version.h` is `0.25.0-nightly`.
+- `tools/prev/` now holds the v0.24.1 snapshot (kernel + ramfs built from the `v0.24.1` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.24.1.
+
 ## [0.24.1] - 2026-12-12 - Patch: audit of 0.24.0, CLAUDE.md in English
 
 No kernel or userland behavior changed. This patch fixes documentation that 0.24.0 (and in two cases older releases) left out of date, and refreshes the previous-release snapshot.
