@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.24.2 - Phase 24: e1000 network driver and ping
+ BooleOS v0.25.0 - Phase 25: AHCI disk driver
 ```
 
 ## Overview
@@ -47,8 +47,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **22** | `unlink()`/`rmdir()`: `fat16_unlink()`/`fat16_rmdir()` mark the dirent `0xE5` and free the cluster chain in every FAT copy, dirent first so a crash never leaves a live entry on freed clusters; refuse a file open in any process, a non-empty directory, the root, `.`/`..`, and a directory that is any process's cwd; `SYS_UNLINK`/`SYS_RMDIR` (35/36), libnos `nos_unlink()`/`nos_rmdir()`; `sys_kill()` now closes the killed process's fds too; selftest expanded to 31 tests ([docs/filesystem.md](docs/filesystem.md)) | ✅ Done |
 | **23** | Process memory release: `process_exit()` now frees a process's page directory and page tables, not only its data pages. `vmm_destroy_directory()` loads the kernel directory first if the dying process runs on the one being freed, never touches the shared kernel tables behind PDE 0/1, and drops one reference per user page so pages still shared copy-on-write stay allocated; `fork()`/`exec()` failure paths free their half-built directory too; `sys_kill()` of the caller's own pid no longer returns to user mode; `pmm_free_page()` reports a double free on the serial port; selftest expanded to 34 tests ([docs/memory.md](docs/memory.md)) | ✅ Done |
 | **24** | Networking: an Intel e1000 driver (`kernel/drivers/e1000.c`: uncached MMIO mapping, 16-descriptor RX/TX rings, polling, every wait with a timeout) and a minimal IPv4 stack in `kernel/net/` (ARP cache and responder, IPv4 receive checks, ICMP echo) that runs from the idle loop without locks; the guest answers ping and can ping 10.0.2.2 (`SYS_PING`, shell `ping <a.b.c.d>`); headless QEMU test harness `make test` with 10 cases, Safe Mode and the previous-release GRUB entry included, and CI on `nightly`; idle-loop lost-wakeup and `timer_poll_delay_ms()` fixes ([docs/network.md](docs/network.md), [docs/testing.md](docs/testing.md)) | ✅ Done |
+| **25** | AHCI disk driver (`kernel/drivers/ahci.c`): a SATA disk behind an AHCI controller works as the boot disk, polling, static buffers, so Safe Mode and the boot config use it too; the HAL picks the IDE disk if there is one, else the AHCI disk; boots on QEMU `-machine q35`. Release gate `make test-stable` (the release zip itself: BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist), three branches `nightly` / `current` / `stable`, and a new license: GPL-3.0-or-later with a system call exception, LGPL-3.0-or-later for the libraries, MIT up to 0.24.2 ([docs/ahci.md](docs/ahci.md), [docs/testing.md](docs/testing.md), [LICENSE](LICENSE)) | ✅ Done |
 
-For planned Phases 25–34, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 26–34, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 

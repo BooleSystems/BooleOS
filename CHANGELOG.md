@@ -22,31 +22,27 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [0.25.0] - 2026-12-12 - Phase 25: AHCI disk driver
 
-### Changed
-- **Three branches instead of two.** `nightly` takes everything, tested or not. New `current` takes only commits that passed `make test` and had a green CI run on `nightly`, fast-forwarded to that exact commit. `main` is renamed `stable` (the default branch): released versions only, every tag and zip comes out of it, and it only receives merges from `current`. Nothing was deleted, and the release tags are unchanged. `CLAUDE.md` (branch strategy, the release checklist, the push rule, the Safe Mode fallback note), `docs/setup.md` and `SECURITY.md` follow.
-- CI runs `make test` on pushes to `nightly` and `current` and `make test-stable` on `stable` (`tools/ci_test.sh` takes `STAGE=stable`, installs `grub-efi-amd64-bin`, `ovmf`, `zip`, `unzip`; the job timeout is 60 minutes). The runs on `current` and `stable` confirm a promotion.
-- `CLAUDE.md`: a "Promotion gates" section (what `current` and `stable` each need), the release checklist asks for `make test-stable` and for publishing the zip it built, and a standing rule: before closing any version, read CLAUDE.md in full, do the whole checklist and verify it item by item against the files.
+BooleOS can now use a SATA disk behind an AHCI controller. The release also adds the checks that a `stable` release has to pass, a new license for the code from this version on, and a longer roadmap.
 
 ### Added
 - **AHCI (SATA) disk driver (Phase 25).** `kernel/drivers/ahci.c`: finds the controller by PCI class, starts the first SATA port, reads IDENTIFY (LBA48 and size), and does `READ DMA EXT`/`WRITE DMA EXT` one sector at a time, polling, with interrupts off for the length of one command, static buffers only (so it works in Safe Mode and before the PMM/heap/scheduler), and every wait bounded with a port reset on failure. The HAL picks the backend: `block_init()` uses the IDE disk if there is one and the AHCI disk otherwise; `block_vmm_ready()` maps the controller's registers after `vmm_init()` (in `kmain` and in Safe Mode's own init). The same kernel now boots on QEMU's `-machine q35`. Details in `docs/ahci.md`. New case `ahci_disk` (AHCI-only boot, the selftest 34/34 and a persistence check on it, IDE preferred when both exist, `-machine q35`) and `safemode` now walks Safe Mode on an AHCI-only machine too.
 - **Release gate for `stable`: `make test-stable`.** It builds the release zip with the new `tools/make_release.sh` (ISO, blank disk, `README.txt` from `tools/release_readme.txt`) and runs every `make test` case against the zip's own ISO and disk (`BOOLEOS_TEST_ISO`, `TEST_DISK`), so Safe Mode, the previous-release GRUB entry, the selftest and the network cases test the artifact that gets published. Four new cases, marked `STAGE = "stable"` and skipped by plain `make test`: `zip_artifact` (zip content, blank disk, BIOS and UEFI entries, README command), `zip_uefi` (the ISO boots under OVMF), `stability` (300 boots, any one without the disk fails) and `release_checklist` (version, CHANGELOG, banner, `SECURITY.md`, `PROGRESS.md`, syscall table, `tools/prev`, docs links, English text, clean tree).
 - `tools/verify_release.sh vX.Y.Z`: checks a published tag and Release (annotated tag on `stable`, not a draft, title and body format, zip content).
-
 - **New license from the 0.25.0 development builds on.** Kernel, tools and user programs: GPL-3.0-or-later with a system call exception (a program that only uses the syscalls is not covered by the GPL, like the Linux syscall note). `user/lib/` (the libraries programs link against): LGPL-3.0-or-later. `sdk/` (the new-program template): MIT. Versions up to and including 0.24.2 were published under MIT and stay MIT. New files: `COPYING` (GPLv3), `COPYING.LESSER` (LGPLv3), `LICENSES/MIT.txt`, `LICENSES/LicenseRef-BooleOS-syscall-exception.txt`; `LICENSE` is now the overview. Every source file got an `SPDX-License-Identifier:` line (119 files); `README.md`, `CONTRIBUTING.md`, `docs/quickstart.md`, the release `README.txt` template and `CLAUDE.md` (new "License" section) follow, and `release_checklist` fails a source file without the line.
-
-### Changed
 - `Vm(ahci=True)` in the test driver puts the disk behind an ICH9 AHCI controller (`ahci="both"`: IDE plus a second AHCI disk).
 
+### Changed
+- **Three branches instead of two.** `nightly` takes everything, tested or not. New `current` takes only commits that passed `make test` and had a green CI run on `nightly`, fast-forwarded to that exact commit. `main` is renamed `stable` (the default branch): released versions only, every tag and zip comes out of it, and it only receives merges from `current`. Nothing was deleted, and the release tags are unchanged. `CLAUDE.md` (branch strategy, the release checklist, the push rule, the Safe Mode fallback note), `docs/setup.md` and `SECURITY.md` follow.
+- CI runs `make test` on pushes to `nightly` and `current` and `make test-stable` on `stable` (`tools/ci_test.sh` takes `STAGE=stable`, installs `grub-efi-amd64-bin`, `ovmf`, `zip`, `unzip`; the job timeout is 60 minutes). The runs on `current` and `stable` confirm a promotion.
+- `CLAUDE.md`: a "Promotion gates" section (what `current` and `stable` each need), the release checklist asks for `make test-stable` and for publishing the zip it built, and a standing rule: before closing any version, read CLAUDE.md in full, do the whole checklist and verify it item by item against the files.
 - **ROADMAP.md: new Phase 27, heap and identity-map redesign + architecture separation (`arch/x86`).** The old Phases 27 to 31 are now 28 to 31 and 34 (GUI, syscall compatibility, audit fixes, polish, DOOM); the references in `README.md`, `PROGRESS.md`, `SECURITY.md`, `docs/` and the source comments follow, older CHANGELOG entries are left as they were. Phase 29 (syscall compatibility) gets an item to make the syscall ABI independent of the architecture before it is frozen, and a short "After 1.0" section lays out the ports (x86-64, ARM, LoongArch, RISC-V), the minimal x86-64 boot test near the end of 0.x and the frozen 32-bit LTS. Phase 25 in the roadmap no longer says `-machine q35` is required (see `docs/ahci.md`). Also in the roadmap: Phase 29 gets a binary-compatibility test (the compiled programs of each release run on every change in CI); new Phase 32 (FAT32, FAT16 keeps working, plus an installer that puts the system on a disk and boots from it) and new Phase 33 (the test suite on Bochs and VirtualBox, headless, besides QEMU), both before the DOOM port, which is now Phase 34.
+- `tools/prev/` holds the v0.24.2 snapshot (kernel and ramfs built from the `v0.24.2` tag in a clean worktree), so the "previous release" GRUB entry of this version is v0.24.2.
+- `kernel/version.h` is `0.25.0`, phase 25.
 
 ### Fixed
 - `boot/linker.ld` still had Portuguese comments after 0.24.1 (found by `release_checklist` run on the `v0.24.2` tree); translated, and the header now says `i686-elf` instead of `x86_64-elf`.
-
-### Changed
-- `kernel/version.h` is `0.25.0-nightly`.
-- `tools/prev/` now holds the v0.24.2 snapshot (kernel + ramfs built from the `v0.24.2` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.24.2.
 
 ## [0.24.2] - 2026-12-12 - Patch: known bugs of 0.24.0 fixed
 

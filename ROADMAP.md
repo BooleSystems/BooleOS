@@ -2,7 +2,7 @@
 
 The table below is the granular phase table: one row per phase AND per
 sub-phase, for both completed work (Phases 0–24, detailed in `README.md`,
-`CHANGELOG.md` and `docs/`) and planned work (Phases 25–34, ending at the
+`CHANGELOG.md` and `docs/`) and planned work (Phases 26–34, ending at the
 v1.0.0 milestone, detailed in the section further down). Planned
 sub-phases become completed rows as they land.
 
@@ -57,7 +57,7 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **24-A** | Raw driver: BAR mapping, RX/TX rings, one Ethernet frame | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
 | **24-B** | ARP | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
 | **24-C** | IP + ICMP (answer ping) | ✅ Done | CHANGELOG `[0.24.0]`, `docs/network.md` |
-| **25** | AHCI driver | 🔜 Planned | below |
+| **25** | AHCI driver | ✅ Done | CHANGELOG `[0.25.0]`, `docs/ahci.md` |
 | **26** | USB HID via xHCI | 🔜 Planned | below |
 | **26-A** | Enumerate the xHCI controller | 🔜 Planned | below |
 | **26-B** | Port reset | 🔜 Planned | below |
@@ -139,12 +139,9 @@ Done; see the table above, CHANGELOG `[0.24.0]` and `docs/network.md`. 24-A is t
 - Turning on the e1000 IRQ would cut the receive latency below one tick; it needs an IRQ-to-network hand-off that does not exist yet.
 - A kernel mapping made after the first process exists reaches no live process directory (`docs/memory.md`). Every driver maps at boot today.
 
-### Phase 25 — AHCI driver (modern SATA)
+### Phase 25 — AHCI driver (modern SATA) (closed in 0.25.0)
 
-- **Goal:** disk access on a real SATA controller via AHCI, not just the legacy emulated IDE.
-- **Approach:** QEMU's default machine has no AHCI controller of its own, but an `ich9-ahci` device can be added to it (and `-machine q35` has one built in, where a plain `-drive if=ide` disk lands on it). Done that way the default machine stays `pc` and the selftest's Intel 440FX check keeps passing; the same kernel also boots on q35 (that check fails there by design). The HAL picks the IDE disk if there is one and the AHCI disk otherwise. AHCI uses memory-mapped registers (BAR5) with a "command list" + "FIS" structure, quite different from the current ATA PIO interface. The VFS interface (`vfs_read`/`vfs_write`) shouldn't need to change — only the driver underneath it.
-- **Main risk / note:** switching QEMU machine type also changes which PCI devices get enumerated (different chipset = different IDs) — this is expected, not a bug, but can be confusing if tested without knowing this in advance.
-- **Depends on:** Phase 11 (PCI). Recommended after Phase 24 (networking), since networking doesn't require a chipset switch — this isolates the environment change to a single phase.
+Done; see the table above, CHANGELOG `[0.25.0]` and `docs/ahci.md`. A polling driver for one SATA port (LBA48 DMA, one sector per command, static buffers), chosen by the HAL when there is no IDE disk. QEMU's default `pc` machine stays, with an `ich9-ahci` controller added, so the selftest's 440FX check still holds; the same kernel also boots on `-machine q35`. Not done on purpose: NCQ, interrupts, hot-plug, a write-cache flush, more than one disk.
 
 ### Phase 26 — USB HID via the xHCI controller
 

@@ -13,13 +13,11 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.24.2** (`kernel/version.h`), a PATCH that fixed the
-known bugs left open by 0.24.0 (ATA probe flake, kill-inside-ATA, heap leak
-on kill, reserved child, `elf_load()` shared page; CHANGELOG `[0.24.2]`).
-0.24.1 was a documentation-only patch. Last closed phase:
-**Phase 24** (e1000 driver, ARP, IPv4, ICMP echo, `ping`), released as
-`0.24.0`, tagged `v0.24.0`. Next: Phase 25 (AHCI). `nightly` carries
-`0.25.0-nightly` work from here on.
+Current version: **0.25.0** (`kernel/version.h`). Last closed phase:
+**Phase 25** (AHCI disk driver, the `make test-stable` release gate, the
+three-branch model, the GPL license), released as `0.25.0`, tagged `v0.25.0`.
+Next: Phase 26 (USB HID via xHCI). `nightly` carries `0.26.0-nightly` work
+from here on. 0.24.1 and 0.24.2 were patches (docs, then the known bugs).
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 LGPL-3.0-or-later for `user/lib/`, MIT for `sdk/`, from 0.25.0-nightly; releases
@@ -73,7 +71,11 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   (24-B), IPv4 + ICMP echo, `SYS_PING`, shell `ping` (24-C); headless QEMU
   harness `make test` and CI; idle-loop lost-wakeup fix — `0.24.0`.
 
-### Next: Phase 25 — AHCI driver
+- Phase 25 — AHCI disk driver (`kernel/drivers/ahci.c`, polling, static
+  buffers, HAL backend choice), release gate `make test-stable`, branches
+  nightly/current/stable, GPL license — `0.25.0`.
+
+### Next: Phase 26 — USB HID via xHCI
 
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
@@ -85,11 +87,12 @@ before the DOOM port (Phase 34).
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 25–34, v1.0.0 closes right after Phase 34, the DOOM port). A
+(Phases 26–34, v1.0.0 closes right after Phase 34, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
 
+- **The AHCI driver runs with interrupts off per command and polls (docs/ahci.md).** It is the HAL's second block backend (`block_init()`: IDE first, AHCI if no IDE disk). Static buffers and the controller's physical address before paging are what let Safe Mode and the boot config use it; `block_vmm_ready()` must follow every `vmm_init()` (kmain and Safe Mode's own init), before the first `exec()`. No NCQ, no IRQ, no write-cache flush.
 - **Three branches, code only moves up (since 0.24.2): `nightly` (everything,
   tested or not) -> `current` (only commits that passed `make test` and had a
   green CI run on `nightly`, fast-forwarded to that exact commit) -> `stable`
@@ -280,8 +283,9 @@ package manager phase was deliberately decided against — don't add one.
   verify/repair submenu (its own future sub-phase), no GUI-debug/Text-mode
   entries (Phase 28). `kmain` keeps its own copy of the module/boot-info PMM
   reservations that could use `boot_get_module()`/`boot_get_info_region()`.
-- **The selftest's Intel 440FX check (`8086:1237`) breaks by design in Phase 25**
-  (QEMU `-machine q35`): update the IDs then (noted in ROADMAP Phase 25).
+- **The selftest's Intel 440FX check (`8086:1237`) only holds on QEMU's `-machine pc`.**
+  Phase 25 kept `pc` and added the AHCI controller to it, so it passes; it fails
+  under `-machine q35` by design (docs/ahci.md).
 
 - **`exec_arg` (`kernel/syscall.c`) is one global shared by all
   processes**; `SYS_GETARG` can read an arg clobbered by another exec.
