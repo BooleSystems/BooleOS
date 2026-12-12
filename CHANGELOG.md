@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.26.0-nightly`.
+- `tools/prev/` holds the v0.25.0 snapshot (kernel and ramfs built from the `v0.25.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.25.0.
+
 ## [0.25.0] - 2026-12-12 - Phase 25: AHCI disk driver
 
 BooleOS can now use a SATA disk behind an AHCI controller. The release also adds the checks that a `stable` release has to pass, a new license for the code from this version on, and a longer roadmap.

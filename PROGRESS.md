@@ -77,6 +77,34 @@ restricted shell (`safemode`) and the GRUB previous-release entry
 
 ### Next: Phase 26 — USB HID via xHCI
 
+**Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
+keep going through the ROADMAP phase by phase, one version after another
+(0.26, 0.27, ... up to 1.0.0), with no input from the owner, and tell the owner
+when 1.0.0 is out. The 0.25.0 work ran on the owner's PC; from 0.26.0 on it runs
+in a cloud session. Per version: read CLAUDE.md in full, work on `nightly`,
+`make test` green, push, CI green, promote to `current` (fast-forward), close the
+version with the whole release checklist verified against the files, `make
+test-stable` green, merge to `stable`, CI green there, annotated tag, the zip
+that `make test-stable` built (`build-test/release/booleos-X.Y.Z.zip`) as the
+Release asset, `tools/verify_release.sh vX.Y.Z`, then `make snapshot` in the tag's
+tree, merge `stable` back into `nightly`/`current`, and bump `nightly`. No force
+push, no branch deleted. A design choice the roadmap leaves open (GUI look, the
+ABI freeze at 1.0): take the safest, most conservative option and write the choice
+and the reason in the repo.
+
+Things that cost time in 0.25.0, so they are not a surprise again:
+- `make test` is about 5 minutes, `make test-stable` about 10 locally, and the CI
+  run on `stable` (the gate) about 25. A change that touches only tests still has
+  to go nightly -> current -> stable before the tag, with each CI green.
+- Every new source file needs its `SPDX-License-Identifier:` line; the
+  `release_checklist` case fails the gate otherwise (and fails on Portuguese
+  accents, a `[Unreleased]` left in the CHANGELOG, a stale README banner, ...).
+- The CI container has no git checkout; code run by the gate must not need git.
+- Phase numbering moved: the roadmap now has 27 = heap + `arch/x86`, 28 = GUI,
+  29 = syscall compatibility (+ ABI independence, binary compatibility test),
+  30 = audit fixes, 31 = polish, 32 = FAT32 + installer, 33 = tests outside QEMU,
+  34 = DOOM, then 1.0.0. MINOR must equal the phase number being closed.
+
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
 GitHub Release with the zip (see the Definition of Done in CLAUDE.md).

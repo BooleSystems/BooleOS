@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.25.0"
+#define BOOLEOS_VERSION      "0.26.0-nightly"
 #define BOOLEOS_PHASE        "25"
 #define BOOLEOS_PHASE_DESC   "AHCI disk driver"
 
