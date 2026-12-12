@@ -140,17 +140,30 @@ def process_h_sizes():
             int(re.search(r"#define PROCESS_NAME_MAX (\d+)", text).group(1)))
 
 
-def make_disk_template():
-    """A pristine 32 MB FAT16 disk (tools/make_disk.sh), built once per run.
+DISK_KINDS = ("fat16", "fat32", "fat32-big")
+
+
+def make_disk_template(kind="fat16"):
+    """A pristine disk (tools/make_disk.sh), built once per run: 32 MB FAT16
+    by default; "fat32" (64 MB) and "fat32-big" (3 GB sparse) since Phase 32.
     Tests never touch the developer's build/ (nor its disk.img). TEST_DISK=<img> uses
-    that image as the template instead (it is copied, never written)."""
-    if os.environ.get("TEST_DISK"):
+    that image as the FAT16 template instead (it is copied, never written)."""
+    if kind not in DISK_KINDS:
+        raise ValueError("unknown disk kind %r" % kind)
+    if kind == "fat16" and os.environ.get("TEST_DISK"):
         return os.path.abspath(os.environ["TEST_DISK"])
     os.makedirs(TEST_DIR, exist_ok=True)
-    if not os.path.exists(DISK_TEMPLATE):
-        subprocess.run(["bash", os.path.join(ROOT, "tools", "make_disk.sh"), DISK_TEMPLATE],
+    path = DISK_TEMPLATE if kind == "fat16" else os.path.join(TEST_DIR, "disk-template-%s.img" % kind)
+    if not os.path.exists(path):
+        subprocess.run(["bash", os.path.join(ROOT, "tools", "make_disk.sh"), path, kind],
                        check=True, stdout=subprocess.DEVNULL)
-    return DISK_TEMPLATE
+    return path
+
+
+def copy_disk(src, dst):
+    """Copies a disk image keeping it sparse (the 3 GB FAT32 template is a few
+    MB on the host; shutil.copyfile would write all of it)."""
+    subprocess.run(["cp", "--sparse=always", src, dst], check=True)
 
 
 # The console device the USB keyboard and mouse of Vm(usb=True) are bound to:
@@ -160,7 +173,7 @@ USB = "vga0"
 
 class Vm:
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
-                 disk_files=(), mem="256M", gdb=False):
+                 disk_files=(), mem="256M", gdb=False, disk="fat16"):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -182,12 +195,14 @@ class Vm:
         gdb: start the CPU stopped, with QEMU's gdb stub on a socket of its
         own; gdb_stub() then gives a GdbStub to stop the kernel at a symbol
         (a case that needs the kernel frozen at an exact point of the boot).
-        Nothing runs until GdbStub.cont()."""
+        Nothing runs until GdbStub.cont().
+        disk: which template the disk is a copy of (DISK_KINDS, Phase 32)."""
         self.case = case
         self.usb = usb
         self.ahci = ahci
         self.mem = mem
         self.disk_files = list(disk_files)
+        self.disk_kind = disk
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -230,7 +245,7 @@ class Vm:
         return False
 
     def start(self, timeout=10):
-        shutil.copyfile(make_disk_template(), self.disk_path)
+        copy_disk(make_disk_template(self.disk_kind), self.disk_path)
         made = set()
         for host_path, name in self.disk_files:
             parts = name.split("/")

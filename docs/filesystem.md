@@ -1,4 +1,4 @@
-# ATA, FAT16, and VFS
+# ATA, FAT16, FAT32, and VFS
 
 ## Files: open/read/close (ramfs + FAT16)
 - `SYS_OPEN (11)`: copies the name from user space via `user_kptr`, allocates the first free slot in `fd_table[proc_slot][0..7]`, and calls `vfs_open` — which tries ramfs via `ramfs_find` and, if not found, FAT16 via `fat16_find`; returns `fd = 3 + idx`, or -1 if not found in either backend or no free slots
@@ -113,15 +113,75 @@ filled it.
 - Selftest 45 has two processes write six multi-cluster files each at the
   same time and reads every file back.
 
+## FAT32 (Phase 32-A)
+
+One driver, `kernel/fs/fat16.c`, mounts both FAT16 and FAT32. The file and
+its `fat16_*` API keep their old names; the ROADMAP first said "a FAT32
+implementation beside fat16.c", and one file was chosen instead so that a fix
+(the races of Phase 30, the rewrite bug of Phase 27) cannot land in one type
+and be forgotten in the other.
+
+- **Type.** Picked at mount from the number of data clusters, as the FAT
+  specification says: under 4085 is FAT12 (refused, too small to matter),
+  under 65525 FAT16, else FAT32. Not from the label or from which FAT size
+  field is set. `fat16_type()` returns 16 or 32; the boot line's tag is
+  `[FAT16]` or `[FAT32]`.
+- **FAT entries.** Every read and write of the FAT goes through `fat_get()`,
+  `fat_set()` and `fat_is_end()`. A FAT32 entry is 28 bits: the top 4 are
+  kept as they are on a write. A chain ends at the end-of-chain mark or the
+  bad-cluster mark (0xFFF7 / 0x0FFFFFF7 and up).
+- **First cluster.** A FAT32 directory entry keeps the high 16 bits of its
+  first cluster at offset 20 (`first_cluster_hi`, zero on FAT16). Only
+  `de_first()` and `de_set_first()` read and write the two halves.
+- **Root directory.** The rest of the file says "cluster 0" for the root on
+  both types. On FAT16 that is the fixed root region; on FAT32 the iterator
+  starts at `BPB_RootClus`, and the root grows like any directory when it is
+  full (a FAT16 root still answers `-NOS_ENOSPC`). A FAT32 entry that names
+  the root's own cluster reads as 0, and a `..` of a child of the root holds
+  0 on disk, as the specification says.
+- **The FAT in memory.** Still cached whole in the kernel heap, now up to
+  16 MB of FAT (`FAT_CACHE_MAX_BYTES`; a FAT32 volume with 4 KB clusters
+  reaches it at about 16 GB). A bigger volume is refused at mount with a
+  reason on the boot line, rather than taking the heap. A FAT32 volume whose
+  FATs are not mirrored (`BPB_ExtFlags` bit 7) is refused too: every write
+  here keeps all copies the same.
+- **Flushing.** One dirty bit per FAT sector; a flush writes only the
+  sectors that changed, to every FAT copy. Before Phase 32 every flush wrote
+  the whole FAT (128 sectors per copy on the 32 MB test disk), which would
+  have been thousands of sectors per write on FAT32. A sector's bit is
+  cleared, with interrupts off, before it is written, so a change made while
+  the write blocks marks it again.
+- **Free count.** Counted once at mount (an FSInfo hint written by another
+  system may be stale) and kept current by allocation and freeing, so the
+  room check of a write no longer scans the FAT. Allocation starts at a
+  next-free hint and wraps. On FAT32 the FSInfo sector's free count and hint
+  are rewritten after each flush when they changed, and only if its three
+  signatures are right.
+- **Block addresses.** The HAL still takes 32-bit LBAs, 2 TB with 512-byte
+  sectors. The FAT cache limit keeps volumes far below that, so 64-bit LBAs
+  wait for the day the FAT stops being cached whole.
+- **The boot config sector.** FSInfo is sector 1 on FAT32, where FAT16 disks
+  keep the boot config. On FAT32 the config moves to sector 2, only if that
+  sector is reserved, is neither FSInfo nor the backup boot sector (or the
+  one after it), and is all zero or already a config. A disk formatted with
+  boot code there gets no config store (no boot failure counter) rather than
+  losing the code. `bootcfg_lba()` says which sector is in use; Safe Mode's
+  disk screen shows it (docs/safemode.md).
+- **Disks.** `tools/make_disk.sh <img> fat32` makes a 64 MB FAT32 disk with
+  512-byte clusters, `fat32-big` a 3 GB sparse one with 4 KB clusters; the
+  harness has `Vm(disk="fat32")`. The `fat32` case runs the selftest on
+  FAT32 (disk-full test included), grows the root, checks the image with
+  `fsck.vfat -n` and mtools, and mounts the 3 GB volume.
+
 ## Relevant files
 
 ```
 kernel/
   drivers/ata.c/h     ATA PIO driver (LBA28, IRQ14/15-driven waits + exclusion gate)
-  fs/fat16.c/h        FAT16 read/write over ATA
+  fs/fat16.c/h        FAT16 and FAT32 read/write over the HAL's block device
   fs/vfs.c/h          ramfs + FAT16 dispatcher
 tools/
-  make_disk.sh        generates build/disk.img (FAT16, 32 MB) if it doesn't already exist
+  make_disk.sh        generates build/disk.img (FAT16, 32 MB) if it doesn't already exist; fat32 and fat32-big images on request
 ```
 
 ## Disk detection (`probe()`, 0.24.2)
