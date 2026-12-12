@@ -13,11 +13,12 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.27.0** (`kernel/version.h`). Last closed phase:
-**Phase 27** (kernel direct map, heap and MMIO ranges, programs up to 16 MB,
-x86 code in `arch/x86/`, selftest at 41 tests), released as `0.27.0`, tagged
-`v0.27.0`. Next: Phase 28 (framebuffer + simple GUI). `nightly` carries
-`0.28.0-nightly` work from here on.
+Current version: **0.28.0** (`kernel/version.h`). Last closed phase:
+**Phase 28** (Cathode framebuffer console, the Raster launcher as the default
+boot entry, the Super key, GUI debug and text mode entries, ABI note and
+portability rules for programs, selftest at 42 tests), released as `0.28.0`,
+tagged `v0.28.0`. Next: Phase 29 (syscall compatibility). `nightly` carries
+`0.29.0-nightly` work from here on.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
@@ -27,7 +28,7 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 19 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 25 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
@@ -81,8 +82,12 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   64 MB heap of its own, MMIO window, PMM up to 512 MB, programs up to 16 MB
   (27-A); x86 code moved to `arch/x86/` behind `include/arch/` (27-B);
   selftest 41 tests, FAT16 full-disk rewrite fix; `user/lib/` MIT — `0.27.0`.
+- Phase 28 — framebuffer + simple GUI: Cathode console on the framebuffer
+  (28-A), Raster launcher, default GRUB entry (28-B), portability rules, ABI
+  note in every program, the Super key, GUI debug/text mode entries, CI in
+  three parallel jobs (28-C) — `0.28.0`.
 
-### Next: Phase 28 — linear framebuffer + simple GUI
+### Next: Phase 29 — syscall deprecation and compatibility strategy
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -122,7 +127,7 @@ Deferred, not blocking: test `docs/setup.md` on Windows (Phase 31).
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 28–34, v1.0.0 closes right after Phase 34, the DOOM port). A
+(Phases 29–34, v1.0.0 closes right after Phase 34, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
@@ -295,8 +300,7 @@ package manager phase was deliberately decided against — don't add one.
   (save as). Pre-existing since the editor got file saving.
 - **Safe Mode gaps:** no erase action (`fat16_unlink()` exists since Phase 22,
   the menu action doesn't), no fsck-like
-  verify/repair submenu (its own future sub-phase), no GUI-debug/Text-mode
-  entries (Phase 28). `kmain` keeps its own copy of the module/boot-info PMM
+  verify/repair submenu (its own future sub-phase). `kmain` keeps its own copy of the module/boot-info PMM
   reservations that could use `boot_get_module()`/`boot_get_info_region()`.
 - **The selftest's Intel 440FX check (`8086:1237`) only holds on QEMU's `-machine pc`.**
   Phase 25 kept `pc` and added the AHCI controller to it, so it passes; it fails
@@ -321,6 +325,11 @@ package manager phase was deliberately decided against — don't add one.
   lookup (slow for large redirected output).
 - **No shell command for `unlink`/`rmdir`** (no `rm`/`rmdir` in `shell.c`);
   only programs calling `nos_unlink()`/`nos_rmdir()` can delete.
+- **The Makefiles track no header dependencies.** After changing a `.h`
+  (above all an enum such as `messages.h`), run `make clean` first, or old
+  objects keep the old values and print the wrong messages.
+- **GUI debug boots to the shell on the framebuffer console**: there are no
+  windows yet, so it is the debug output plus the shell, without Raster.
 - **No syscall exposes `kmalloc()` to userland**, so userland can't test a
   real heap allocation (`SYS_MEMINFO` only reads counters).
 

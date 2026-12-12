@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.27.0 - Phase 27: Kernel memory and arch/x86
+ BooleOS v0.28.0 - Phase 28: Framebuffer and the Raster GUI
 ```
 
 ## Overview
@@ -50,8 +50,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **25** | AHCI disk driver (`kernel/drivers/ahci.c`): a SATA disk behind an AHCI controller works as the boot disk, polling, static buffers, so Safe Mode and the boot config use it too; the HAL picks the IDE disk if there is one, else the AHCI disk; boots on QEMU `-machine q35`. Release gate `make test-stable` (the release zip itself: BIOS and UEFI boot, 300 boots, Safe Mode, previous release, release checklist), three branches `nightly` / `current` / `stable`, and a new license: GPL-3.0-or-later with a system call exception, LGPL-3.0-or-later for the libraries, MIT up to 0.24.2 ([docs/ahci.md](docs/ahci.md), [docs/testing.md](docs/testing.md), [LICENSE](LICENSE)) | ✅ Done |
 | **26** | USB keyboard and mouse: an xHCI host controller driver (`kernel/drivers/xhci.c`: BIOS handoff, reset, command and event rings, port reset, device enumeration, the event ring drained from the timer interrupt) and HID boot keyboard and mouse support (`kernel/drivers/usb_hid.c`, host-side key repeat); Deflection, one input queue that the PS/2 and USB drivers feed and every reader uses (`kernel/input.c`); `lsusb`, `SYS_INPUT_EVENT` and the `inputmon` program; test case `usb_hid` ([docs/usb.md](docs/usb.md), [docs/input.md](docs/input.md)) | ✅ Done |
 | **27** | Kernel memory and architecture split: a direct map of physical RAM at `0xC0000000`, a 64 MB kernel heap of its own and an MMIO window, so the PMM manages up to 512 MB and `exec()` takes programs up to 16 MB (it stopped at 192 KB); everything specific to x86 moved to `arch/x86/` behind neutral interfaces in `include/arch/`, checked by the `source_rules` case; selftest expanded to 41 tests, with a disk-full test that found and fixed a FAT16 rewrite bug; new cases `bigprog`, `heap`, `mem_sizes` and `input_queue`; `user/lib/` is MIT from this version ([docs/memory.md](docs/memory.md), [docs/arch.md](docs/arch.md), [LICENSE](LICENSE)) | ✅ Done |
+| **28** | Framebuffer and a first GUI: Cathode, a framebuffer console that draws the 80x25 console with BooleOS's own font and the VGA palette (`kernel/drivers/cathode.c`); Raster, a launcher with tiles from `raster.apps` and `/apps.txt`, keys and the USB mouse, pages when the tiles do not fit; the default GRUB entry opens Raster, the Super key opens it over any program, and the menu has GUI debug (nightly builds), text mode and Safe Mode, whose Reboot submenu can ask for one GUI debug boot; `SYS_FB_INFO`, `SYS_FB_TAKE`, `SYS_FB_BLIT`; portability rules for programs (libnos only, fixed ABI structures checked at compile time, machine code only in `arch/`, an x86-64 build of libnos and every program in CI) and an ABI note in every program; selftest at 42 tests; new cases `framebuffer`, `raster`, `super_key`, `boot_menu`, `abi_note` and `portable_build`; CI runs the cases as three parallel jobs ([docs/graphics.md](docs/graphics.md), [docs/input.md](docs/input.md), [docs/compatibility.md](docs/compatibility.md)) | ✅ Done |
 
-For planned Phases 28–34, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 29–34, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 
@@ -72,7 +73,8 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/network.md](docs/network.md) — e1000 driver, ARP, IPv4, ICMP and `ping`
 - [docs/ahci.md](docs/ahci.md) — AHCI (SATA) disk driver, the HAL's choice between IDE and AHCI
 - [docs/usb.md](docs/usb.md) — xHCI controller, USB keyboard and mouse
-- [docs/input.md](docs/input.md) — Deflection, the input queue every keyboard and mouse feeds
+- [docs/input.md](docs/input.md) — Deflection, the input queue every keyboard and mouse feeds, and the Super key
+- [docs/graphics.md](docs/graphics.md) — Cathode (the framebuffer console), the framebuffer syscalls and Raster, the launcher
 - [docs/shell.md](docs/shell.md) — interactive shell and commands
 - [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [docs/quickstart.md](docs/quickstart.md) — just run a release in QEMU, without compiling anything
@@ -112,6 +114,9 @@ kernel/
   keyboard.c          PS/2 keyboard (scan codes to key codes)
   input.c/h           Deflection input queue (all keyboards and mice) — see docs/input.md
   input_event.h       input_event_t and key codes, shared with userland
+  launcher.c/h        the Super key: opens Raster over whatever runs (docs/input.md)
+  abi.h, abi_note.h   compile-time checks of ABI structures; the ABI version programs carry (docs/compatibility.md)
+  fb_info.h           fb_info_t and fb_rect_t, shared with userland (docs/graphics.md)
   serial.c/h          Serial driver (mirrors VGA output)
   power.c/h           power_reboot() / power_shutdown()
   hal.c/h             Hardware abstraction layer (console/input/block/boot info) — see docs/hal.md
@@ -126,7 +131,9 @@ kernel/
   elf.c/h             ELF32 loader
   exec.c/h            exec(): ramfs → ELF → spawn
   drivers/
-    vga.c             VGA text driver
+    vga.c             VGA text driver, and the console on the framebuffer through Cathode
+    cathode.c/h       framebuffer drawing: pixels, rectangles, glyphs (docs/graphics.md)
+    font.h, font_data.c  BooleOS 5x8 font (font_data.c is generated by tools/gen_font.py)
     ata.c/h           ATA PIO driver (LBA28, IRQ14/15-driven waits + exclusion gate)
     pci.c/h           PCI config space access (ports 0xCF8/0xCFC) + bus enumeration
     ahci.c/h          AHCI (SATA) disk driver: polling, static buffers — see docs/ahci.md
@@ -148,6 +155,7 @@ kernel/
 user/
   lib/messages.c/h    msg(ID): userland output-text table (shell, edit, cat) — see docs/hal.md
   lib/nosstdio.c      printf family (printf/sprintf/snprintf/vsnprintf), linked only into programs that use it — see docs/sdk.md
+  lib/arch/<arch>/    nos_arch.h: the machine code libnos needs (the syscall instruction), one directory per architecture
   lib/booleos.c/h      Syscall wrapper library (libnos, "nos_*") — one thin wrapper per syscall, see docs/kernel.md
   init.c              simple user process: nos_write + nos_exit
   spintest.c          process without yield: validates IRQ0 preemption
@@ -155,6 +163,7 @@ user/
   edit.c              text editor: opens/creates/saves files on FAT16
   cat.c               prints a file, or copies stdin to stdout (pipe sink)
   inputmon.c          prints keyboard and mouse events until Esc (docs/input.md)
+  raster.c, raster.apps  Raster, the graphical launcher, and its built-in tile list (docs/graphics.md)
   bigmem.c            helper of the selftest: a 12 MB program that runs above the 8 MB mark
   bigprog.c           a 5 MB program for the bigprog test case (not in the ramfs; tools/gen_bigprog_data.py makes its data)
   forktest.c          calls fork(), prints the parent/child paths and PIDs
@@ -171,6 +180,7 @@ tools/
   test/               headless QEMU test harness (`make test`): qemu_driver.py, netpkt.py, run.py, cases/ — see docs/testing.md
   grub.cfg.in         GRUB configuration template (version substituted at build time from kernel/version.h → build/grub.cfg)
   make_disk.sh        generates build/disk.img (FAT16, 32 MB) if it doesn't already exist
+  font/, gen_font.py  the 5x8 font as text, and the script that turns it into kernel/drivers/font_data.c
   test_elf_load.c     host-side test of kernel/elf.c (make test-elf) — see docs/testing.md
   test_input_queue.c  host-side test of kernel/input.c (make test-input) — see docs/testing.md
 sdk/                  SDK for writing programs from outside the kernel tree: hello.c template + Makefile — see docs/sdk.md

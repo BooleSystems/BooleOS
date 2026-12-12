@@ -68,9 +68,10 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **27** | Heap and identity-map redesign + architecture separation (`arch/x86`) | ✅ Done | CHANGELOG `[0.27.0]`, `docs/memory.md`, `docs/arch.md` |
 | **27-A** | Heap and identity map: a heap that does not share the 4–8 MB pool, access to frames above 8 MB | ✅ Done | CHANGELOG `[0.27.0]`, `docs/memory.md` |
 | **27-B** | Move the x86-specific code into `arch/x86` behind the HAL | ✅ Done | CHANGELOG `[0.27.0]`, `docs/arch.md` |
-| **28** | Linear framebuffer + simple GUI | 🔜 Planned | below |
-| **28-A** | Cathode — graphics API / framebuffer driver | 🔜 Planned | below |
-| **28-B** | Raster — launcher/grid, the GUI delivered in this phase (on top of Cathode) | 🔜 Planned | below |
+| **28** | Linear framebuffer + simple GUI | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
+| **28-A** | Cathode — graphics API / framebuffer driver | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
+| **28-B** | Raster — launcher/grid, the GUI delivered in this phase (on top of Cathode) | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
+| **28-C** | Portability groundwork for programs, the ABI note, the Super key and the boot menu | ✅ Done | CHANGELOG `[0.28.0]`, `docs/compatibility.md`, `docs/input.md`, `docs/safemode.md` |
 | **29** | Syscall deprecation/compatibility strategy | 🔜 Planned | below |
 | **30** | Second pass of audit fixes | 🔜 Planned | below |
 | **31** | General polish | 🔜 Planned | below |

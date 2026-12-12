@@ -22,10 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [0.28.0] - 2026-12-12 - Phase 28: Framebuffer and the Raster GUI
+
+BooleOS boots into a graphical launcher by default. The console draws on the framebuffer with BooleOS's own font, Raster shows the programs as tiles you open with the keyboard or the mouse, and the Windows key opens Raster from anywhere. Programs now carry the ABI version they were built for, and the source follows rules that keep it portable to the architectures planned after 1.0.
 
 ### Changed
-- `kernel/version.h` is `0.28.0-nightly`.
+- `kernel/version.h` is `0.28.0`, phase 28.
 - `tools/prev/` holds the v0.27.0 snapshot (kernel and ramfs built from the `v0.27.0` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.27.0.
 - **System calls refuse what they do not know** (`docs/compatibility.md` R5): `SYS_INPUT_EVENT` returns -1 on an unknown flag bit, `SYS_FB_TAKE` takes only 0 or 1, and `SYS_FB_BLIT` checks the new `reserved` field of `fb_rect_t` (24 bytes now). An unknown syscall number is logged on the serial port only; it also printed a line on the screen before, so any program could write there through it.
 - The kernel, the programs and the SDK build with `-mno-sse -mno-mmx -mno-80387`: the kernel does not save the FPU registers between processes yet (Phase 31), so floating point is a build error instead of silent corruption.

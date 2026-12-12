@@ -18,9 +18,9 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.28.0-nightly"
-#define BOOLEOS_PHASE        "27"
-#define BOOLEOS_PHASE_DESC   "Kernel memory and arch/x86"
+#define BOOLEOS_VERSION      "0.28.0"
+#define BOOLEOS_PHASE        "28"
+#define BOOLEOS_PHASE_DESC   "Framebuffer and the Raster GUI"
 
 // Composed strings so callers don't have to concatenate these by hand.
 #define BOOLEOS_BANNER       "BooleOS v" BOOLEOS_VERSION " - Phase " BOOLEOS_PHASE ": " BOOLEOS_PHASE_DESC
