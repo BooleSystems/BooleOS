@@ -37,5 +37,5 @@ To start with an empty disk again, extract disk.img from the zip again.
 
 Source code and documentation: https://github.com/BooleSystems/BooleOS
 License: GPL-3.0-or-later for the kernel (programs that only use the system
-calls are not covered), LGPL-3.0-or-later for the libraries. See LICENSE in the
+calls are not covered), MIT for the libraries. See LICENSE in the
 repository.

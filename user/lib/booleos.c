@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /* booleos/user/lib/booleos.c — thin syscall wrapper library ("libnos").
  * See booleos.h for the rationale. Every function below does exactly
  * one "int $0x80" with the matching syscall number from

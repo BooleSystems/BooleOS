@@ -693,9 +693,10 @@ file.)
 ## License
 
 - Since `0.25.0-nightly` the code is GPL-3.0-or-later with a system call
-  exception (kernel, tools, user programs), LGPL-3.0-or-later in `user/lib/`
-  and MIT in `sdk/`; up to 0.24.2 it was MIT (those releases stay MIT). `LICENSE`
-  is the overview, the texts are `COPYING`, `COPYING.LESSER` and `LICENSES/`.
+  exception (kernel, tools, user programs) and MIT in `user/lib/` (from 0.27.0;
+  LGPL-3.0-or-later in 0.25.0 and 0.26.0) and `sdk/`; up to 0.24.2 it was MIT
+  (those releases stay MIT). `LICENSE` is the overview, the texts are `COPYING`
+  and `LICENSES/`.
 - Every new source file (`.c`, `.h`, `.asm`, `.py`, `.sh`, `.ld`, Makefile, `.in`)
   starts with the `SPDX-License-Identifier:` line of its directory (copy it from
   a neighbour). The `release_checklist` case fails a file without one. Do not

@@ -206,4 +206,4 @@ make clean    # cleans build/ (⚠ also deletes disk.img — persisted data is l
 
 ## License
 
-From 0.25.0 on: kernel and tools under **GPL-3.0-or-later**, with a system call exception (a program that only uses the syscalls does not have to be GPL), the libraries programs link against (`user/lib/`) under **LGPL-3.0-or-later**, and the SDK template (`sdk/`) under MIT. Up to and including 0.24.2 BooleOS was MIT, and those releases stay MIT. Overview in [LICENSE](LICENSE), full texts in `COPYING`, `COPYING.LESSER` and `LICENSES/`.
+From 0.25.0 on: kernel and tools under **GPL-3.0-or-later**, with a system call exception (a program that only uses the syscalls does not have to be GPL), the libraries programs link against (`user/lib/`) under **MIT** (from 0.27.0; 0.25.0 and 0.26.0 had them under LGPL-3.0-or-later), and the SDK template (`sdk/`) under MIT. Up to and including 0.24.2 BooleOS was MIT, and those releases stay MIT. Overview in [LICENSE](LICENSE), full texts in `COPYING` and `LICENSES/`.

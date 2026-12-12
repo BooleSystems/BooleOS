@@ -21,8 +21,8 @@ above 8 MB) and 27-B (`arch/x86` split) done; next, six more selftest cases
 (approved by the owner on 2026-12-12), then the 0.27.0 release.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
-LGPL-3.0-or-later for `user/lib/`, MIT for `sdk/`, from 0.25.0-nightly; releases
-up to 0.24.2 stay MIT. See `LICENSE`; new files need the SPDX line (CLAUDE.md,
+MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
+`sdk/`, from 0.25.0-nightly; releases up to 0.24.2 stay MIT. See `LICENSE`; new files need the SPDX line (CLAUDE.md,
 "License").
 
 Tooling: development moved from Claude Code to Claude Duet and the project is

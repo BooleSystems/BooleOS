@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /* booleos/user/lib/messages.c — the userland message table (see messages.h). */
 
 #include "messages.h"
