@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Release gate (stable only): a long stability run. 300 boots (RUNS= changes
 it), 4 VMs at a time, each to the FAT16 init line; any boot without the disk
 or with a timeout fails. The ATA probe bug fixed in 0.24.2 showed in about 1

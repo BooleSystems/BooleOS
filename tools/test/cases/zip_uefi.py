@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Release gate (stable only): the ISO of the zip boots under UEFI firmware
 (OVMF, QEMU `-machine pc` so the IDE disk is visible) to the shell, with the
 version of kernel/version.h on the serial banner and the FAT16 disk mounted.

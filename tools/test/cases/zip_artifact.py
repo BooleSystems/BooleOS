@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Release gate (stable only): the zip that will be published, not the build
 folder. It must hold exactly booleos.iso, disk.img and README.txt; disk.img
 must be a blank FAT16 disk with only the default readme.txt; the ISO must be

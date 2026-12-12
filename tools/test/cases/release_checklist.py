@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Release gate (stable only): the mechanical part of the CLAUDE.md
 "Definition of Done" (B) checklist, checked against the files of the tree that
 is being released. It does not replace reading CLAUDE.md before closing a

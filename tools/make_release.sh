@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 # booleos/tools/make_release.sh
 # Builds the release zip (docs/testing.md, "Release gate"):
 #   booleos-X.Y.Z.zip = booleos.iso (the one in BUILD_DIR, built from this

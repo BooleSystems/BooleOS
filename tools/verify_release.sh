@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 # booleos/tools/verify_release.sh
 # Checks a published release against CLAUDE.md's release checklist:
 #   tools/verify_release.sh vX.Y.Z
