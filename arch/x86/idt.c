@@ -4,6 +4,7 @@
 #include "hal.h"
 #include "messages.h"
 #include "crashdump.h"
+#include "syscall.h"
 #include "timer.h"
 #include "memory/vmm.h"
 #include <stdint.h>
@@ -95,13 +96,15 @@ const char *exception_name(uint32_t int_no) {
     return msg(int_no < 32 ? exception_msgs[int_no] : MSG_IDT_UNKNOWN);
 }
 
-// An unhandled exception is fatal (there is no per-process fault isolation yet).
+// A fault in a program (CS in ring 3) ends that program only (Phase 30,
+// syscall_fault_exit()); the boot shell is the exception, since nothing would
+// restart it. Any other exception is fatal.
 // It used to end in a `hlt` loop. Now the record is SAVED first — while as little
 // as possible has run — then shown, then the machine is reset and the next boot
 // lands in Safe Mode (see crashdump.h). Everything here runs with interrupts off
 // and on the kernel stack, and must not depend on the heap, the scheduler or any
 // lock.
-void exception_handler(uint32_t int_no, uint32_t err_code, uint32_t eip) {
+void exception_handler(uint32_t int_no, uint32_t err_code, uint32_t eip, uint32_t cs) {
     __asm__ volatile ("cli");
 
     // A write to a present page (error code bits 0 and 1) may be a write to a
@@ -114,6 +117,15 @@ void exception_handler(uint32_t int_no, uint32_t err_code, uint32_t eip) {
         __asm__ volatile ("mov %%cr3, %0" : "=r"(cur_cr3));
         if (vmm_cow_break(cur_cr3, fault_addr) == 1)
             return;
+    }
+
+    // A fault in ring 3 ends that program. #NMI (2) and #MC (18) are not the
+    // program's doing, and a double fault (8) is never taken from ring 3.
+    if ((cs & 3) == 3 && int_no != 2 && int_no != 8 && int_no != 18) {
+        uint32_t fault_addr;
+        __asm__ volatile ("mov %%cr2, %0" : "=r"(fault_addr));
+        syscall_fault_exit(exception_name(int_no), eip, int_no == 14, fault_addr);
+        // Returned: the boot shell, or no process. Take the crash path.
     }
 
     // A second exception while this one is being handled (a fault while saving

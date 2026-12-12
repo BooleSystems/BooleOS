@@ -160,7 +160,7 @@ USB = "vga0"
 
 class Vm:
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
-                 disk_files=(), mem="256M"):
+                 disk_files=(), mem="256M", gdb=False):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -178,7 +178,11 @@ class Vm:
         disk_files: (host path, 8.3 name) pairs copied with mcopy into the
         root of this VM's disk copy before boot (Phase 27: a program too big
         for the ramfs). A name may hold directories ("HELLO.APP/I686.ELF"),
-        made with mmd first. The template itself is never written."""
+        made with mmd first. The template itself is never written.
+        gdb: start the CPU stopped, with QEMU's gdb stub on a socket of its
+        own; gdb_stub() then gives a GdbStub to stop the kernel at a symbol
+        (a case that needs the kernel frozen at an exact point of the boot).
+        Nothing runs until GdbStub.cont()."""
         self.case = case
         self.usb = usb
         self.ahci = ahci
@@ -194,6 +198,8 @@ class Vm:
         self.disk_path = os.path.join(self.dir, "disk.img")
         self._sockdir = tempfile.mkdtemp(prefix="booleos-qmp-")
         self.qmp_path = os.path.join(self._sockdir, "qmp.sock")
+        self.gdb = gdb
+        self.gdb_path = os.path.join(self._sockdir, "gdb.sock")
         self.proc = None
         self.qmp = None
         self._qbuf = b""
@@ -266,6 +272,8 @@ class Vm:
                      "-device", "qemu-xhci,id=xhci",
                      "-device", "usb-kbd,id=ukbd,bus=xhci.0,display=vga0",
                      "-device", "usb-mouse,id=umouse,bus=xhci.0"]
+        if self.gdb:
+            args += ["-gdb", "unix:%s,server=on,wait=off" % self.gdb_path, "-S"]
         args += shlex.split(os.environ.get("QEMU_EXTRA", ""))
         self.cmdline = " ".join(shlex.quote(a) for a in args)
         self.t_start = time.monotonic()
@@ -620,6 +628,134 @@ class Vm:
         start = self.cursor
         m = self.wait_prompt(timeout)
         return self.serial()[start:m.start()]
+
+
+    def gdb_stub(self, timeout=10):
+        """A GdbStub on this VM's gdb socket (Vm(gdb=True) only)."""
+        if not self.gdb:
+            raise TestFailure("gdb_stub() needs Vm(gdb=True)")
+        return GdbStub(self.gdb_path, timeout)
+
+
+class GdbStub:
+    """The few packets of the gdb remote protocol a case needs, so the tests
+    need no gdb: a hardware breakpoint, continue, wait for the stop, detach.
+    Packets are $<data>#<two hex digits of the byte sum>, each one acked
+    with '+' (docs/testing.md, "Stopping the kernel at a symbol")."""
+
+    def __init__(self, path, timeout=10):
+        deadline = time.monotonic() + timeout
+        while True:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.connect(path)
+                break
+            except OSError:
+                s.close()
+                if time.monotonic() > deadline:
+                    raise Timeout("gdb socket did not come up in %ss" % timeout)
+                time.sleep(POLL)
+        self.sock = s
+        self.buf = b""
+
+    def _send(self, data):
+        pkt = "$%s#%02x" % (data, sum(data.encode()) & 0xFF)
+        self.sock.sendall(pkt.encode())
+
+    def _packet(self, timeout):
+        """The next packet's data (acks skipped), acked."""
+        self.sock.settimeout(timeout)
+        while True:
+            start = self.buf.find(b"$")
+            if start >= 0:
+                end = self.buf.find(b"#", start)
+                if end >= 0 and len(self.buf) >= end + 3:
+                    data = self.buf[start + 1:end].decode("latin-1")
+                    self.buf = self.buf[end + 3:]
+                    self.sock.sendall(b"+")
+                    return data
+            try:
+                chunk = self.sock.recv(4096)
+            except socket.timeout:
+                raise Timeout("gdb stub: no reply within %ss" % timeout)
+            if not chunk:
+                raise TestFailure("gdb stub closed the connection")
+            self.buf += chunk
+
+    def cmd(self, data, timeout=5):
+        self._send(data)
+        return self._packet(timeout)
+
+    def hbreak(self, addr):
+        r = self.cmd("Z1,%x,1" % addr)
+        if r != "OK":
+            raise TestFailure("gdb stub refused a hardware breakpoint at %#x: %r" % (addr, r))
+
+    def pc(self):
+        """EIP of the stopped CPU (register 8 of the i386 target). QEMU 7.2
+        (the one on CI) answers the single-register read "p" with an empty
+        packet, meaning unsupported: EIP is then read from the "g" dump of
+        all registers, where it is the ninth 32-bit word."""
+        r = self.cmd("p8")
+        if r == "":
+            r = self.regs()[64:72]
+        try:
+            return int.from_bytes(bytes.fromhex(r), "little")
+        except ValueError:
+            raise TestFailure("gdb stub: no EIP in %r" % r)
+
+    def regs(self):
+        """All registers, as the stub's hex string ('g'), for set_regs()."""
+        return self.cmd("g")
+
+    def set_regs(self, hexregs):
+        r = self.cmd("G" + hexregs)
+        if r != "OK":
+            raise TestFailure("gdb stub refused the registers: %r" % r)
+
+    def read_mem(self, addr, size):
+        r = self.cmd("m%x,%x" % (addr, size))
+        try:
+            return bytes.fromhex(r)
+        except ValueError:
+            raise TestFailure("gdb stub: cannot read %d bytes at %#x: %r" % (size, addr, r))
+
+    def write_mem(self, addr, data):
+        r = self.cmd("M%x,%x:%s" % (addr, len(data), data.hex()))
+        if r != "OK":
+            raise TestFailure("gdb stub: cannot write %d bytes at %#x: %r" % (len(data), addr, r))
+
+    def delete_hbreak(self, addr):
+        self.cmd("z1,%x,1" % addr)
+
+    def cont(self):
+        """Let the CPU run; wait_stop() reads the stop reply."""
+        self._send("c")
+
+    def step_over(self, addr):
+        """Move the CPU one instruction past the hardware breakpoint at addr
+        and put the breakpoint back, the way gdb resumes from one. A plain
+        cont from the breakpoint's own address stops there again at once on
+        some QEMU versions (7.2, the one on CI), so the CPU never moves."""
+        self.delete_hbreak(addr)
+        self._send("s")
+        self.wait_stop(10)
+        self.hbreak(addr)
+
+    def wait_stop(self, timeout):
+        r = self._packet(timeout)
+        if not r.startswith(("T", "S")):
+            raise TestFailure("gdb stub: unexpected stop reply %r" % r)
+        return r
+
+    def detach(self):
+        """Removes nothing by itself: delete the breakpoints first. The CPU
+        runs on."""
+        self._send("D")
+        try:
+            self._packet(5)
+        finally:
+            self.sock.close()
 
 
 NO_DISK_MSG = "ATA probe reported no disk"

@@ -28,8 +28,13 @@ typedef struct block_header {
 
 #define HEADER_SIZE sizeof(block_header_t)
 
+/* Every block, and so every header, starts on a multiple of this: the size
+   of a pointer (4 on i686, 8 on a 64-bit port), which is what the header's
+   own next/prev fields need (R8). On i686 this is the same 4 bytes as before. */
+#define HEAP_ALIGN  ((size_t)sizeof(uintptr_t))
+
 static block_header_t *heap_start_ptr = 0;
-static uint32_t        heap_end       = HEAP_START;
+static uintptr_t       heap_end       = HEAP_START;
 
 // ============================================================
 // Internal functions
@@ -88,7 +93,7 @@ void heap_init(void) {
     }
 
     // Create the initial block covering the whole available heap
-    heap_start_ptr = (block_header_t *)HEAP_START;
+    heap_start_ptr = (block_header_t *)(uintptr_t)HEAP_START;
     heap_start_ptr->magic = MAGIC_FREE;
     heap_start_ptr->size  = heap_end - HEAP_START - HEADER_SIZE;
     heap_start_ptr->next  = 0;
@@ -110,8 +115,9 @@ void *kmalloc(size_t size) {
     // arbitrary one.
     if (size > (HEAP_MAX - HEAP_START)) return 0;
 
-    // Align to 4 bytes
-    size = (size + 3) & ~3U;
+    // Round up to HEAP_ALIGN. The mask is size_t on purpose: ~3U is only
+    // 32 bits wide and would cut a 64-bit size down.
+    size = (size + HEAP_ALIGN - 1) & ~(HEAP_ALIGN - 1);
 
     block_header_t *cur = heap_start_ptr;
 
@@ -125,9 +131,9 @@ void *kmalloc(size_t size) {
             // Free block big enough
 
             // Split the block if there's leftover space
-            if (cur->size >= size + HEADER_SIZE + 4) {
-                block_header_t *new_block = (block_header_t *)
-                    ((uint8_t *)cur + HEADER_SIZE + size);
+            if (cur->size >= size + HEADER_SIZE + HEAP_ALIGN) {
+                block_header_t *new_block = (block_header_t *)(void *)
+                    ((uint8_t *)cur + HEADER_SIZE + size);   /* HEAP_ALIGN-aligned */
                 new_block->magic = MAGIC_FREE;
                 new_block->size  = cur->size - size - HEADER_SIZE;
                 new_block->next  = cur->next;
@@ -146,10 +152,10 @@ void *kmalloc(size_t size) {
     }
 
     // No free block — expand the heap and append the new space to the list.
-    uint32_t old_end = heap_end;
+    uintptr_t old_end = heap_end;
     if (!heap_expand(size + HEADER_SIZE)) return 0;
 
-    block_header_t *new_block = (block_header_t *)old_end;
+    block_header_t *new_block = (block_header_t *)old_end;   /* page-aligned */
     new_block->magic = MAGIC_FREE;
     new_block->size  = heap_end - old_end - HEADER_SIZE;
     new_block->next  = 0;
@@ -178,7 +184,7 @@ void *kmalloc(size_t size) {
 void kfree(void *ptr) {
     if (!ptr) return;
 
-    block_header_t *hdr = (block_header_t *)((uint8_t *)ptr - HEADER_SIZE);
+    block_header_t *hdr = (block_header_t *)(void *)((uint8_t *)ptr - HEADER_SIZE);
 
     if (hdr->magic != MAGIC_USED) {
         console_puts(msg(MSG_HEAP_KFREE_INVALID_POINTER));

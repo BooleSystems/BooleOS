@@ -73,7 +73,7 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **28-B** | Raster — launcher/grid, the GUI delivered in this phase (on top of Cathode) | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
 | **28-C** | Portability groundwork for programs, the ABI note, the Super key and the boot menu | ✅ Done | CHANGELOG `[0.28.0]`, `docs/compatibility.md`, `docs/input.md`, `docs/safemode.md` |
 | **29** | Syscall deprecation/compatibility strategy | ✅ Done | CHANGELOG `[0.29.0]`, `docs/syscalls.md`, `docs/compatibility.md` |
-| **30** | Second pass of audit fixes | 🔜 Planned | below |
+| **30** | Second pass of audit fixes | ✅ Done | CHANGELOG `[0.30.0]`, `docs/scheduler.md`, `docs/filesystem.md`, `docs/compatibility.md` |
 | **31** | General polish | 🔜 Planned | below |
 | **32** | FAT32 (FAT16 keeps working) + an installer that puts the system on a disk | 🔜 Planned | below |
 | **32-A** | FAT32 driver next to FAT16 (format detected at mount) | 🔜 Planned | below |
@@ -196,6 +196,7 @@ Done; see the table above, CHANGELOG `[0.27.0]`, `docs/memory.md` and `docs/arch
 - Per-process fault isolation in `idt.c` — today any exception (including a user process's page fault) hangs the whole kernel; it should kill only the offending process
 - Whole-operation lock in FAT16 — today only the individual sector is protected by the ATA gate, not the complete `fat16_write_file`/`fat16_create` operation against two processes writing at the same time
 - Machine assumptions in the kernel ([compatibility.md](docs/compatibility.md) R8): the page size from one `arch/` constant, memory barrier helpers (`cpu_wmb()`/`cpu_rmb()`/`cpu_mb()`) on the AHCI, xHCI and e1000 rings, a `uaddr_t` type for user addresses in the syscall handlers, byte-wise helpers for unaligned data in packets and disk structures; then the portable kernel files join the x86-64 build of `portable_build` (R9)
+- **Done in 0.30** (CHANGELOG `[0.30.0]`): a fault in a user program (divide error, bad address, protection fault) ends only that program, with a `[FAULT]` line, and the boot shell still takes the crash pipeline so `crash` keeps working ([scheduler.md](docs/scheduler.md)); every public FAT16 call runs whole under one sleeping, recursive lock, released if its owner dies ([filesystem.md](docs/filesystem.md)); R8 in the kernel as listed above, and every kernel C file passes the 64-bit checks of `portable_build`. Selftest 44 and 45 cover the first two. Unaligned data needed no new helpers: the network code already reads headers byte-wise and the disk and ELF structures are `packed`; the ramfs count is now read byte by byte.
 
 ### Phase 31 — General polish
 

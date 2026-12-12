@@ -5,6 +5,8 @@
 #include "../hal.h"
 #include "../messages.h"
 #include "../memory/heap.h"
+#include "../process.h"
+#include "../scheduler.h"
 #include "arch/cpu.h"
 #include <stdint.h>
 
@@ -491,7 +493,7 @@ static int resolve_path(uint32_t cwd_cluster, const char *path,
     return 1;
 }
 
-int fat16_resolve_dir(uint32_t cwd_cluster, const char *path, uint32_t *out_cluster) {
+static int fat16_resolve_dir_l(uint32_t cwd_cluster, const char *path, uint32_t *out_cluster) {
     if (!g_ready) return -1;
     if (!path || !*path || (path[0] == '/' && path[1] == '\0')) {
         if (out_cluster) *out_cluster = 0;
@@ -514,7 +516,7 @@ int fat16_resolve_dir(uint32_t cwd_cluster, const char *path, uint32_t *out_clus
 
 /* ── lookup / listing ─────────────────────────────────────────────── */
 
-int fat16_find(uint32_t dir_cluster, const char *path,
+static int fat16_find_l(uint32_t dir_cluster, const char *path,
                uint32_t *first_cluster, uint32_t *size, uint32_t *out_parent_cluster) {
     if (!g_ready || !path) return 0;
 
@@ -535,8 +537,8 @@ int fat16_find(uint32_t dir_cluster, const char *path,
 }
 
 /* Converts a dirent's 8.3 name back to "name.ext" (at most 12 chars +
-   '\0'). The single place that does this: fat16_readdir() and
-   fat16_get_path() both use it. */
+   '\0'). The single place that does this: fat16_readdir_l() and
+   fat16_get_path_l() both use it. */
 static void dirent_display_name(const fat16_dirent_t *e, char out[13]) {
     int p = 0;
     for (int j = 0; j < 8 && e->name[j] != ' '; j++)
@@ -551,7 +553,7 @@ static void dirent_display_name(const fat16_dirent_t *e, char out[13]) {
     out[p] = '\0';
 }
 
-int fat16_readdir(uint32_t dir_cluster, uint32_t idx, char name[13],
+static int fat16_readdir_l(uint32_t dir_cluster, uint32_t idx, char name[13],
                    uint32_t *size, uint8_t *is_dir) {
     if (!g_ready) return 0;
 
@@ -585,7 +587,7 @@ int fat16_readdir(uint32_t dir_cluster, uint32_t idx, char name[13],
 
 /* ── file / directory creation ────────────────────────────────────── */
 
-int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster) {
+static int fat16_create_l(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster) {
     if (!g_ready) return -NOS_ENODEV;
     if (!path) return -NOS_EINVAL;
 
@@ -626,7 +628,7 @@ int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cl
     return 0;
 }
 
-int fat16_mkdir(uint32_t dir_cluster, const char *path) {
+static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     if (!g_ready) return -NOS_ENODEV;
     if (!path) return -NOS_EINVAL;
 
@@ -701,7 +703,7 @@ int fat16_mkdir(uint32_t dir_cluster, const char *path) {
 
 /* ── fat16_write_file ───────────────────────────────────────── */
 
-int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf, uint32_t len) {
+static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const char *buf, uint32_t len) {
     if (!g_ready || !name || (!buf && len > 0)) return -1;
 
     uint8_t name83[11];
@@ -831,7 +833,7 @@ static int dir_find_child_name(uint32_t parent, uint32_t child, char name[13]) {
    reaches the root): a path deeper than this fails instead of spinning. */
 #define FAT16_PATH_MAX_DEPTH 16
 
-int fat16_get_path(uint32_t dir_cluster, char *out, uint32_t out_size) {
+static int fat16_get_path_l(uint32_t dir_cluster, char *out, uint32_t out_size) {
     if (!out || out_size < 2) return -1;
 
     if (dir_cluster == 0) {            /* the root needs no disk access */
@@ -883,9 +885,9 @@ int fat16_get_path(uint32_t dir_cluster, char *out, uint32_t out_size) {
 
 /* ── fat16_write_at ─────────────────────────────────────────── */
 
-/* Positional write, the counterpart of fat16_read_at(): stores len bytes
+/* Positional write, the counterpart of fat16_read_at_l(): stores len bytes
    at byte offset pos WITHOUT replacing the rest of the file, growing the
-   cluster chain as needed. fat16_write_file() (whole-file replace) can't
+   cluster chain as needed. fat16_write_file_l() (whole-file replace) can't
    be used for a stream of consecutive writes — each call would throw the
    previous one away.
 
@@ -906,7 +908,7 @@ int fat16_get_path(uint32_t dir_cluster, char *out, uint32_t out_size) {
    up part way — what was written is kept and reflected in the size), or
    -1 if nothing could be written. *out_first_cluster / *out_size (each
    optional) receive the file's first cluster and size afterward. */
-int fat16_write_at(uint32_t parent_cluster, const char *name, uint32_t pos,
+static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t pos,
                    const char *buf, uint32_t len,
                    uint32_t *out_first_cluster, uint32_t *out_size) {
     if (!g_ready || !name || (!buf && len > 0)) return -1;
@@ -1029,7 +1031,7 @@ int fat16_write_at(uint32_t parent_cluster, const char *name, uint32_t pos,
     return (written > 0) ? (int)written : -1;
 }
 
-int fat16_read_at(uint32_t first_cluster, uint32_t pos,
+static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
                   char *buf, uint32_t len, uint32_t file_size) {
     if (!g_ready || !buf || len == 0) return -1;
     if (pos >= file_size) return 0;
@@ -1148,7 +1150,7 @@ static int delete_entry(uint32_t parent, const uint8_t name83[11], const fat16_d
     return fat16_flush_fat() < 0 ? -NOS_EIO : 0;
 }
 
-int fat16_unlink(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
+static int fat16_unlink_l(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
     if (!g_ready) return -NOS_ENODEV;
 
     uint32_t parent, lba, idx;
@@ -1185,7 +1187,7 @@ static int dir_is_empty(uint32_t cluster) {
     return r < 0 ? -1 : 1;
 }
 
-int fat16_rmdir(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
+static int fat16_rmdir_l(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
     if (!g_ready) return -NOS_ENODEV;
 
     uint32_t parent, lba, idx;
@@ -1201,4 +1203,92 @@ int fat16_rmdir(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
     if (r == 0) return -NOS_ENOTEMPTY;
 
     return delete_entry(parent, name83, &e, lba, idx, 1, busy);
+}
+
+/* ── One file system operation at a time (Phase 30) ─────────────────────
+   Each public call below runs whole under one lock, so two processes can no
+   longer interleave inside it: before 0.30 only each disk sector was
+   protected (the ATA gate), and two writers could both pick the same free
+   cluster or directory slot, or one could read a FAT half updated by the
+   other. The lock sleeps a tick at a time while another process holds it.
+   It is recursive for its owner (a call that ends up in another public call
+   takes it again), and process_exit() releases it if its owner is killed in
+   the middle (fat16_process_exited()). Code that runs with no current process
+   (boot, the idle loop) takes no lock: nothing else runs then. */
+static process_t *g_fs_owner;
+static uint32_t   g_fs_depth;
+
+static void fs_lock(void) {
+    process_t *me = process_current();
+    if (!me) return;
+    for (;;) {
+        uint32_t f = irq_save();
+        if (!g_fs_owner || g_fs_owner == me) {
+            g_fs_owner = me;
+            g_fs_depth++;
+            irq_restore(f);
+            return;
+        }
+        irq_restore(f);
+        scheduler_sleep_current(1);
+    }
+}
+
+static void fs_unlock(void) {
+    process_t *me = process_current();
+    if (!me) return;
+    uint32_t f = irq_save();
+    if (g_fs_owner == me && g_fs_depth && --g_fs_depth == 0)
+        g_fs_owner = 0;
+    irq_restore(f);
+}
+
+void fat16_process_exited(process_t *process) {
+    uint32_t f = irq_save();
+    if (g_fs_owner == process) {
+        g_fs_owner = 0;
+        g_fs_depth = 0;
+    }
+    irq_restore(f);
+}
+
+#define FS_LOCKED(call) do { fs_lock(); int r_ = (call); fs_unlock(); return r_; } while (0)
+
+int fat16_find(uint32_t dir_cluster, const char *path, uint32_t *first_cluster,
+               uint32_t *size, uint32_t *out_parent_cluster) {
+    FS_LOCKED(fat16_find_l(dir_cluster, path, first_cluster, size, out_parent_cluster));
+}
+int fat16_read_at(uint32_t first_cluster, uint32_t pos, char *buf, uint32_t len,
+                  uint32_t file_size) {
+    FS_LOCKED(fat16_read_at_l(first_cluster, pos, buf, len, file_size));
+}
+int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster) {
+    FS_LOCKED(fat16_create_l(dir_cluster, path, out_parent_cluster));
+}
+int fat16_mkdir(uint32_t dir_cluster, const char *path) {
+    FS_LOCKED(fat16_mkdir_l(dir_cluster, path));
+}
+int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf, uint32_t len) {
+    FS_LOCKED(fat16_write_file_l(parent_cluster, name, buf, len));
+}
+int fat16_write_at(uint32_t parent_cluster, const char *name, uint32_t pos,
+                   const char *buf, uint32_t len,
+                   uint32_t *out_first_cluster, uint32_t *out_size) {
+    FS_LOCKED(fat16_write_at_l(parent_cluster, name, pos, buf, len, out_first_cluster, out_size));
+}
+int fat16_readdir(uint32_t dir_cluster, uint32_t idx, char name[13],
+                  uint32_t *size, uint8_t *is_dir) {
+    FS_LOCKED(fat16_readdir_l(dir_cluster, idx, name, size, is_dir));
+}
+int fat16_resolve_dir(uint32_t cwd_cluster, const char *path, uint32_t *out_cluster) {
+    FS_LOCKED(fat16_resolve_dir_l(cwd_cluster, path, out_cluster));
+}
+int fat16_get_path(uint32_t dir_cluster, char *out, uint32_t out_size) {
+    FS_LOCKED(fat16_get_path_l(dir_cluster, out, out_size));
+}
+int fat16_unlink(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
+    FS_LOCKED(fat16_unlink_l(dir_cluster, path, busy));
+}
+int fat16_rmdir(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
+    FS_LOCKED(fat16_rmdir_l(dir_cluster, path, busy));
 }

@@ -10,10 +10,28 @@ void ramfs_init(void *data, uint32_t size) {
     if (!data || size < sizeof(uint32_t))
         return;
 
-    ramfs_base   = (uint8_t *)data;
-    ramfs_size   = size;
-    ramfs_nfiles = *(uint32_t *)data;
-    ramfs_entries = (ramfs_entry_t *)(ramfs_base + sizeof(uint32_t));
+    /* The table is read in place, so it has to sit where a uint32_t may
+       sit. GRUB loads modules page-aligned; anything else is a broken
+       image, and we keep no ramfs rather than read it crooked (R8). */
+    if (((uintptr_t)data & (sizeof(uint32_t) - 1)) != 0)
+        return;
+
+    const uint8_t *b = (const uint8_t *)data;
+    uint32_t n = (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
+                 ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    if (n > (size - sizeof(uint32_t)) / sizeof(ramfs_entry_t))
+        return;   /* table runs past the image */
+
+    ramfs_base    = (uint8_t *)data;
+    ramfs_size    = size;
+    ramfs_nfiles  = n;
+    ramfs_entries = (ramfs_entry_t *)(void *)(ramfs_base + sizeof(uint32_t));
+}
+
+uint32_t ramfs_count(void) { return ramfs_base ? ramfs_nfiles : 0; }
+
+const ramfs_entry_t *ramfs_entry(uint32_t i) {
+    return (ramfs_base && i < ramfs_nfiles) ? &ramfs_entries[i] : (const ramfs_entry_t *)0;
 }
 
 int ramfs_find(const char *name, uint32_t *out_offset, uint32_t *out_size) {

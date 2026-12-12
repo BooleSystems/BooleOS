@@ -154,6 +154,11 @@ typedef enum {
 
     // exec()
     MSG_EXEC_NOT_FOUND,
+    MSG_FAULT_STOPPED,
+    MSG_FAULT_PID,
+    MSG_FAULT_AT,
+    MSG_FAULT_EIP,
+    MSG_FAULT_ADDRESS,
     MSG_EXEC_APP_NO_ARCH,
     MSG_EXEC_FAILED_TO_CREATE_PAGE,
     MSG_EXEC_ELF_LOAD_FAILED,
@@ -360,6 +365,9 @@ typedef enum {
     MSG_FB_AT,
     MSG_FB_MAP_FAILED,
     MSG_FB_SCALE,
+
+    // PS/2 bytes left from before the kernel (0.30, kernel/keyboard.c)
+    MSG_KB_DROPPED,
 
     MSG_COUNT
 } msg_id_t;

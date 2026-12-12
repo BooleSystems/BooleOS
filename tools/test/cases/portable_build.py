@@ -13,6 +13,11 @@ There is only a 32-bit x86 kernel, but the programs must not depend on it
 2. The ABI checks of kernel/abi.h (size and field offsets of every structure
    a system call exchanges) hold in that build too, so the layout is the
    same in 32 and 64 bits.
+3. Phase 30: every C file of the kernel passes the same checks in 64-bit
+   mode (-fsyntax-only, with the x86 arch headers, since there is no
+   x86_64 arch directory yet and its inline assembly is i686). This is the
+   C half of R8: no user address, MMIO address or heap pointer kept in a
+   32-bit integer, no raised alignment without a reason written next to it.
 
 What runs is still only the i686 build; this one is compiled and thrown
 away."""
@@ -53,8 +58,19 @@ def run(ctx):
                                capture_output=True, text=True)
             if p.returncode != 0:
                 failed.append("%s:\n%s" % (os.path.relpath(src, ROOT), p.stderr.strip()))
+    kinc = ["-I" + os.path.join(ROOT, d) for d in
+            ("kernel", "include", os.path.join("arch", "x86", "include"))]
+    ksrcs = sorted(glob.glob(os.path.join(ROOT, "kernel", "**", "*.c"), recursive=True))
+    if not ksrcs:
+        raise TestFailure("no sources found under kernel/")
+    for src in ksrcs:
+        p = subprocess.run(["gcc", *CFLAGS, *kinc, "-fsyntax-only", src],
+                           capture_output=True, text=True)
+        if p.returncode != 0:
+            failed.append("%s:\n%s" % (os.path.relpath(src, ROOT), p.stderr.strip()))
     if failed:
         raise TestFailure("the 64-bit portability build fails (docs/compatibility.md):\n"
                           + "\n".join(failed))
     ctx.note("%d files of libnos, user/ and sdk/ build for x86_64 with -Werror, "
              "ABI layout checks included" % len(srcs))
+    ctx.note("%d kernel C files pass the same 64-bit checks" % len(ksrcs))

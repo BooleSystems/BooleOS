@@ -139,6 +139,11 @@ static const char *const g_msgs[] = {
 
     // exec()
     [MSG_EXEC_NOT_FOUND] = "[EXEC] not found: ",
+    [MSG_FAULT_STOPPED] = "[FAULT] stopped ",
+    [MSG_FAULT_PID] = " (pid ",
+    [MSG_FAULT_AT] = "): ",
+    [MSG_FAULT_EIP] = " at ",
+    [MSG_FAULT_ADDRESS] = ", address ",
     [MSG_EXEC_APP_NO_ARCH] = "[EXEC] no build for this computer in app: ",
     [MSG_EXEC_FAILED_TO_CREATE_PAGE] = "[EXEC] failed to create page directory\n",
     [MSG_EXEC_ELF_LOAD_FAILED] = "[EXEC] elf_load failed: ",
@@ -340,6 +345,7 @@ static const char *const g_msgs[] = {
     [MSG_FB_AT] = " at ",
     [MSG_FB_MAP_FAILED] = "could not map the framebuffer; the screen stays as it is, output continues on serial\n",
     [MSG_FB_SCALE] = ", 80x25 console, font scale ",
+    [MSG_KB_DROPPED] = " byte(s) left in the controller from before the kernel, dropped\n",
 };
 
 // Compile-time check: the table must reach exactly MSG_COUNT entries (its

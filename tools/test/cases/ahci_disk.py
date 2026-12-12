@@ -5,7 +5,7 @@ on the PCI bus, bring up the port and mount FAT16 through it.
 
 1. Boot: the serial log has the `[AHCI] port N: SATA disk, 65536 sectors`
    line and `[FAT16] Initializing... OK`, and `ls` lists readme.txt.
-2. `run selftest` passes 43/43 on it (file create, write, read, delete and
+2. `run selftest` passes every selftest on it (file create, write, read, delete and
    directories all go through the AHCI driver).
 3. Persistence: `mkdir`, `touch`, a clean power-off, and a second boot of the
    same image lists both.

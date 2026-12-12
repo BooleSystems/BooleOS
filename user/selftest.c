@@ -1819,6 +1819,97 @@ void _start(void) {
         else     st_pass(tname);
     }
 
+    /* 44. A fault ends only the program that caused it (Phase 30,
+       docs/scheduler.md "Faults in programs"). Three children each raise a
+       different CPU fault in ring 3 (divide error, a page fault on an
+       unmapped address, a protection fault); each one must end, its pid
+       must be gone, and this process keeps running. The kernel prints a
+       "[FAULT] stopped" line for each, which the selftest case counts. */
+    {
+        const char *tname = "a fault in a program ends only that program";
+        const char *why = 0;
+        static const int kinds[3] = { NOS_FAULT_DIVIDE, NOS_FAULT_BAD_ADDRESS, NOS_FAULT_PROTECTION };
+        for (int k = 0; k < 3 && !why; k++) {
+            int pid = nos_fork();
+            if (pid == 0) {
+                nos_debug_fault(kinds[k]);
+                nos_exit(0);   /* not reached: the fault ends this child */
+            }
+            if (pid < 0) { why = "fork() failed"; break; }
+            nos_wait(pid);
+            if (nos_kill((uint32_t)pid) != -NOS_ESRCH) why = "the faulting child is still in the process table";
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 45. Two processes writing files at the same time (Phase 30,
+       docs/fat16.md "One operation at a time"). Two children each create and
+       write six 3000-byte files (more than one cluster each, so a write
+       allocates clusters and waits on the disk several times) while the
+       other does the same. Every file must then read back exactly; two
+       writers that both took the same free cluster or directory slot would
+       leave one file with the other's bytes or missing. */
+    {
+        const char *tname = "two processes writing files at once do not mix them up";
+        const char *why = 0;
+        static char wbuf[3000];
+        static char rbuf[3001];
+        int kids[2];
+        for (int w = 0; w < 2; w++) {
+            int pid = nos_fork();
+            if (pid == 0) {
+                for (int i = 0; i < 6; i++) {
+                    char name[16] = "st_cw00.txt";
+                    name[5] = (char)('0' + w);
+                    name[6] = (char)('0' + i);
+                    for (unsigned j = 0; j < sizeof wbuf; j++)
+                        wbuf[j] = (char)('a' + (j + (unsigned)(w * 7 + i)) % 26);
+                    int fd = nos_create(name);
+                    if (fd >= 0) nos_close(fd);
+                    fd = nos_open(name);
+                    if (fd >= 0) {
+                        nos_write_file(fd, wbuf, sizeof wbuf);
+                        nos_close(fd);
+                    }
+                    nos_yield();
+                }
+                nos_exit(0);
+            }
+            kids[w] = pid;
+            if (pid < 0) why = "fork() failed";
+        }
+        for (int w = 0; w < 2; w++)
+            if (kids[w] > 0) nos_wait(kids[w]);
+        for (int w = 0; w < 2 && !why; w++) {
+            for (int i = 0; i < 6 && !why; i++) {
+                char name[16] = "st_cw00.txt";
+                name[5] = (char)('0' + w);
+                name[6] = (char)('0' + i);
+                for (unsigned j = 0; j < sizeof wbuf; j++)
+                    wbuf[j] = (char)('a' + (j + (unsigned)(w * 7 + i)) % 26);
+                int fd = nos_open(name);
+                if (fd < 0) { why = "a file written by one of the two processes is missing"; break; }
+                int got = 0, n;
+                while (got < (int)sizeof rbuf - 1 &&
+                       (n = nos_read(fd, rbuf + got, (unsigned)(sizeof rbuf - 1 - got))) > 0)
+                    got += n;
+                nos_close(fd);
+                if (got != (int)sizeof wbuf || memcmp(rbuf, wbuf, sizeof wbuf) != 0)
+                    why = "a file read back with the wrong size or bytes";
+            }
+        }
+        for (int w = 0; w < 2; w++)
+            for (int i = 0; i < 6; i++) {
+                char name[16] = "st_cw00.txt";
+                name[5] = (char)('0' + w);
+                name[6] = (char)('0' + i);
+                nos_unlink(name);
+            }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));

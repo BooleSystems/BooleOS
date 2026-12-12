@@ -8,8 +8,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "../hal.h"
+#include "arch/page.h"
 
-#define PAGE_SIZE 4096  // 4KB per page
+#define PAGE_SIZE ARCH_PAGE_SIZE  // from the architecture (include/arch/page.h)
 
 // Initializes the PMM from the bootloader's memory map (boot_get_memory_map()).
 // Only BOOT_MEM_USABLE regions become allocatable, and only the part of them

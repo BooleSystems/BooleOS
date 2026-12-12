@@ -46,13 +46,13 @@ FAT16 has two structurally different kinds of directory, and the design here tre
 - **Whole-file replace on a full disk (Phase 27).** `fat16_write_file()` first counts the clusters the new content needs. If that many are free, it writes the new content to fresh clusters, points the dirent at them, and only then frees the old chain, so the old file stays whole if anything fails on the way. If not, but the free clusters plus the old chain are enough, it frees the old chain first and reuses it (the only way the write can fit). If even that is not enough, it returns -1 and changes nothing. A failure halfway frees the new partial chain. Before, it always freed the old chain first and wrote over it, so a rewrite that did not fit left a corrupted file and leaked clusters; the selftest's disk-full test found it.
 - `fat16_write_at(parent_cluster, name, pos, ...)`: positional write that grows the cluster chain as needed. The dirent is looked up fresh on every call (a stale cached `fd->first`/`fd->size`, e.g. after a truncate, is harmless), `pos` must be ≤ the current size (no sparse files), the FAT is flushed only when the chain grew, and data goes to disk first, then the FAT, then the dirent, so an I/O failure never leaves a dirent claiming more than was written.
 - `fat16_get_path(cluster, out, size)` (for `pwd`/`SYS_GETCWD`): rebuilds a directory's absolute path by walking up through each `..` entry and finding the child's name in its parent (`dir_find_child_name()`); names are 8.3 uppercase via the shared `dirent_display_name()` (also used by `fat16_readdir()`); depth capped at `FAT16_PATH_MAX_DEPTH` (16) to survive a corrupted `..` chain; the root needs no disk access.
-- **Known limitation:** `dir_buf` and `sector_buf` are single global buffers shared by every FAT16 caller and held across blocking `ata_write_sector()` calls, so a concurrent FAT16 call from another process can clobber them. The fix is the whole-operation FAT16 lock of ROADMAP Phase 30.
+- `dir_buf` and `sector_buf` are single global buffers shared by every FAT16 caller and held across blocking disk calls. Before 0.30 a concurrent FAT16 call from another process could clobber them; the whole-operation lock of 0.30 ("One operation at a time" below) fixed that.
 
 ## `exec()` loads programs from FAT16 (Phase 19)
 
 `exec()` (`kernel/exec.c`) is a consumer of `vfs_open()` like any file open: it does **not** have its own lookup. `vfs_open()` tries the ramfs first (system programs; a disk file can never shadow one) and then FAT16 through `fat16_find()`, resolving a relative path against the caller's `cwd_cluster` — the same parameter `exec()` already received to give the new process its own cwd. A ramfs program is loaded straight from the image in memory. A FAT16 program is **read** from disk: its size comes from the directory entry (0 or more than `EXEC_MAX_FILE_SIZE`, 16 MB, is refused), it is read whole with `vfs_read()` into a temporary `kmalloc` buffer, `elf_load()` copies its segments into the new address space, and the buffer is freed. The `vfs_fd_t` is a local variable of `exec()`; it never enters a process's fd table. The heap grows to hold it (up to 64 MB, see `docs/memory.md`); when RAM runs out the exec fails with "out of memory to load the program file".
 
-**Known hazard (Phase 30):** `sector_buf`/`dir_buf` are single global buffers shared by every FAT16 caller and held across blocking `block_read_sector()`/`block_write_sector()` calls. `exec()` adds a long sequence of blocking sector reads (one per sector of the program) to that exposure: a concurrent FAT16 operation from another process during an `exec()` can corrupt the read. The fix is the whole-operation FAT16 lock of ROADMAP Phase 30, not something `exec()` can avoid on its own.
+`exec()` reads a program with a series of `vfs_read()` calls. Before 0.30 a concurrent FAT16 operation from another process could corrupt one of those reads through the shared `sector_buf`; since 0.30 each `fat16_read_at()` runs whole under the file system lock ("One operation at a time" below).
 
 ## Deleting files and directories (Phase 22)
 
@@ -70,7 +70,7 @@ A deleted slot (`0xE5`) is skipped by `dir_lookup()` and reused by `dir_insert()
 
 **Interrupts and locking.** Only the in-memory steps run with interrupts off: the busy check, freeing the chain, and `fat16_alloc_cluster()` (which also runs under `irq_save()`/`irq_restore()` now, so two processes can't claim the same free cluster or claim one that is being freed). Disk I/O can't run that way: `ata_wait_irq()` blocks the caller until IRQ14 arrives and re-enables interrupts itself.
 
-**Known race (Phase 30 debt, not fixed here).** Nothing stops two processes from working on the same directory sector at once. Process A reads the sector, blocks on the disk, and process B writes a new entry into the same sector; when A writes its copy back with the `0xE5` mark, B's entry is lost. The busy check has the same gap: a process can open the file after the check passes and before the dirent is written. Both are the same missing whole-operation FAT16 lock already described under "Later FAT16 changes (Phase 17)" (`dir_buf`/`sector_buf` shared across blocking I/O). The fix is ROADMAP Phase 30.
+**Race fixed in 0.30.** Before the file system lock, nothing stopped two processes from working on the same directory sector at once. Process A reads the sector, blocks on the disk, and process B writes a new entry into the same sector; when A writes its copy back with the `0xE5` mark, B's entry is lost. The busy check has the same gap: a process can open the file after the check passes and before the dirent is written. Both are the same missing whole-operation FAT16 lock already described under "Later FAT16 changes (Phase 17)" (`dir_buf`/`sector_buf` shared across blocking I/O). Since 0.30 every FAT16 call runs whole under one lock ("One operation at a time" below). The busy check and the delete are now one locked call, so the dirent race is gone; a file opened by another process between two separate calls is still possible, and is what the busy check is for.
 
 *Reproduced failure, cause not isolated (found while validating Phase 22).* A single `run selftest` gave 31/31 on two clean boots. Two selftests at once (a second `run selftest` typed before the first one ended; `run` doesn't wait) gave `[FAIL] cleanup: every test file and directory deleted: a test directory still exists` and 30/31. This case can't tell the sector race from designed behavior. Both instances use the same fixed names (`selftest_dir`, `st_d1/...`, `st_cwd`, ...), so when one reaches its cleanup, the other can still be `cd`'d into one of those directories, or its test-30 child can still be alive in `st_cwd`. `rmdir` refuses a directory that is some process's cwd, and the cleanup reports exactly this message. The race above can produce the same message too (a lost dirent write, or a directory the other instance re-created after the `rmdir`). Running two selftests at once is therefore not a clean test of the FAT16 lock. Checking the Phase 30 fix will need a test whose processes use different names on purpose.
 
@@ -86,6 +86,32 @@ A deleted slot (`0xE5`) is skipped by `dir_lookup()` and reused by `dir_insert()
 - Both the IRQ handler and the gate re-check that a waiter is still in its wait state (`PROCESS_SLEEPING` for the IRQ wait, `PROCESS_BLOCKED` for the gate) before waking it, so a process killed (`kill <pid>`) while waiting can't have its (possibly already reused) process-table slot resurrected by a late wake-up
 - `probe()`, disk detection, `fat16.c`, and `vfs.c` were unchanged by Phase 12. `probe()` changed in 0.24.2, see "Disk detection" below
 - **`g_irq_fired` is reset for every new command, right BEFORE its `outb(REG_CMD, ...)`, not just when a wait for one finishes** — found and fixed during Phase 15's own testing, as an intermittent (timing-dependent) bug, not a Phase 12 regression that had ever been exercised this way before. The drive raises a real completion IRQ for *every* command, including the ones serviced by the early-boot polling fallback above (`fat16_init()`'s ~65 BPB/FAT reads, run before any process exists) — but that polling path never calls `ata_wait_irq()`, the only place that used to consume `g_irq_fired`. Left dirty like that, a *later*, genuinely IRQ-driven wait could see that stale "already fired" and skip waiting for its own command's real completion, checking `DRQ` before the drive was actually ready — intermittently, depending on whether the drive happened to already be ready by coincidence. Resetting the flag at command-issue time (in both `ata_read_sector` and `ata_write_sector`, for `CMD_READ`/`CMD_WRITE`/`CMD_FLUSH` alike) means no leftover signal from any prior command, polled or IRQ-driven, can be mistaken for the one just issued. Until 0.24.0 the reset came right AFTER the `outb` for read and flush, which could erase the new command's own IRQ if it arrived in between; it now comes before. (Measured with a trace in 0.24.0: that window was never hit in ~140 000 waits over 10 selftest runs, but nothing prevented it.)
+
+## One operation at a time (Phase 30)
+
+Every public FAT16 call (`fat16_find`, `fat16_read_at`, `fat16_create`,
+`fat16_mkdir`, `fat16_write_file`, `fat16_write_at`, `fat16_readdir`,
+`fat16_resolve_dir`, `fat16_get_path`, `fat16_unlink`, `fat16_rmdir`) runs
+whole under one lock in `kernel/fs/fat16.c`. Before 0.30 only each sector
+command was protected (the ATA gate), so two processes could interleave
+inside a call: both pick the same free directory slot, write back a stale copy
+of a directory sector, or read through the shared `sector_buf` while the other
+filled it.
+
+- A process that finds the lock taken sleeps one tick and tries again. It is
+  recursive for its owner, so a call that ends in another public call (a write
+  that resolves a path) does not deadlock.
+- Disk waits happen with the lock held. Calls that touch the disk are short
+  (one file, one directory), and a long reader like `exec()` takes and gives
+  back the lock on every `vfs_read()`.
+- A process killed while it holds the lock (Ctrl+C during a write) gives it
+  back from `process_exit()` (`fat16_process_exited()`), next to the ATA
+  gate's own cleanup. What it had half written stays as half written; the
+  lock does not make a write atomic on disk.
+- Code with no current process (boot, the idle loop) takes no lock. Nothing
+  else runs then.
+- Selftest 45 has two processes write six multi-cluster files each at the
+  same time and reads every file back.
 
 ## Relevant files
 

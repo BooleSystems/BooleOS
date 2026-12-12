@@ -233,6 +233,7 @@ disk: $(DISK_IMG)
 # elf.c, the linker script or the size of a user program.
 test-elf: user
 	gcc -std=gnu99 -O1 -Wall -Wextra -Wno-int-to-pointer-cast -DVMM_HOST_TEST -I$(ROOT)/kernel \
+	    -I$(ROOT)/include -I$(ROOT)/arch/x86/include \
 	    -o $(BUILD)/test_elf_load $(ROOT)/tools/test_elf_load.c $(ROOT)/kernel/elf.c
 	$(BUILD)/test_elf_load $(wildcard $(BUILD)/user/*.elf)
 

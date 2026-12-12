@@ -101,9 +101,11 @@ static void cmd_echo(const char *line) {
 /* DEBUG TOOL — `crash <de|pf|gpf|fb>` makes this (user-mode) process raise a known
    CPU exception on purpose, so the crash pipeline (the exception handler saving
    the dump, the reset, Safe Mode showing it) can be tested repeatably without
-   waiting for a real bug. BooleOS has no per-process fault isolation yet, so a
-   fault in ring 3 takes the same fatal path as one in the kernel. See
-   docs/safemode.md. */
+   waiting for a real bug. Since 0.30 a fault in a program ends only that
+   program, but the boot shell is the one process nothing restarts, so a
+   fault in it still takes the fatal path (docs/scheduler.md, "Faults in
+   programs"). `crash` run from a second shell started with `run shell`
+   ends only that shell. See docs/safemode.md. */
 static void cmd_crash(const char *arg) {
     if (strcmp(arg, "de") == 0) {
         sh_puts(msg(UMSG_SH_CRASH_DE));

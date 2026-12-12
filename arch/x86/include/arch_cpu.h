@@ -28,6 +28,18 @@ static inline void irq_restore(uint32_t flags) {
 static inline void cpu_irq_disable(void) { __asm__ volatile ("cli" ::: "memory"); }
 static inline void cpu_irq_enable(void)  { __asm__ volatile ("sti" ::: "memory"); }
 
+/* Memory barriers for rings shared with a device (Phase 30,
+   docs/compatibility.md R8). x86 keeps stores in order with other stores and
+   loads in order with other loads, and an uncached MMIO write is not moved
+   ahead of earlier stores, so cpu_wmb() and cpu_rmb() only have to stop the
+   compiler. A store followed by a load of another address can still pass
+   each other; cpu_mb() orders that too (a locked add to the stack, which
+   every x86 CPU has, unlike mfence). ARM64, RISC-V and LoongArch need real
+   barrier instructions for all three. */
+static inline void cpu_wmb(void) { __asm__ volatile ("" ::: "memory"); }
+static inline void cpu_rmb(void) { __asm__ volatile ("" ::: "memory"); }
+static inline void cpu_mb(void)  { __asm__ volatile ("lock; addl $0, (%%esp)" ::: "memory", "cc"); }
+
 /* "sti; hlt" in one statement: sti takes effect after the next instruction,
    so an interrupt pending at the sti is delivered after the hlt starts and
    wakes it (docs/scheduler.md, "Idle loop"). */

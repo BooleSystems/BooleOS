@@ -84,4 +84,9 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
 /* The argument the next exec() from the kernel itself gets (SYS_GETARG). */
 void syscall_set_boot_arg(const char *s);
 
+/* A CPU fault in a program (ring 3) ends that program (Phase 30). Called
+   from the architecture's exception handler; returns 0 when the fault must
+   take the crash path (no process, or the boot shell), else never returns. */
+int syscall_fault_exit(const char *what, uint32_t eip, int has_addr, uint32_t addr);
+
 #endif

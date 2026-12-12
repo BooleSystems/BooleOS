@@ -122,7 +122,10 @@ typedef struct {
     uint32_t cycle;
 } ring_t;
 
-/* One enumerated device. The first page holds what the controller writes
+/* The 4096s in this file are the xHCI's own 4 KB unit (the controller's
+   PAGESIZE register is at least 4 KB, and its contexts and rings follow it),
+   not the CPU's page size, so they stay literal (docs/compatibility.md R8).
+   One enumerated device. The first page holds what the controller writes
    (output context) and the two transfer rings; the input context starts on
    the second page so it never crosses a page boundary. */
 typedef struct {
@@ -152,10 +155,10 @@ static uint32_t g_evt_deq = 0;
 static uint32_t g_evt_ccs = 1;
 
 static uint32_t g_base = 0;       /* BAR0, physical */
-static uint32_t g_regs = 0;       /* BAR0 in the device window (vmm_map_mmio()) */
-static uint32_t g_op = 0;
-static uint32_t g_rt = 0;
-static uint32_t g_db = 0;
+static uintptr_t g_regs = 0;       /* BAR0 in the device window (vmm_map_mmio()) */
+static uintptr_t g_op = 0;
+static uintptr_t g_rt = 0;
+static uintptr_t g_db = 0;
 static uint32_t g_ctx_size = 32;
 static uint32_t g_max_ports = 0;
 static uint32_t g_max_slots = 0;
@@ -180,17 +183,20 @@ static void log_x(uint32_t v, int digits) {
     for (int i = digits - 1; i >= 0; i--) serial_putchar(hx[(v >> (i * 4)) & 0xF]);
 }
 
-static inline uint32_t rd(uint32_t addr) { return *(volatile uint32_t *)addr; }
-static inline void wr(uint32_t addr, uint32_t v) { *(volatile uint32_t *)addr = v; }
-static inline uint8_t rd8(uint32_t addr) { return *(volatile uint8_t *)addr; }
-static inline void barrier(void) { cpu_compiler_barrier(); }
+static inline uint32_t rd(uintptr_t addr) { return *(volatile uint32_t *)addr; }
+static inline void wr(uintptr_t addr, uint32_t v) { *(volatile uint32_t *)addr = v; }
+static inline uint8_t rd8(uintptr_t addr) { return *(volatile uint8_t *)addr; }
 
 static void zero(void *p, uint32_t n) {
     uint8_t *b = (uint8_t *)p;
     while (n--) *b++ = 0;
 }
 
-static inline uint32_t phys(const volatile void *p) { return (uint32_t)p; }
+/* The controller is handed physical addresses. Everything it reads lives in
+   the kernel image or low memory, which i686 maps 1:1 (first 8 MB), so the
+   virtual address is the physical one. A 64-bit port needs virt_to_phys()
+   here (docs/compatibility.md, R8). */
+static inline uint32_t phys(const volatile void *p) { return (uint32_t)(uintptr_t)p; }
 
 /* Waits until (rd(addr) & mask) == want, at most ms milliseconds (PIT
    ticks; interrupts are on during the boot enumeration). */
@@ -218,7 +224,7 @@ static void ring_wrap(ring_t *r) {
     l->d0 = phys(r->trbs);
     l->d1 = 0;
     l->d2 = 0;
-    barrier();
+    cpu_wmb();   /* the Link TRB's words before its cycle bit */
     l->d3 = TRB_TYPE(TRB_LINK) | TRB_TC | r->cycle;
     r->cycle ^= 1;
     r->enq = 0;
@@ -236,14 +242,14 @@ static volatile trb_t *ring_push(ring_t *r, uint32_t d0, uint32_t d1, uint32_t d
     t->d0 = d0;
     t->d1 = d1;
     t->d2 = d2;
-    barrier();
+    cpu_wmb();   /* the TRB's words before its cycle bit */
     t->d3 = (d3 & ~1u) | r->cycle;   /* the cycle bit hands the TRB over: last */
     r->enq++;
     return t;
 }
 
 static inline void doorbell(uint32_t slot, uint32_t target) {
-    barrier();
+    cpu_wmb();   /* every TRB of the transfer before the doorbell */
     wr(g_db + slot * 4, target);
 }
 
@@ -253,7 +259,7 @@ static int evt_pop(trb_t *e) {
     volatile trb_t *t = &g_evt_trbs[g_evt_deq];
     uint32_t d3 = t->d3;
     if ((d3 & 1) != g_evt_ccs) return 0;
-    barrier();
+    cpu_rmb();   /* the cycle bit before the rest of the event */
     e->d0 = t->d0;
     e->d1 = t->d1;
     e->d2 = t->d2;
@@ -308,15 +314,17 @@ static uint32_t command(uint32_t d0, uint32_t d1, uint32_t d2, uint32_t d3, uint
 }
 
 /* ── contexts ──────────────────────────────────────────────────────── */
+/* in_ctx is 64-byte aligned and g_ctx_size is 32 or 64, so every context
+   starts on a 4-byte boundary; the void cast tells the compiler so. */
 
 static inline volatile uint32_t *in_ctrl(int i) {
-    return (volatile uint32_t *)&g_devmem[i].in_ctx[0];
+    return (volatile uint32_t *)(volatile void *)&g_devmem[i].in_ctx[0];
 }
 static inline volatile uint32_t *in_slot(int i) {
-    return (volatile uint32_t *)&g_devmem[i].in_ctx[g_ctx_size];
+    return (volatile uint32_t *)(volatile void *)&g_devmem[i].in_ctx[g_ctx_size];
 }
 static inline volatile uint32_t *in_ep(int i, uint32_t dci) {
-    return (volatile uint32_t *)&g_devmem[i].in_ctx[(dci + 1) * g_ctx_size];
+    return (volatile uint32_t *)(volatile void *)&g_devmem[i].in_ctx[(dci + 1) * g_ctx_size];
 }
 
 /* ── control transfers on endpoint 0 ───────────────────────────────── */
@@ -579,7 +587,7 @@ static int controller_init(void) {
     pci_config_write16(g_pci_bus, g_pci_dev, g_pci_fn, 0x04,
                        (uint16_t)(pcmd | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
 
-    uint32_t regs = (uint32_t)vmm_map_mmio(g_base, size);
+    uintptr_t regs = (uintptr_t)vmm_map_mmio(g_base, size);
     if (!regs) return fail("cannot map the registers");
     g_regs = regs;
 
@@ -617,7 +625,7 @@ static int controller_init(void) {
     for (uint32_t k = 0; k < nscratch; k++) {
         uint32_t pg = pmm_alloc_page_low();
         if (!pg || pg >= 0x00800000u) return fail("no memory for scratchpad buffers");
-        zero((void *)pg, 4096);
+        zero((void *)(uintptr_t)pg, PAGE_SIZE);   /* low memory, mapped 1:1 */
         g_scratch_arr[k * 2] = pg;
         g_scratch_arr[k * 2 + 1] = 0;
     }

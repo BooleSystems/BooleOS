@@ -22,6 +22,15 @@ plus the xHCI slot id for a USB device.
 - `kernel/keyboard.c` (IRQ1) translates PS/2 scan code set 1, with the `E0`
   prefixed keys, to key codes. The fake shifts some keyboards send around the
   extended keys are dropped.
+  At init (0.30) it reads and drops the bytes already waiting in the PS/2
+  controller, at most 64, and the boot screen says how many on a `[KB]`
+  line. A key pressed or released before the kernel reset the PIC (Enter to
+  leave GRUB, released during the boot) leaves its byte there, and the PIC
+  reset loses the IRQ1 edge for it; the controller raises IRQ1 again only
+  once the byte is read, so on v86 and real PCs the keyboard stayed silent
+  until a reboot. The IRQ1 handler returns without reading when the status
+  port (0x64) says the buffer is empty: port 0x60 then still holds the last
+  byte, and reading it would repeat that key.
 - `kernel/drivers/usb_hid.c` (timer interrupt) translates HID usage codes
   ([usb.md](usb.md)).
 
@@ -126,4 +135,5 @@ The `input_queue` test case builds this file on the host with
 `tools/test_input_queue.c` and checks event order, device ids, modifiers, the
 text a key gives, a full queue and wrap-around (`make test-input`, no QEMU).
 Nothing in user space can push an event, so the selftest cannot cover it.
-The `super_key` case covers the Super key in QEMU (docs/testing.md).
+The `super_key` case covers the Super key in QEMU, and `kbd_early` the bytes
+left in the controller at boot (docs/testing.md).

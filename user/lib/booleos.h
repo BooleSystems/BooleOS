@@ -169,8 +169,9 @@ int nos_shutdown(void);
    and bad-pointer cases; programs use the named wrappers above).
    nos_debug_fault() raises a CPU fault on purpose: NOS_FAULT_DIVIDE (#DE),
    NOS_FAULT_BAD_ADDRESS (#PF on an unmapped address) or NOS_FAULT_PROTECTION
-   (#GP on x86). Does not return when the fault is taken. The shell's
-   `crash` debug command. */
+   (#GP on x86). Does not return when the fault is taken: the kernel ends the
+   program (the boot shell takes the crash path instead). The shell's
+   `crash` debug command and selftest 44. */
 #define NOS_FAULT_DIVIDE       0
 #define NOS_FAULT_BAD_ADDRESS  1
 #define NOS_FAULT_PROTECTION   2

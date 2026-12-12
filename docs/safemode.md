@@ -76,7 +76,7 @@ crash_ticks=48210
 | `crash pf` | read of the unmapped address `0xDEADBEEF`, `#PF` (vector 14, error code 4: not-present, read, user) |
 | `crash gpf` | load of the invalid segment selector `0xFFFF`, `#GP` (vector 13) |
 
-It is documented as a **debug tool** in `help`. The fault happens in ring 3, but BooleOS has no per-process fault isolation yet, so a user-mode fault takes the same fatal path as a kernel one (which is what the handler is for).
+It is documented as a **debug tool** in `help`. The fault happens in ring 3. Since 0.30 a fault in any other program ends only that program, but the boot shell is the one process nothing restarts, so a fault in it takes the same fatal path as a kernel one, which is what makes `crash` a test of this pipeline (`docs/scheduler.md`, "Faults in programs").
 
 **How to test (`make run-reboot-test`, not `make run`):** the normal `make run` passes `-no-reboot` on purpose, which makes QEMU *exit* when the guest resets. `make run-reboot-test` lets the reset happen, so the whole cycle — crash, dump, reset, GRUB, kernel, Safe Mode with the banner — runs in one window:
 

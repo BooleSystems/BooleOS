@@ -22,7 +22,7 @@ void arch_set_kernel_stack(uintptr_t stack_top);
 
 // Leaves the kernel for user mode at entry, with user stack user_sp.
 // Does not return.
-void arch_enter_user(uint32_t entry, uint32_t user_sp) __attribute__((noreturn));
+void arch_enter_user(uintptr_t entry, uintptr_t user_sp) __attribute__((noreturn));
 
 // Prepares a new kernel stack (stack_top = one past its highest byte) so the
 // first context_switch() to it starts entry(). Returns the stack pointer to

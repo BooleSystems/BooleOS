@@ -131,4 +131,9 @@ int fat16_unlink(uint32_t dir_cluster, const char *path, fat16_busy_fn busy);
    deleted/free slots; otherwise same as fat16_unlink(). Returns 0 or -1. */
 int fat16_rmdir(uint32_t dir_cluster, const char *path, fat16_busy_fn busy);
 
+/* process_exit() calls this: a process killed in the middle of a file system
+   call gives the lock back (Phase 30). */
+struct process;
+void fat16_process_exited(struct process *process);
+
 #endif

@@ -23,7 +23,7 @@ from qemu_driver import booted_vm, full_marker_file, TestFailure, Timeout, TEST_
 
 ORDER = 2
 COST = 16   # seconds on CI, for run.py --shard
-EXPECTED_TOTAL = 43   # docs/testing.md; bump when a selftest is added
+EXPECTED_TOTAL = 45   # docs/testing.md; bump when a selftest is added
 # Test 40 waits 50 ticks (500 ms at 100 Hz) between these two lines; the host
 # clock must see 0.3 to 3 s between them. Loose on purpose (TCG, a busy host,
 # 50 ms polling): it catches a timer programmed at the wrong rate, not jitter.
@@ -82,6 +82,12 @@ def one_run(ctx, n, threshold, base, runs_note=None):
                                     % (waited, TIMER_MIN_S, TIMER_MAX_S))
                 elif runs_note is not None:
                     runs_note.append(waited)
+        # test 44: three children fault in ring 3, each ends alone with one line
+        faults = re.findall(r"\[FAULT\] stopped selftest \(pid \d+\): ", out)
+        if m and len(faults) != 3:
+            problems.append("%d '[FAULT] stopped selftest' lines, expected 3 (test 44)" % len(faults))
+        if "KERNEL EXCEPTION" in out.upper() or "Restarting into Safe Mode" in out:
+            problems.append("the crash path ran during the selftest")
         fails = [l.strip() for l in out.splitlines() if "[FAIL]" in l]
         if fails:
             problems.append("%d FAIL line(s), first: %s" % (len(fails), fails[0]))

@@ -113,9 +113,15 @@ def run(ctx):
                 bad.append("tools/compat/%d.%d/%s is missing (copy it from the closing build)" % (vkey + (f,)))
         outp = os.path.join(cdir, "ABICHECK.out")
         if os.path.exists(outp):
+            # The program ABI, not the release: it moves only when a system
+            # call changes (kernel/abi_note.h), so 0.30 still builds for 0.29.
+            note = read("kernel", "abi_note.h")
+            abi = tuple(int(re.search(r"#define BOOLEOS_ABI_%s (\d+)" % k, note).group(1))
+                        for k in ("MAJOR", "MINOR"))
             first = open(outp, encoding="ascii").readline().rstrip("\n")
-            if first != r"abicheck: built for ABI %d\.%d" % vkey:
-                bad.append("tools/compat/%d.%d/ABICHECK.out: first line is %r" % (vkey + (first,)))
+            if first != r"abicheck: built for ABI %d\.%d" % abi:
+                bad.append("tools/compat/%d.%d/ABICHECK.out: first line is %r, the ABI is %d.%d"
+                           % (vkey + (first,) + abi))
 
     # TODO.md keeps no WIP stub of a closed version
     todo = read("docs", "TODO.md")

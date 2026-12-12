@@ -22,6 +22,9 @@ order. Blank output lines are ignored.
   `<X.Y>/ABICHECK.ELF` and `abicheck.out` to `<X.Y>/ABICHECK.out`, with the
   `\d+\.\d+` of its first line replaced by the release's ABI version
   (CLAUDE.md, release checklist; `release_checklist` fails without them).
+  That is the program ABI of `kernel/abi_note.h`, not the release number:
+  it moves only when a system call changes, so `0.30/ABICHECK.out` says ABI
+  0.29.
 
 Before 1.0 the interface may still change on purpose. When it does, a stored
 `.out` is updated in the same commit, with a line in CHANGELOG.md that says

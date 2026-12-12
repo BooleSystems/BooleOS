@@ -82,7 +82,7 @@ static uint8_t           g_fis[256]     __attribute__((aligned(256)));
 static ahci_cmd_table_t  g_table        __attribute__((aligned(128)));
 static uint8_t           g_bounce[512]  __attribute__((aligned(16)));
 
-static uint32_t g_abar = 0;          /* physical until ahci_vmm_ready(), then its address in the device window */
+static uintptr_t g_abar = 0;          /* physical until ahci_vmm_ready(), then its address in the device window */
 static int      g_port = -1;
 static int      g_ready = 0;
 static uint32_t g_sectors = 0;
@@ -166,7 +166,7 @@ static int run_command(uint8_t ata_cmd, uint32_t lba, int write, int count) {
 
     wr(PRD(P_IS), 0xFFFFFFFFu);
     wr(PRD(P_SERR), 0xFFFFFFFFu);
-    cpu_compiler_barrier();
+    cpu_wmb();   /* command header, table and FIS before the doorbell */
     wr(PRD(P_CI), 1u);
 
     for (uint32_t i = 0; i < SPIN_LIMIT; i++) {
@@ -251,7 +251,7 @@ int ahci_init(void) {
 
     /* IDENTIFY DEVICE: needs LBA48 (READ/WRITE DMA EXT) and gives the size. */
     if (run_command(ATA_CMD_IDENTIFY, 0, 0, 0) != 0) { log_s("[AHCI] IDENTIFY failed\n"); return 0; }
-    uint16_t *id = (uint16_t *)g_bounce;
+    uint16_t *id = (uint16_t *)(void *)g_bounce;   /* g_bounce is 16-byte aligned */
     if (!(id[83] & (1u << 10))) { log_s("[AHCI] disk has no LBA48\n"); return 0; }
     uint32_t lo = (uint32_t)id[100] | ((uint32_t)id[101] << 16);
     uint32_t hi = (uint32_t)id[102] | ((uint32_t)id[103] << 16);
@@ -277,7 +277,7 @@ int ahci_vmm_ready(void) {
         g_ready = 0;
         return -1;
     }
-    g_abar = (uint32_t)v;
+    g_abar = (uintptr_t)v;
     return 0;
 }
 

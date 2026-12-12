@@ -147,8 +147,15 @@ static void e1000_wr32(uint32_t reg, uint32_t val) {
     g_mmio[reg / 4] = val;
 }
 
+/* Rings and buffers are low-memory frames (pmm_alloc_page_low()), which i686
+   maps 1:1, so a frame's physical address is also where the kernel reads it.
+   A 64-bit port goes through phys_to_virt() here (docs/compatibility.md, R8). */
+static volatile void *low_frame(uint32_t phys) {
+    return (volatile void *)(uintptr_t)phys;
+}
+
 static volatile uint32_t *desc(uint32_t ring, uint32_t i) {
-    return (volatile uint32_t *)(ring + i * DESC_DWORDS * 4);
+    return (volatile uint32_t *)low_frame(ring + i * DESC_DWORDS * 4);
 }
 
 static uint32_t rx_buf_addr(uint32_t i) {
@@ -156,7 +163,7 @@ static uint32_t rx_buf_addr(uint32_t i) {
 }
 
 static void zero_page(uint32_t addr) {
-    volatile uint32_t *p = (volatile uint32_t *)addr;
+    volatile uint32_t *p = (volatile uint32_t *)low_frame(addr);
     for (uint32_t i = 0; i < PAGE_SIZE / 4; i++) p[i] = 0;
 }
 
@@ -215,7 +222,7 @@ static void e1000_release(void) {
     /* The registers stay in the device window (vmm_map_mmio() never takes
        a mapping back); unmapping the pages makes a stray access fault. */
     for (uint32_t off = 0; off < g_mmio_mapped; off += PAGE_SIZE)
-        vmm_unmap_page(((uint32_t)g_mmio & ~0xFFFu) + off);
+        vmm_unmap_page(((uintptr_t)g_mmio & ~(uintptr_t)(PAGE_SIZE - 1)) + off);
     g_mmio_mapped = 0;
     g_mmio = 0;
     g_ready = 0;
@@ -423,7 +430,7 @@ int e1000_send(const uint8_t *frame, uint16_t len) {
 
     volatile uint32_t *d = desc(g_tx_ring, g_tx_tail);
 
-    volatile uint8_t *buf = (volatile uint8_t *)g_tx_buf;
+    volatile uint8_t *buf = (volatile uint8_t *)low_frame(g_tx_buf);
     for (uint16_t i = 0; i < len; i++) buf[i] = frame[i];
 
     d[0] = g_tx_buf;
@@ -432,6 +439,7 @@ int e1000_send(const uint8_t *frame, uint16_t len) {
     d[3] = 0;
     g_tx_tail = (g_tx_tail + 1) % NDESC;
     g_tx_count++;
+    cpu_wmb();   /* the frame and the descriptor before the tail move */
     e1000_wr32(REG_TDT, g_tx_tail);
 
     uint32_t start = timer_get_ticks();
@@ -452,8 +460,8 @@ int e1000_poll_rx(uint8_t *out, uint16_t max) {
     if (!(st & RXD_STA_DD)) return 0;
     /* d is volatile, so every poll reads the status from memory. The
        barrier keeps the compiler from reading the length or the buffer
-       before the DD check (x86 does not reorder loads with loads). */
-    cpu_compiler_barrier();
+       before the DD check. */
+    cpu_rmb();
 
     uint32_t len    = d[2] & 0xFFFF;
     uint32_t errors = (st >> 8) & 0xFF;
@@ -461,7 +469,7 @@ int e1000_poll_rx(uint8_t *out, uint16_t max) {
     if (!(st & RXD_STA_EOP) || errors || len == 0 || len > RX_BUF_SIZE || len > max) {
         result = -1;   /* split, bad or too big for the caller: dropped */
     } else {
-        const volatile uint8_t *src = (const volatile uint8_t *)rx_buf_addr(i);
+        const volatile uint8_t *src = (const volatile uint8_t *)low_frame(rx_buf_addr(i));
         for (uint32_t k = 0; k < len; k++) out[k] = src[k];
         result = (int)len;
     }
@@ -470,6 +478,7 @@ int e1000_poll_rx(uint8_t *out, uint16_t max) {
        descriptor (the card stops one short of the tail). */
     d[2] = 0;
     d[3] = 0;
+    cpu_wmb();   /* the cleared descriptor before the card may use it */
     e1000_wr32(REG_RDT, i);
     g_rx_next = (i + 1) % NDESC;
     return result;

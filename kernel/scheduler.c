@@ -31,7 +31,7 @@ static void user_task_bootstrap(void) {
     process_t *p = process_current();
     if (!p) return;
     arch_set_kernel_stack((uintptr_t)p->stack + p->stack_size);
-    arch_enter_user((uint32_t)p->arg, p->user_esp);
+    arch_enter_user((uintptr_t)p->arg, p->user_esp);
     /* does not return */
 }
 

@@ -51,7 +51,9 @@ static inline uint32_t to_native(uint32_t rgb) {
 
 static inline void store(uint8_t *p, uint32_t native) {
     if (g_fb.bpp == 32) {
-        *(volatile uint32_t *)p = native;
+        /* 32-bit pixels: the buffer is page-aligned and the pitch a
+           multiple of 4, so every pixel is 4-byte aligned. */
+        *(volatile uint32_t *)(void *)p = native;
     } else {
         p[0] = (uint8_t)native;
         p[1] = (uint8_t)(native >> 8);
@@ -77,7 +79,7 @@ void cathode_fill_rect(int x, int y, int w, int h, uint32_t rgb) {
     for (int r = 0; r < h; r++) {
         uint8_t *p = g_base + (uint32_t)(y + r) * g_fb.pitch + (uint32_t)x * bpp;
         if (bpp == 4) {
-            volatile uint32_t *q = (volatile uint32_t *)p;
+            volatile uint32_t *q = (volatile uint32_t *)(void *)p;   /* aligned, see store() */
             for (int c = 0; c < w; c++) q[c] = n;
         } else {
             for (int c = 0; c < w; c++, p += 3) store(p, n);
