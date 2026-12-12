@@ -18,13 +18,14 @@ Current version: **0.24.0** (`kernel/version.h`). Last closed phase:
 `0.24.0`, tagged `v0.24.0`. Next: Phase 25 (AHCI). `nightly` carries
 `0.25.0-nightly` work from here on.
 
-`cd tools && make test` validates headless (docs/testing.md, 8 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 10 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly`. Still open in docs/TODO.md: the ATA probe "no disk"
 (~3% of boots, the `boot_flake` case is XFAIL) and the selftest hangs seen
-only before the idle-loop fix. The harness does not cover Safe Mode, the
-editor, a crash/reboot, or the GRUB previous-release entry: those stay
-manual, with a window.
+only before the idle-loop fix. The harness covers Safe Mode's menu and
+restricted shell (`safemode`) and the GRUB previous-release entry
+(`prev_release`); it does not cover the editor or a crash and reboot
+(QEMU runs with `-no-reboot`).
 
 ### Closed phases (one line each; detail in CHANGELOG.md / README.md)
 

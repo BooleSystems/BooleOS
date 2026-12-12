@@ -13,9 +13,10 @@
   vez (um `make clean` rodado na árvore dele por engano). Qualquer comando de
   verificação automática segue a mesma regra: diretório próprio ou worktree
   descartável, nunca o `build/` do dev.
-- Fora do que o harness cobre (UI do `edit`, Safe Mode, tela de crash e
-  reboot, entrada "previous release" do GRUB, hardware real, qualquer coisa
-  sem caso em `tools/test/cases/`), continua valendo a regra antiga: NUNCA
+- O menu e o shell restrito do Safe Mode (caso `safemode`) e a entrada
+  "previous release" do GRUB (caso `prev_release`) têm caso no harness desde
+  0.24.0. Fora do que o harness cobre (UI do `edit`, tela de crash e reboot,
+  hardware real, qualquer coisa sem caso em `tools/test/cases/`), continua valendo a regra antiga: NUNCA
   rodar QEMU automaticamente pra verificar boot ou capturar screenshot; diga
   o comando exato (ex: "cd tools && make run", depois os comandos de shell a
   digitar) e aguarde o usuário rodar e colar o output.
