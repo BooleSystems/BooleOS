@@ -66,7 +66,7 @@ conventions" below detail HOW; this section says WHAT must be done and WHEN.
   failure, with an item in `docs/TODO.md`). Report the PASS/FAIL table with
   the durations.
 
-### B) In the final polish commit of any phase (the one that closes the phase, before the `nightly` -> `main` merge)
+### B) In the final polish commit of any phase (the one that closes the phase, before the promotion `nightly` -> `current` -> `stable`)
 
 All the items below, none skipped silently:
 
@@ -91,7 +91,10 @@ All the items below, none skipped silently:
 - [ ] `make test` (faithful mode, not `test-fast`) with no FAIL and no XPASS,
   and selftest 100% passing in it. If the `selftest` case is still XFAIL, the
   user runs the selftest in QEMU and pastes the output.
-- [ ] After the `nightly` -> `main` merge: annotated tag `vX.Y.Z` created and
+- [ ] The closing commit promoted `nightly` -> `current` (it passed `make test`
+  and its CI run on `nightly` is green, see "Branch strategy"), then `current`
+  -> `stable`, with `make test` and the CI run on each of them green.
+- [ ] After the `current` -> `stable` merge: annotated tag `vX.Y.Z` created and
   pushed to `origin` (see "Release tag" in End-of-phase conventions).
 - [ ] `make snapshot` run IN THE TAG'S TREE and the resulting `tools/prev/`
   committed to `nightly` (see "Previous release snapshot").
@@ -330,23 +333,41 @@ done.**
 
 ## Branch strategy
 
-- `main` = always only the last released/tagged version. It only receives a
-  commit when a version really closes (release, or an urgent patch — see
-  below).
-- `nightly` = all day-to-day work. Free to push, build/selftest may be
-  temporarily broken between pushes — but that is a last resort, not a
+Three layers, from the least to the most trusted. Code only moves up, one layer
+at a time: `nightly` -> `current` -> `stable`. The repository's default branch
+is `stable`.
+
+- `stable` = always only the last released/tagged version (it was `main` until
+  0.24.2). It only receives a commit when a version really closes (release, or
+  an urgent patch — see below), and only from `current`. Every release tag
+  `vX.Y.Z` and every release zip comes out of it.
+- `current` = only what passed. A commit gets here only if `cd tools && make
+  test` passed on it (faithful mode, no FAIL, no XPASS) AND the CI run of that
+  same commit on `nightly` is green. The AI promotes it, never by hand-editing
+  or rewriting: a fast-forward of `current` to that exact `nightly` commit
+  (`git push origin <sha>:current`), so `current` holds commits that were
+  tested as they are. `current` is pushed to at the end of a unit of work whose
+  tests passed, not at every session end; nothing broken or untested lands
+  there. Its CI run (same workflow) confirms the promotion.
+- `nightly` = all day-to-day work, tested or not. Free to push, build/selftest
+  may be temporarily broken between pushes — but that is a last resort, not a
   default excuse: a bug found during the work must be fixed on the spot as the
   default behavior; leave it broken only when time has really run out.
 - Push cadence to `nightly`: at the end of every completed item, AND at the
   end of every work session whether or not the item is finished — never end a
   session without a push to `nightly`.
-- Critical bug found in the middle of large work: fix it directly on `main`
-  (not on `nightly`), tagged as a patch (e.g. v1.0.1), then merge that fix
-  back into `nightly` before continuing the work.
+- Critical bug found in the middle of large work: fix it on a branch cut from
+  `stable`, run `make test`, merge it into `stable`, tagged as a patch (e.g.
+  v1.0.1), then merge `stable` back into `current` and `nightly` before
+  continuing the work. Never delete or force-push any of the three branches.
 - When the work on `nightly` is feature-complete to close a version: final
-  polish (README, CHANGELOG, version.h, ROADMAP up to date) → a real
-  `selftest` passing → push to `nightly` → merge `nightly` → `main`.
-- Every `main` release also becomes an extra, permanent entry in the GRUB boot
+  polish (README, CHANGELOG, version.h, ROADMAP up to date) → `make test`
+  passing → push to `nightly` → CI green → promote to `current` (fast-forward
+  to that commit) → CI green on `current` → merge `current` → `stable` (merge
+  commit) → CI green on `stable` → tag and release from `stable`. After the
+  release, merge `stable` back into `nightly` (and `current`) so the three
+  share history again, then the snapshot commit below.
+- Every `stable` release also becomes an extra, permanent entry in the GRUB boot
   menu, as the "previous" kernel — see the Safe Mode section below for why.
 
 ## End-of-phase conventions (versioning)
@@ -366,7 +387,7 @@ done.**
   suffix `-a`/`-b`/`-c` per sub-phase):** while a version is being worked on in
   `nightly`, the number in version.h is `X.Y.Z-nightly`, where `X.Y.Z` is the
   NEXT version being built (e.g. after releasing v0.16.0, the work in progress
-  is `0.17.0-nightly`). When it closes and merges into `main`, the suffix
+  is `0.17.0-nightly`). When it closes and merges into `stable`, the suffix
   drops and it becomes a clean `X.Y.Z`. NEVER use a sub-phase letter in the
   version number — the split into sub-phases (18-A, 18-B, etc.) is tracked
   only by commit/CHANGELOG text and by the granular table in ROADMAP.md (see
@@ -381,7 +402,7 @@ done.**
   `## [Unreleased]` section to `## [MAJOR.MINOR.PATCH] - <summary>` (one entry
   per closed version, covering ALL the sub-phases that went into it — not one
   entry per sub-phase), remove the `-nightly` suffix from version.h, and only
-  then merge `nightly` → `main`. From now on, NEVER bump `kernel/version.h`
+  then promote `nightly` → `current` → `stable`. From now on, NEVER bump `kernel/version.h`
   automatically at the end of a small task — wait for the explicit request to
   "close" the version. This does not change the phase rule: a completed phase
   (MINOR bump) still triggers the full end-of-phase checklist below, including
@@ -413,12 +434,12 @@ done.**
   checked and updated to the new version — it is NOT generated automatically
   from version.h like the real boot banner or the grub.cfg, it has to be
   edited by hand every time (this has caused the same problem more than once)?
-  `nightly` merged into `main`? Only consider the phase "completed" when all
+  `nightly` promoted through `current` into `stable`? Only consider the phase "completed" when all
   these points are in sync in the same commit.
 - **Release tag (formal convention, no need to ask case by case):** every
-  version closed and merged into `main` gets an annotated tag `vX.Y.Z` (`git
+  version closed and merged into `stable` gets an annotated tag `vX.Y.Z` (`git
   tag -a`, short message with the version and phase name) at the same moment
-  as the merge, pointing at the closing commit on `main`, and the tag is
+  as the merge, pointing at the closing commit on `stable`, and the tag is
   pushed to `origin`.
 - **Previous release snapshot (`tools/prev/`):** right after creating the
   tag, and BEFORE starting the next phase, run `make snapshot` IN THE TAG'S
@@ -463,11 +484,12 @@ done.**
 ## Push rule
 
 - SCOPE: the rules in this section (including the pure-documentation
-  exception below) only decide what justifies a push to `main`, and never
-  apply to `nightly`. `nightly` always accepts a push at the end of each
+  exception below) only decide what justifies a push to `stable` (and to
+  `current`, which also needs the tests described in the branch section), and
+  never apply to `nightly`. `nightly` always accepts a push at the end of each
   completed unit of work or at the end of the session, with any content, pure
   documentation included.
-- PUSH RULE: only recommend/do `git push` (to `main`, see the branch section
+- PUSH RULE: only recommend/do `git push` (to `stable`, see the branch section
   above) when at least one code file (`.c`, `.h`, `.asm`) was modified in this
   task — even if the change is non-functional (comment only, formatting only,
   a refactor with no behavior change). A code change always allows a push.
@@ -484,7 +506,7 @@ done.**
   this task.
 - When unsure whether a documentation change qualifies for the exception, ask
   the user before suggesting a push, instead of assuming.
-- A push to `main` only happens when closing/merging a version, or for an
+- A push to `stable` only happens when closing/merging a version, or for an
   urgent critical patch (see the branch section) — never as part of the
   ordinary flow of a small task.
 
@@ -617,8 +639,8 @@ file.)
   runtime), Text mode (the current VGA text mode), and Safe Mode. Restarting
   into GUI debug is also an option inside Safe Mode's "Reboot" submenu, always
   available there regardless of whether the main GRUB entry is visible.
-- **Fallback beyond Safe Mode:** every time `nightly` is merged into `main`
-  (closing a version), the previous `main` kernel binary must be preserved and
+- **Fallback beyond Safe Mode:** every time `current` is merged into `stable`
+  (closing a version), the previous `stable` kernel binary must be preserved and
   become an extra, permanent GRUB entry ("BooleOS vX.Y.Z (previous)") — this
   covers the scenario Safe Mode alone does not cover (a bug in the boot/
   paging/GDT/IDT code itself, which runs before any Safe Mode flag is read).

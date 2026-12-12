@@ -169,12 +169,18 @@ handles the cross-compiled build).
 
 ## Branches and versions
 
-- **`main`** always holds the last released version. Every release is an
-  annotated tag `vX.Y.Z` on `main`.
-- **`nightly`** is where the day-to-day work happens; it may be temporarily
-  broken between pushes. While a version is in progress, `kernel/version.h`
-  reads `X.Y.Z-nightly` (the *next* version); closing the version drops the
-  suffix, merges `nightly` into `main` and tags it.
+- **`stable`** (the default branch; it was called `main` until 0.24.2) always
+  holds the last released version. Every release is an annotated tag
+  `vX.Y.Z` on `stable`, and every release zip comes out of it.
+- **`current`** holds only work that passed: `make test` ran clean on the
+  commit and its CI run on `nightly` was green. It sits between the other two:
+  newer than `stable`, trusted unlike `nightly`.
+- **`nightly`** is where the day-to-day work happens, tested or not; it may be
+  temporarily broken between pushes. While a version is in progress,
+  `kernel/version.h` reads `X.Y.Z-nightly` (the *next* version).
+- Code only moves up: `nightly` → `current` → `stable`. Closing a version drops
+  the `-nightly` suffix, promotes the commit through `current` into `stable`,
+  and tags it there.
 - `kernel/version.h` is the single source of the version string: the boot
   banner, the shell's `uname`/`fetch` and the GRUB entry title all come from
   it (the GRUB config is generated at build time from `tools/grub.cfg.in`).
@@ -185,7 +191,7 @@ handles the cross-compiled build).
 
 ### Building the development version (`nightly`)
 
-A plain `git clone` checks out **`main`**, the last stable release, so building
+A plain `git clone` checks out **`stable`**, the last released version, so building
 right after cloning gives you that release. To build the development version
 instead, switch to the `nightly` branch first:
 
@@ -206,10 +212,10 @@ While a version is being developed the build shows it with the `-nightly`
 suffix — in the boot banner, in the shell's `uname`/`fetch`, and in the GRUB
 entry title (for example `vX.Y.Z-nightly`); that suffix is how you can tell you
 are really on the development branch. Right after a release, until the next
-phase starts, `nightly` and `main` can still be the same version.
+phase starts, `nightly` and `stable` can still be the same version.
 
 `nightly` may be temporarily broken between pushes (see above). To go back to
-the stable release run `git switch main`, or build an exact release with
+the stable release run `git switch stable`, or build an exact release with
 `git switch --detach vX.Y.Z` (release tags are listed by `git tag`). Run
 `make clean` after switching branches so no objects from the other one are
 reused.

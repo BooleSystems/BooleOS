@@ -6,7 +6,7 @@ BooleOS is a hobby operating system, pre-1.0, written by one maintainer with AI 
 
 Only the latest released tag gets security fixes. Today that is `v0.24.2`. This line is updated whenever a new version is released.
 
-`main` and `nightly` are development branches and come with no guarantee. There is no long-term-support table: an older release is not patched, upgrade to the latest tag.
+`current` and `nightly` are development branches and come with no guarantee. There is no long-term-support table: an older release is not patched, upgrade to the latest tag.
 
 ## Reporting a vulnerability
 

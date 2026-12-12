@@ -26,7 +26,7 @@ in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
 `cd tools && make test` validates headless (docs/testing.md, 12 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
-push to `nightly`. Still open in docs/TODO.md: only the selftest hangs seen
+push to `nightly`, `current` and `stable`. Still open in docs/TODO.md: only the selftest hangs seen
 before the idle-loop fix (none since, not reproducible). The harness covers Safe Mode's menu and
 restricted shell (`safemode`) and the GRUB previous-release entry
 (`prev_release`); it does not cover the editor or a crash and reboot
@@ -82,6 +82,14 @@ See `ROADMAP.md` for the full per-phase breakdown and priority order
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
+
+- **Three branches, code only moves up (since 0.24.2): `nightly` (everything,
+  tested or not) -> `current` (only commits that passed `make test` and had a
+  green CI run on `nightly`, fast-forwarded to that exact commit) -> `stable`
+  (the old `main`, the default branch: released versions only, tags and zips
+  come out of it).** After a release, `stable` is merged back into `nightly`
+  and `current`. No branch is ever deleted or force-pushed (a ruleset forbids
+  both). See CLAUDE.md "Branch strategy", `docs/setup.md`.
 
 - **A syscall that holds kernel state across a call that can block must
   register it with the process, because a killed process never resumes

@@ -25,6 +25,10 @@ at the time.
 ## [Unreleased]
 
 ### Changed
+- **Three branches instead of two.** `nightly` takes everything, tested or not. New `current` takes only commits that passed `make test` and had a green CI run on `nightly`, fast-forwarded to that exact commit. `main` is renamed `stable` (the default branch): released versions only, every tag and zip comes out of it, and it only receives merges from `current`. Nothing was deleted, and the release tags are unchanged. `CLAUDE.md` (branch strategy, the release checklist, the push rule, the Safe Mode fallback note), `docs/setup.md` and `SECURITY.md` follow.
+- CI (`.github/workflows/test.yml`) runs `make test` on pushes to `nightly`, `current` and `stable`; the runs on the last two confirm a promotion.
+
+### Changed
 - `kernel/version.h` is `0.25.0-nightly`.
 - `tools/prev/` now holds the v0.24.2 snapshot (kernel + ramfs built from the `v0.24.2` tag in a clean worktree), so the "previous release" GRUB entry of the next version is v0.24.2.
 

@@ -77,7 +77,7 @@ memory: non-obvious architecture decisions and known technical debt.
 ## Structure
 
 ```
-.github/workflows/test.yml   CI: `make test` on every push to `nightly`
+.github/workflows/test.yml   CI: `make test` on every push to `nightly`, `current` and `stable`
 boot/
   boot.asm            Multiboot2 header + _start
   linker.ld           Memory layout (kernel @ 0x100000)

@@ -553,6 +553,9 @@ and parsers they share.
 ### CI
 
 `.github/workflows/test.yml` runs `make test` on every push to `nightly`,
+`current` and `stable`: a commit is promoted `nightly` → `current` only after its
+run on `nightly` is green, and `current` → `stable` the same way (CLAUDE.md,
+"Branch strategy"). It runs
 inside the cross-compiler image of `docs/setup.md`
 (`randomdude/gcc-cross-i686-elf`, Debian 12). The steps live in
 `tools/ci_test.sh` (apt install of nasm, GRUB, xorriso, mtools, dosfstools,
