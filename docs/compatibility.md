@@ -492,11 +492,18 @@ structure that touches the disk.
 VirtualBox too. Emulators differ in exactly the undefined corners (start
 registers, FPU state, timing) that programs end up depending on.
 
-**Phase 34 (DOOM, 1.0).** DOOM is the model of a portable program: no assembly,
+**Phase 34 (DOOM).** DOOM is the model of a portable program: no assembly,
 all platform code in its `i_*` files, those written only against libnos. Use an
 engine base that already builds as 64-bit on a normal host, and add DOOM to the
 second-architecture CI build (R9). If it builds there without changes, the
 rules work.
+
+**Phase 35 (review and freeze, 1.0).** Before anything is frozen, every
+system call and structure is checked against R1 to R13, its errors, flags,
+reserved fields, sizes, 64-bit readiness, naming and documentation, and what
+the check finds is fixed. Then the ABI is frozen, the `compat` programs of the
+release candidate become the suite every 1.x passes, and R10 becomes required.
+The owner tests the release candidate with DOOM before `v1.0.0` is tagged.
 
 **Before the freeze, minimal x86-64 boot** (already in ROADMAP): when it boots,
 run the portable selftests on it, not only the boot banner.

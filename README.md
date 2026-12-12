@@ -57,7 +57,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **30** | Second pass of audit fixes: a crash in a program ends only that program, with a `[FAULT]` line, while the boot shell still takes the crash path into Safe Mode; FAT16 runs each operation whole under one sleeping, recursive lock, which closes the directory-sector race known since 0.22; the kernel's machine assumptions (page size, memory barriers on device rings, `uaddr_t` for user addresses) are explicit and every kernel C file passes the 64-bit checks of `portable_build`; a key pressed during the boot no longer leaves the PS/2 keyboard dead; selftest at 45 tests, new case `kbd_early` ([docs/scheduler.md](docs/scheduler.md), [docs/filesystem.md](docs/filesystem.md), [docs/compatibility.md](docs/compatibility.md)) | ✅ Done |
 | **31** | General polish: floating point for programs (x87, and SSE where the CPU has it, saved per process); a program starts with zeroed registers and EFLAGS 0x202 and gets `argc`, `argv` and an empty `envp`; `SYS_SEEK` and `nos_seek()`; the shell commands `rm`, `rmdir`, `cp` and `mv`, several commands on one line with `;`, and error messages in one plain sentence; the boot time on serial; a PS/2 mouse driver next to the USB one; `exec()` no longer loses the pid of a program that exits at once; selftest at 48 tests, new cases `shell_files` and `ps2_mouse` ([docs/sdk.md](docs/sdk.md), [docs/shell.md](docs/shell.md), [docs/input.md](docs/input.md), [docs/scheduler.md](docs/scheduler.md)) | ✅ Done |
 
-For planned Phases 32–34, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 32–35, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 

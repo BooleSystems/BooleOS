@@ -2,7 +2,7 @@
 
 The table below is the granular phase table: one row per phase AND per
 sub-phase, for both completed work (Phases 0–27, detailed in `README.md`,
-`CHANGELOG.md` and `docs/`) and planned work (Phases 28–34, ending at the
+`CHANGELOG.md` and `docs/`) and planned work (Phases 28–35, ending at the
 v1.0.0 milestone, detailed in the section further down). Planned
 sub-phases become completed rows as they land.
 
@@ -79,14 +79,20 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **32-A** | FAT32 driver next to FAT16 (format detected at mount) | 🔜 Planned | below |
 | **32-B** | Installer: copy the system to a disk and boot from it | 🔜 Planned | below |
 | **33** | Run the test suite outside QEMU (Bochs, VirtualBox), headless | 🔜 Planned | below |
-| **34** | DOOM engine port (v1.0.0 milestone) | 🔜 Planned | below |
+| **34** | DOOM engine port | 🔜 Planned | below |
 | **34-A0** | Minimal C library in libnos for the engine: stdio on files, string/ctype/stdlib, `malloc`, a sleep | 🔜 Planned | below |
 | **34-A** | Portability layer (`i_video`/`i_system`/`i_input`) | 🔜 Planned | below |
 | **34-B** | Single-block memory reservation syscall integration for the engine's allocator | 🔜 Planned | below |
 | **34-C** | Full engine build/link, first menu screen | 🔜 Planned | below |
 | **34-D** | Playable without crashing (no audio) | 🔜 Planned | below |
+| **35** | Full ABI review, freeze and release candidate (v1.0.0 milestone) | 🔜 Planned | below |
+| **35-A** | Review every system call and structure before the freeze, and fix what it finds | 🔜 Planned | below |
+| **35-B** | Fix what the DOOM port showed is missing or wrong in the ABI | 🔜 Planned | below |
+| **35-C** | Freeze: the 1.0 `compat` programs become the suite every 1.x passes | 🔜 Planned | below |
+| **35-D** | Guide to writing a BooleOS app | 🔜 Planned | below |
+| **35-E** | Release candidate the owner tests with DOOM on real hardware | 🔜 Planned | below |
 
-## Detailed planning (Phases 21–34)
+## Detailed planning (Phases 21–35)
 
 The table above gives the one-line summary of each planned phase. This section expands each one with its goal, intended approach, main risk, and dependencies on other phases, as of the current planning pass. No code has changed as part of this — this is a documentation-only update.
 
@@ -236,9 +242,9 @@ Done in 0.31.0, except the Windows test of `docs/setup.md` (last item), which is
 - **Main risk / note:** the three VMs differ on timing and on what they emulate (Bochs has no e1000 filter-dump, VirtualBox has no QMP); expect new real bugs in BooleOS, which is the point, and keep each as its own item.
 - **Depends on:** Phase 25 (AHCI, since VirtualBox's usual disk is SATA) and the stable-gate tooling of 0.25.0 (`make test-stable`).
 
-### Phase 34 — DOOM engine port (v1.0.0 milestone)
+### Phase 34 — DOOM engine port
 
-- **Goal:** the first proof that BooleOS runs real, complex third-party software, closing out pre-1.0. Scope explicitly cut: no audio, no performance target, just actually running.
+- **Goal:** the first proof that BooleOS runs real, complex third-party software. It is the last feature phase before 1.0; Phase 35 then reviews and freezes the ABI. Scope explicitly cut: no audio, no performance target, just actually running.
 - **Engine source:** doomgeneric (a Chocolate Doom fork made for porting: GPL-2.0-or-later, so it can be used in a GPL-3.0-or-later tree). Its machine layer is six functions (`DG_Init`, `DG_DrawFrame`, `DG_SleepMs`, `DG_GetTicksMs`, `DG_GetKey`, `DG_SetWindowTitle`) that 34-A writes against libnos and Cathode. Chosen as the conservative option: the original 1997 release needs more rewriting of its Linux-specific `i_*` files, and doomgeneric is what most hobby OS ports use.
 - **Licensing:** the engine (GPL since 1997) can go in the repo; the WAD NEVER goes in the repo — the user injects `doom1.wad` (shareware) or Freedoom on their own.
 - **Depends on:** Phase 28 (framebuffer/GUI). Also uses `lseek` from Phase 31 (general polish). It comes after Phases 32 (FAT32, installer) and 33 (tests outside QEMU) so the game's disk and the emulators it will be run on are already covered.
@@ -258,11 +264,29 @@ Done in 0.31.0, except the Windows test of `docs/setup.md` (last item), which is
 - 34-D: actually playing without crashing (functional level, no audio)
 - **DOOM is also the model of a portable program.** Its code touches the machine only through `i_video`/`i_system`/`i_input`, and those are written against libnos and Cathode alone (no assembly, no x86 assumption), so the same port builds for x86-64 in `portable_build` and later runs on every architecture BooleOS supports without changes. Third-party software ported later follows the same pattern ([compatibility.md](docs/compatibility.md)).
 
-**v1.0.0** closes right after Phase 34.
+### Phase 35 — Full ABI review, freeze and release candidate (v1.0.0 milestone)
+
+- **Goal:** 1.0 promises that a program built for it runs on every 1.x release, so everything in the ABI at that point stays for good. This phase checks the whole interface once more before that promise starts, instead of freezing it as it happens to be. Added on the owner's request on 2026-12-12, who also asked that it recheck everything and not only what DOOM touches.
+- 35-A: **full review of the ABI before the freeze.** Every system call and every structure in the shared headers, not only the ones DOOM used. Each one is checked against:
+  - the rules of [compatibility.md](docs/compatibility.md) (R1 to R13), one by one;
+  - its error codes: named, Linux's numbers (R6), and every failure path documented;
+  - its flags and reserved fields: unknown bits rejected (R5), room left where a later version may need it;
+  - sizes and layout: fixed-width types, explicit padding, sizes pinned by `_Static_assert` (R2);
+  - 64-bit readiness: pointers inside structures as 64-bit integers (R3), times, sizes and offsets as 64-bit (R4), nothing that depends on `int 0x80` beyond the x86 32-bit binding;
+  - naming: one style for calls, structures, constants and libnos functions;
+  - documentation: `docs/syscalls.md` matches the code, with its *since* and *status* columns right (R12), and no behavior programs can rely on that is not written down (R11).
+  The findings go in a written list (`docs/abi-review-1.0.md`), each one with what was found and what was done, and every one is fixed or explicitly kept with a reason before 35-C. The obsolete calls that Phase 29 marked to leave at 1.0 (`SYS_UPTIME`, `SYS_PING`) leave here.
+- 35-B: fix what the DOOM port showed is missing or badly shaped: a call DOOM needed that does not exist, one it had to work around, a structure it had to convert. Same rules as 35-A.
+- 35-C: **the freeze.** The system call table and the structures are locked; from here, a change follows Phase 29 (a new number, the old one kept and marked deprecated). The `compat` programs of the release candidate become the conformance suite that every 1.x release must pass, in CI, with no exceptions. R10's policy switches to required (a program without the ABI note, or built before 1.0, is refused with a "recompile" message, as already decided in 0.28).
+- 35-D: a guide to writing a BooleOS app (`docs/` and the site): setting up the SDK, building, the app directory format, the calls a program may use and the promise it gets. It is written after the freeze so it describes the ABI that stays.
+- 35-E: **release candidate, not 1.0.** The cloud work stops at a pre-1.0 tag (`v1.0.0-rc.1`), which carries DOOM ready to run. The owner tests DOOM on a real PC. If something fails, the fix goes out as `v1.0.0-rc.2` and so on; `v1.0.0` is tagged only after the owner has tested it himself and said so.
+- **Depends on:** Phase 34 (DOOM is the first large outside program on the ABI, which is where gaps show up) and the release gate.
+
+**v1.0.0** closes after Phase 35, once the owner has tested the release candidate.
 
 ## Recommended priority order
 
-**Phase 24 → 25 → 26 → 27 → 28 → 29 → 30 → 31 → 32 → 33 → 34 → v1.0.0.**
+**Phase 24 → 25 → 26 → 27 → 28 → 29 → 30 → 31 → 32 → 33 → 34 → 35 → v1.0.0.**
 
 Dependency notes:
 
@@ -272,8 +296,9 @@ Dependency notes:
 - Phase 30 depends on Phase 18 (HAL).
 - Phase 32 depends on Phase 25 (AHCI) and Phase 30 (FAT lock); Phase 33 on Phase 25 and the release gate.
 - Phase 34 depends on Phase 27 (heap), on Phase 28 (framebuffer), on `lseek` and floating point from Phase 31, and 34-A depends on the C library of 34-A0.
+- Phase 35 depends on Phase 34.
 
-Rationale: first close accumulated debt and build the safety/portability foundation, then improve the app-development flow, then the process/filesystem/memory work, then the drivers (lowest environment-change risk first, the largest complexity jump — xHCI — last), then the GUI, and finally the second audit pass, polish and the DOOM port that closes pre-1.0.
+Rationale: first close accumulated debt and build the safety/portability foundation, then improve the app-development flow, then the process/filesystem/memory work, then the drivers (lowest environment-change risk first, the largest complexity jump — xHCI — last), then the GUI, and finally the second audit pass, polish, the DOOM port and a full review of the ABI before it is frozen at 1.0.
 
 ## After 1.0: windows
 

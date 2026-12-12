@@ -136,7 +136,9 @@ Deferred, not blocking: test `docs/setup.md` on Windows (carried over from Phase
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 32–34, v1.0.0 closes right after Phase 34, the DOOM port). A
+(Phases 32–35: Phase 34 is the DOOM port, Phase 35 reviews and freezes the
+ABI and ends at a release candidate; v1.0.0 is tagged only after the owner
+tests it). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
