@@ -42,7 +42,9 @@ def run(ctx):
 
         # A key first: inputmon's first read empties the event queue (it drops
         # the Enter that started it), so a move sent before that read would
-        # be dropped too. The key's event proves the read has happened.
+        # be dropped too. The key's event proves the read has happened. On a
+        # slow host that first read can land between this key's down and up,
+        # so its key_down may be dropped; only events after its key_up count.
         vm.press("a")
         vm.wait_serial(r"ev key_up code=%d dev=1 " % KEY_A, 5)
         vm.mouse_move(10, 5)
@@ -59,7 +61,9 @@ def run(ctx):
         vm.press("esc")
         vm.wait_serial(r"inputmon: done", 5)
         vm.wait_prompt(10)
-        evs = events(vm.serial()[start:])
+        text = vm.serial()[start:]
+        warm = re.search(r"ev key_up code=%d dev=1 [^\n]*\n" % KEY_A, text)
+        evs = events(text[warm.end():])
 
         moves = [e for e in evs if e[0] == "move" and e[4] == str(DEV)]
         dx = sum(int(e[2]) for e in moves)
@@ -74,9 +78,10 @@ def run(ctx):
                 raise TestFailure("no %s code=%s dev=%d: %r" % (kind, code, DEV, evs))
         if any(e[4] == str(DEV) and e[0].startswith("key") for e in evs):
             raise TestFailure("a key event carries the mouse's device id: %r" % evs)
-        keys_a = [e for e in evs if e[0] in ("key_down", "key_up") and e[1] == str(KEY_A)]
-        if len(keys_a) != 4:
-            raise TestFailure("key 'a' pressed twice, once during mouse traffic: %r" % keys_a)
+        keys_a = [e[0] for e in evs if e[0] in ("key_down", "key_up") and e[1] == str(KEY_A)]
+        if keys_a != ["key_down", "key_up"]:
+            raise TestFailure("key 'a' pressed during mouse traffic should give one down "
+                              "and one up: %r" % keys_a)
 
         out = vm.command("echo after")
         if not re.search(r"^after\s*$", out.replace("echo after", "").strip(), re.M):
