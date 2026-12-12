@@ -5,6 +5,7 @@
 #include "pic.h"
 #include "scheduler.h"
 #include "process.h"
+#include "drivers/xhci.h"
 #include <stdint.h>
 
 #define PIT_CMD     0x43
@@ -22,6 +23,7 @@ static inline void outb(uint16_t port, uint8_t val) {
 static void timer_callback(uint32_t int_no) {
     (void)int_no;
     ticks++;
+    xhci_poll();   /* USB input: no-op until the boot enumeration is done */
     scheduler_tick(ticks);
 
     /* Preemption: forces a yield if the current process has used up its

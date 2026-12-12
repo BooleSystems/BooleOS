@@ -311,6 +311,19 @@ static const char *const g_msgs[] = {
     [MSG_NET_ERR_EEPROM] = "cannot read the MAC address from the EEPROM\n",
     [MSG_NET_ERR_NOMEM] = "out of memory for the descriptor rings\n",
     [MSG_NET_DIAG] = "[NET] diag:",
+    // USB (Phase 26)
+    [MSG_USB_TAG] = "[USB] ",
+    [MSG_USB_INIT_FAILED] = "xHCI init failed, continuing with PS/2 input only\n",
+    [MSG_USB_CONTROLLER] = "xHCI controller up, devices: ",
+    [MSG_USB_DEVICES] = "\n",
+    [MSG_USB_NO_CONTROLLER] = "no USB controller\n",
+    [MSG_USB_LIST_SLOT] = "slot ",
+    [MSG_USB_LIST_PORT] = " port ",
+    [MSG_USB_LIST_ID] = " id ",
+    [MSG_USB_KIND_KEYBOARD] = " keyboard",
+    [MSG_USB_KIND_MOUSE] = " mouse",
+    [MSG_USB_KIND_OTHER] = " (no driver)",
+    [MSG_USB_NO_DEVICES] = "no USB devices\n",
 };
 
 // Compile-time check: the table must reach exactly MSG_COUNT entries (its

@@ -9,7 +9,7 @@
 #include "drivers/vga.h"
 #include "drivers/ata.h"
 #include "drivers/ahci.h"
-#include "keyboard.h"
+#include "input.h"
 #include "multiboot2.h"
 
 #define MULTIBOOT2_BOOT_MAGIC 0x36d76289
@@ -30,9 +30,10 @@ void console_set_color(console_color_t fg, console_color_t bg) {
 
 // ── input ────────────────────────────────────────────────────────────
 
-int  input_poll_key(void) { return keyboard_getchar_nowait(); }
-int  input_poll_raw(void) { return keyboard_raw_nowait(); }
-void input_flush(void)    { keyboard_flush(); }
+// Deflection (kernel/input.c) since 26-F: the PS/2 and USB drivers both feed it.
+int  input_poll_key(void) { return input_read_char(); }
+int  input_poll_raw(void) { return input_read_legacy_raw(); }
+void input_flush(void)    { input_flush_all(); }
 
 // ── block device ─────────────────────────────────────────────────────
 
