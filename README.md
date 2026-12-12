@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.28.0 - Phase 28: Framebuffer and the Raster GUI
+ BooleOS v0.29.0 - Phase 29: Syscall compatibility
 ```
 
 ## Overview
@@ -51,8 +51,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **26** | USB keyboard and mouse: an xHCI host controller driver (`kernel/drivers/xhci.c`: BIOS handoff, reset, command and event rings, port reset, device enumeration, the event ring drained from the timer interrupt) and HID boot keyboard and mouse support (`kernel/drivers/usb_hid.c`, host-side key repeat); Deflection, one input queue that the PS/2 and USB drivers feed and every reader uses (`kernel/input.c`); `lsusb`, `SYS_INPUT_EVENT` and the `inputmon` program; test case `usb_hid` ([docs/usb.md](docs/usb.md), [docs/input.md](docs/input.md)) | ✅ Done |
 | **27** | Kernel memory and architecture split: a direct map of physical RAM at `0xC0000000`, a 64 MB kernel heap of its own and an MMIO window, so the PMM manages up to 512 MB and `exec()` takes programs up to 16 MB (it stopped at 192 KB); everything specific to x86 moved to `arch/x86/` behind neutral interfaces in `include/arch/`, checked by the `source_rules` case; selftest expanded to 41 tests, with a disk-full test that found and fixed a FAT16 rewrite bug; new cases `bigprog`, `heap`, `mem_sizes` and `input_queue`; `user/lib/` is MIT from this version ([docs/memory.md](docs/memory.md), [docs/arch.md](docs/arch.md), [LICENSE](LICENSE)) | ✅ Done |
 | **28** | Framebuffer and a first GUI: Cathode, a framebuffer console that draws the 80x25 console with BooleOS's own font and the VGA palette (`kernel/drivers/cathode.c`); Raster, a launcher with tiles from `raster.apps` and `/apps.txt`, keys and the USB mouse, pages when the tiles do not fit; the default GRUB entry opens Raster, the Super key opens it over any program, and the menu has GUI debug (nightly builds), text mode and Safe Mode, whose Reboot submenu can ask for one GUI debug boot; `SYS_FB_INFO`, `SYS_FB_TAKE`, `SYS_FB_BLIT`; portability rules for programs (libnos only, fixed ABI structures checked at compile time, machine code only in `arch/`, an x86-64 build of libnos and every program in CI) and an ABI note in every program; selftest at 42 tests; new cases `framebuffer`, `raster`, `super_key`, `boot_menu`, `abi_note` and `portable_build`; CI runs the cases as three parallel jobs ([docs/graphics.md](docs/graphics.md), [docs/input.md](docs/input.md), [docs/compatibility.md](docs/compatibility.md)) | ✅ Done |
+| **29** | Syscall compatibility: named error codes with Linux's numbers in every call (`kernel/nos_errno.h`); `SYS_CLOCK` (64-bit nanoseconds since boot) and `SYS_ICMP_ECHO` replace `SYS_UPTIME` and `SYS_PING`, which are obsolete until 1.0; every flag, mode, color and clock id checked; *since*/*status* for every call in `docs/syscalls.md`; the `compat` case, which runs programs of earlier releases on each new kernel, and `abicheck`, which every release stores; app directories `NAME.APP` with one ELF per architecture (`tools/mkapp.py`); selftest at 43 tests ([docs/syscalls.md](docs/syscalls.md), [docs/compatibility.md](docs/compatibility.md), [docs/sdk.md](docs/sdk.md)) | ✅ Done |
 
-For planned Phases 29–34, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 30–34, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 

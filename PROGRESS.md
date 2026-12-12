@@ -13,12 +13,12 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.28.0** (`kernel/version.h`). Last closed phase:
-**Phase 28** (Cathode framebuffer console, the Raster launcher as the default
-boot entry, the Super key, GUI debug and text mode entries, ABI note and
-portability rules for programs, selftest at 42 tests), released as `0.28.0`,
-tagged `v0.28.0`. Next: Phase 29 (syscall compatibility). `nightly` carries
-`0.29.0-nightly` work from here on.
+Current version: **0.29.0** (`kernel/version.h`). Last closed phase:
+**Phase 29** (error codes, the nanosecond clock, `SYS_ICMP_ECHO`, *since*/*status*
+for every call, the binary compatibility test `compat` with `abicheck`, app
+directories, selftest at 43 tests), released as `0.29.0`, tagged `v0.29.0`.
+Next: Phase 30 (second pass of audit fixes). `nightly` carries
+`0.30.0-nightly` work from here on.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
@@ -28,7 +28,7 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 25 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 27 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
@@ -86,8 +86,11 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   (28-A), Raster launcher, default GRUB entry (28-B), portability rules, ABI
   note in every program, the Super key, GUI debug/text mode entries, CI in
   three parallel jobs (28-C) — `0.28.0`.
+- Phase 29 — syscall compatibility: error codes (R6), `SYS_CLOCK` and
+  `SYS_ICMP_ECHO` (R4), every flag checked (R5), *since*/*status* (R12), the
+  `compat` case and `abicheck`, app directories — `0.29.0`.
 
-### Next: Phase 29 — syscall deprecation and compatibility strategy
+### Next: Phase 30 — second pass of audit fixes
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -127,7 +130,7 @@ Deferred, not blocking: test `docs/setup.md` on Windows (Phase 31).
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 29–34, v1.0.0 closes right after Phase 34, the DOOM port). A
+(Phases 30–34, v1.0.0 closes right after Phase 34, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
