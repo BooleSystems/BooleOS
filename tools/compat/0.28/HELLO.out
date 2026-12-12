@@ -1,0 +1,4 @@
+Hello from BooleOS!
+  my pid is \d+
+  the system has been up for \d+ ticks \(100 per second\)
+  \d+ free pages \(\d+ KB\), \d+ process\(es\) running

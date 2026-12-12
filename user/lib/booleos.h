@@ -17,6 +17,13 @@
  * kernel/syscall.c (a different binary entirely — no actual linker
  * collision risk, just naming clarity).
  */
+/* Errors (Phase 29, docs/syscalls.md "Errors"): a call that fails returns a
+   negative code from nos_errno.h, -NOS_ENOENT, -NOS_EBADF and so on, never a
+   bare -1. Test for failure with `< 0`. The old -1 still reads as an error
+   to a `< 0` test (it is -NOS_EPERM), so a program written that way keeps
+   working; one that tests `== -1` no longer sees most errors. SYS_UPTIME and
+   SYS_PING are obsolete (removed at 1.0): use nos_clock and nos_icmp_echo. */
+
 #ifndef BOOLEOS_LIB_H
 #define BOOLEOS_LIB_H
 
@@ -24,6 +31,8 @@
 #include <stddef.h>
 #include "input_event.h"
 #include "fb_info.h"
+#include "clock_ping.h"
+#include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */
 void nos_exit(int code);
@@ -52,8 +61,10 @@ void     nos_gotoxy(unsigned col, unsigned row);
 void     nos_clear(void);
 int      nos_getarg(char *buf, unsigned len);
 void     nos_kbd_flush(void);
-void     nos_setcolor(unsigned fg, unsigned bg);
-void     nos_set_raw_mode(unsigned enable);
+/* Since 0.29 these two return 0, or -NOS_EINVAL for a color above 15 or
+   a mode other than 0 and 1 (R5); they returned nothing before. */
+int      nos_setcolor(unsigned fg, unsigned bg);
+int      nos_set_raw_mode(unsigned enable);
 void     nos_wait(int pid);
 
 /* SYS_READDIR — path may be NULL/empty for the caller's cwd. */
@@ -133,6 +144,15 @@ int nos_input_event(input_event_t *ev, unsigned flags);
 int nos_fb_info(fb_info_t *info);
 int nos_fb_take(int on);
 int nos_fb_blit(const fb_rect_t *rect, const uint32_t *pixels);
+
+/* SYS_CLOCK / SYS_ICMP_ECHO (Phase 29) — time in nanoseconds instead of
+   timer ticks (docs/compatibility.md, R4). nos_clock(NOS_CLOCK_MONOTONIC, &ns)
+   writes the nanoseconds since boot and returns 0. nos_icmp_echo() sends one
+   ICMP echo request: fill size (sizeof(nos_echo_t)), ip, seq and timeout_ms
+   (0 = 1 s); on 0 the round trip is in rtt_ns. Both return a negative NOS_E*
+   code on failure (see each call in docs/syscalls.md). */
+int nos_clock(int which, uint64_t *ns);
+int nos_icmp_echo(nos_echo_t *req);
 
 /* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
    had no effect (the kernel prints why). */

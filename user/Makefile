@@ -26,6 +26,13 @@ CFLAGS = -m32 \
           -Ilib/arch/$(ARCH)
 
 LIBNOS = $(BUILD)/lib/booleos.o
+# libgcc (Phase 29): the compiler's own helpers for 64-bit division and
+# shifts on a 32-bit CPU (__udivdi3 and the like). -nostdlib drops it, and a
+# program that divides a uint64_t (nanoseconds from nos_clock, DOOM's fixed
+# point) cannot link without it. It is integer code only and comes with the
+# compiler, so a program that needs none of it gets none of it. Last on the
+# line, after libnos, so the linker sees what the objects need first.
+LDLIBS = -lgcc
 # msg() table: linked only into the programs that print user-facing text
 # through it (shell, edit, cat) — every program that links it carries the whole table.
 LIBMSG = $(BUILD)/lib/messages.o
@@ -34,7 +41,7 @@ LIBSTDIO = $(BUILD)/lib/nosstdio.o
 
 .PHONY: all clean
 
-all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(LIBSTDIO)
+all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(LIBSTDIO)
 
 $(LIBNOS): lib/booleos.c lib/booleos.h lib/arch/$(ARCH)/nos_arch.h ../kernel/abi_note.h
 	@mkdir -p $(BUILD)/lib
@@ -50,23 +57,23 @@ $(LIBMSG): lib/messages.c lib/messages.h
 
 $(BUILD)/init.elf: init.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ init.c $(LIBNOS)
+	$(CC) $(CFLAGS) -T link.ld -o $@ init.c $(LIBNOS) $(LDLIBS)
 
 $(BUILD)/spintest.elf: spintest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ spintest.c $(LIBNOS)
+	$(CC) $(CFLAGS) -T link.ld -o $@ spintest.c $(LIBNOS) $(LDLIBS)
 
 $(BUILD)/shell.elf: shell.c link.ld lib/messages.h ../kernel/version.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ shell.c $(LIBNOS) $(LIBMSG)
+	$(CC) $(CFLAGS) -T link.ld -o $@ shell.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
 $(BUILD)/edit.elf: edit.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ edit.c $(LIBNOS) $(LIBMSG)
+	$(CC) $(CFLAGS) -T link.ld -o $@ edit.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
 $(BUILD)/inputmon.elf: inputmon.c link.ld lib/messages.h ../kernel/input_event.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ inputmon.c $(LIBNOS) $(LIBMSG)
+	$(CC) $(CFLAGS) -T link.ld -o $@ inputmon.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
 # raster (Phase 28-B): the launcher. It draws text with the console font, so
 # it is built with its own copy of kernel/drivers/font_data.c.
@@ -76,16 +83,22 @@ $(BUILD)/font_data.o: ../kernel/drivers/font_data.c ../kernel/drivers/font.h
 
 $(BUILD)/raster.elf: raster.c link.ld lib/messages.h ../kernel/fb_info.h ../kernel/version.h $(BUILD)/font_data.o $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ raster.c $(BUILD)/font_data.o $(LIBNOS) $(LIBMSG)
+	$(CC) $(CFLAGS) -T link.ld -o $@ raster.c $(BUILD)/font_data.o $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
 # bigmem (Phase 27): helper of the selftest, a 12 MB .bss (see bigmem.c).
 $(BUILD)/bigmem.elf: bigmem.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ bigmem.c $(LIBNOS)
+	$(CC) $(CFLAGS) -T link.ld -o $@ bigmem.c $(LIBNOS) $(LDLIBS)
+
+# abicheck (Phase 29): not in the ramfs; the compat case puts it on the test
+# disk, and each release keeps its copy in tools/compat/<X.Y>/.
+$(BUILD)/abicheck.elf: abicheck.c link.ld ../kernel/abi_note.h $(LIBNOS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -T link.ld -o $@ abicheck.c $(LIBNOS) $(LDLIBS)
 
 $(BUILD)/forktest.elf: forktest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ forktest.c $(LIBNOS)
+	$(CC) $(CFLAGS) -T link.ld -o $@ forktest.c $(LIBNOS) $(LDLIBS)
 
 # bigprog (Phase 27): a large program for the bigprog test case, NOT put in
 # the ramfs. Its 1 MB of initialized data comes from tools/gen_bigprog_data.py;
@@ -99,15 +112,15 @@ $(BUILD)/bigprog_data.o: ../tools/gen_bigprog_data.py
 
 $(BUILD)/bigprog.elf: bigprog.c link.ld $(BUILD)/bigprog_data.o $(LIBNOS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ bigprog.c $(BUILD)/bigprog_data.o $(LIBNOS)
+	$(CC) $(CFLAGS) -T link.ld -o $@ bigprog.c $(BUILD)/bigprog_data.o $(LIBNOS) $(LDLIBS)
 
 $(BUILD)/selftest.elf: selftest.c link.ld $(LIBNOS) $(LIBSTDIO)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ selftest.c $(LIBNOS) $(LIBSTDIO)
+	$(CC) $(CFLAGS) -T link.ld -o $@ selftest.c $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 $(BUILD)/cat.elf: cat.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ cat.c $(LIBNOS) $(LIBMSG)
+	$(CC) $(CFLAGS) -T link.ld -o $@ cat.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
 clean:
 	@rm -rf $(BUILD)

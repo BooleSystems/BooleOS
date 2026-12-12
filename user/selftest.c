@@ -356,11 +356,11 @@ void _start(void) {
        print its result, the kernel crashed instead of returning -1. */
     {
         int ret = nos_write(1, (const char *)0x1000, 4);
-        if (ret == -1)
+        if (ret == -NOS_EFAULT)
             st_pass("invalid pointer into kernel-only region (0x1000) rejected by syscall");
         else
             st_fail("invalid pointer into kernel-only region (0x1000) rejected by syscall",
-                     "syscall did not return -1");
+                     "syscall did not return -EFAULT");
     }
 
     /* 7. PCI: enumeration should have found at least one device (every
@@ -765,7 +765,7 @@ void _start(void) {
                 char want[32], got[32];
                 unsigned int wl = st_child_result(want, (unsigned)k, (unsigned)cpid[k]);
                 nos_wait(cpid[k]);
-                if (nos_kill((uint32_t)cpid[k]) != -1) {
+                if (nos_kill((uint32_t)cpid[k]) >= 0) {
                     why = "a pid is still alive after nos_wait() returned for it";
                     break;
                 }
@@ -1210,7 +1210,7 @@ void _start(void) {
             why = "nos_unlink() returned nonzero on an existing, closed file";
         else if (st_file_exists("st_unl.txt"))
             why = "the file can still be opened after unlink()";
-        else if (nos_unlink("st_unl.txt") != -1)
+        else if (nos_unlink("st_unl.txt") >= 0)
             why = "a second unlink() of the same name did not fail";
         else {
             int fd = nos_create("st_unl.txt");
@@ -1239,7 +1239,7 @@ void _start(void) {
             why = "could not create st_open.txt (no disk?)";
         else if ((fd = nos_open("st_open.txt")) < 0)
             why = "could not open st_open.txt";
-        else if (nos_unlink("st_open.txt") != -1)
+        else if (nos_unlink("st_open.txt") >= 0)
             why = "unlink() of an open file did not fail";
         else if (!st_file_exists("st_open.txt"))
             why = "the refused unlink() deleted the file anyway";
@@ -1260,7 +1260,7 @@ void _start(void) {
         if (nos_mkdir("st_rmd") != 0)        why = "nos_mkdir(st_rmd) failed (no disk?)";
         else if (nos_rmdir("st_rmd") != 0)   why = "nos_rmdir() returned nonzero on an empty directory";
         else if (st_dir_exists("st_rmd"))    why = "cd into the directory still works after rmdir()";
-        else if (nos_rmdir("st_rmd") != -1)  why = "a second rmdir() of the same name did not fail";
+        else if (nos_rmdir("st_rmd") >= 0)  why = "a second rmdir() of the same name did not fail";
 
         if (why) st_fail(tname, why);
         else     st_pass(tname);
@@ -1277,7 +1277,7 @@ void _start(void) {
             why = "nos_mkdir(st_full) failed (no disk?)";
         else if (st_make_file("st_full/st_in.txt", "BooleOS selftest inner data 1618\n") != 0)
             why = "could not create st_full/st_in.txt";
-        else if (nos_rmdir("st_full") != -1)
+        else if (nos_rmdir("st_full") >= 0)
             why = "rmdir() of a non-empty directory did not fail";
         else if (!st_file_exists("st_full/st_in.txt"))
             why = "the refused rmdir() lost the file inside";
@@ -1301,11 +1301,11 @@ void _start(void) {
 
         if (nos_mkdir("st_kind") != 0)                       why = "nos_mkdir(st_kind) failed (no disk?)";
         else if (st_make_file("st_kind.txt", "k\n") != 0)    why = "could not create st_kind.txt";
-        else if (nos_unlink("st_kind") != -1)                why = "unlink() of a directory did not fail";
-        else if (nos_rmdir("st_kind.txt") != -1)             why = "rmdir() of a file did not fail";
-        else if (nos_rmdir("/") != -1)                       why = "rmdir(\"/\") did not fail";
-        else if (nos_rmdir(".") != -1)                       why = "rmdir(\".\") did not fail";
-        else if (nos_rmdir("..") != -1)                      why = "rmdir(\"..\") did not fail";
+        else if (nos_unlink("st_kind") >= 0)                why = "unlink() of a directory did not fail";
+        else if (nos_rmdir("st_kind.txt") >= 0)             why = "rmdir() of a file did not fail";
+        else if (nos_rmdir("/") >= 0)                       why = "rmdir(\"/\") did not fail";
+        else if (nos_rmdir(".") >= 0)                       why = "rmdir(\".\") did not fail";
+        else if (nos_rmdir("..") >= 0)                      why = "rmdir(\"..\") did not fail";
         else if (!st_dir_exists("st_kind"))                  why = "st_kind was deleted by a refused call";
         else if (!st_file_exists("st_kind.txt"))             why = "st_kind.txt was deleted by a refused call";
         if (nos_unlink("st_kind.txt") != 0 && !why)          why = "cleanup: unlink(st_kind.txt) failed";
@@ -1342,7 +1342,7 @@ void _start(void) {
                 why = "fork() failed";
             } else {
                 if (st_read_n(up[0], &c, 1) < 0 || c != 'y') why = "the child could not cd into st_cwd";
-                else if (nos_rmdir("st_cwd") != -1)          why = "rmdir() of another process's cwd did not fail";
+                else if (nos_rmdir("st_cwd") >= 0)          why = "rmdir() of another process's cwd did not fail";
                 else if (!st_dir_exists("st_cwd"))           why = "the refused rmdir() deleted the directory anyway";
                 nos_write(down[1], "x", 1);
                 nos_wait(pid);
@@ -1351,7 +1351,7 @@ void _start(void) {
         if (!why) {
             if (nos_chdir("st_cwd") != 0)            why = "cd into st_cwd failed";
             else {
-                if (nos_rmdir("../st_cwd") != -1)    why = "rmdir() of this process's own cwd did not fail";
+                if (nos_rmdir("../st_cwd") >= 0)    why = "rmdir() of this process's own cwd did not fail";
                 if (nos_chdir("/") != 0 && !why)     why = "cd back to / failed";
             }
         }
@@ -1446,7 +1446,7 @@ void _start(void) {
 
         for (int i = 0; i < forked; i++) nos_wait(pids[i]);
         for (int i = 0; i < forked && !why; i++)
-            if (nos_kill((uint32_t)pids[i]) != -1)
+            if (nos_kill((uint32_t)pids[i]) >= 0)
                 why = "a child is still alive after nos_wait() returned for it";
 
         /* the kernel itself must still be in one piece: a plain, unrelated
@@ -1591,14 +1591,15 @@ void _start(void) {
         else                      st_pass(tname);
     }
 
-    /* 37-39. Bad system calls (Phase 27): each must return -1, and the
-       kernel must keep running. */
+    /* 37-39. Bad system calls (Phase 27): each must return -ENOSYS (-1
+       before 0.29), and the kernel must keep running. */
     {
-        const char *tname = "unknown system call numbers return -1";
+        const char *tname = "unknown system call numbers return -ENOSYS";
         int r1 = st_raw_syscall(9999, 0, 0, 0);
         int r2 = st_raw_syscall(0xFFFFFFFFu, 1, 2, 3);
         int r3 = st_raw_syscall(0, 0, 0, 0);
-        if (r1 != -1 || r2 != -1 || r3 != -1) st_fail(tname, "a call with a bad number did not return -1");
+        if (r1 != -NOS_ENOSYS || r2 != -NOS_ENOSYS || r3 != -NOS_ENOSYS)
+            st_fail(tname, "a call with a bad number did not return -ENOSYS");
         else                                  st_pass(tname);
     }
     {
@@ -1612,10 +1613,10 @@ void _start(void) {
         const char *why = 0;
         static const uintptr_t addrs[] = { 0xC0000000u, 0xC0001000u, 0xE0000000u, 0xE4000000u, 0xFFFFF000u };
         for (unsigned i = 0; i < sizeof(addrs) / sizeof(addrs[0]) && !why; i++) {
-            if (nos_write(1, (const char *)(uintptr_t)addrs[i], 16) != -1)  why = "write() from a kernel address did not fail";
-            if (!why && nos_getcwd((char *)(uintptr_t)addrs[i], 16) != -1)  why = "getcwd() into a kernel address did not fail";
+            if (nos_write(1, (const char *)(uintptr_t)addrs[i], 16) >= 0)  why = "write() from a kernel address did not fail";
+            if (!why && nos_getcwd((char *)(uintptr_t)addrs[i], 16) >= 0)  why = "getcwd() into a kernel address did not fail";
         }
-        if (!why && nos_write(1, (const char *)0xBFFFFFF8u, 64) != -1)
+        if (!why && nos_write(1, (const char *)0xBFFFFFF8u, 64) >= 0)
             why = "a buffer that runs from user space into the kernel was accepted";
         if (why) st_fail(tname, why);
         else     st_pass(tname);
@@ -1686,7 +1687,7 @@ void _start(void) {
                 st_full_name(name, n);       /* exists, empty, from the failed write */
                 int fd = nos_open(name);
                 if (fd < 0)                           why = "the file of the failed write is gone";
-                else if (nos_write(fd, "abcd", 4) != -1) why = "a stream write on a full disk succeeded";
+                else if (nos_write(fd, "abcd", 4) >= 0) why = "a stream write on a full disk succeeded";
                 if (fd >= 0) nos_close(fd);
                 if (why) break;
                 /* rewrite keep.txt with 64 KB: does not fit, must change nothing */
@@ -1748,10 +1749,10 @@ void _start(void) {
         const char *tname = "unknown flag bits and reserved fields rejected";
         input_event_t ev;
         const char *why = 0;
-        if (nos_input_event(&ev, 4u) != -1)                        why = "flag bit 2 was accepted";
-        else if (nos_input_event(&ev, 0x80000000u) != -1)          why = "flag bit 31 was accepted";
-        else if (nos_input_event(&ev, INPUT_EV_FLUSH | 8u) != -1)  why = "FLUSH with an unknown bit was accepted";
-        else if (nos_input_event(&ev, INPUT_EV_FLUSH) == -1)       why = "FLUSH alone was refused";
+        if (nos_input_event(&ev, 4u) >= 0)                        why = "flag bit 2 was accepted";
+        else if (nos_input_event(&ev, 0x80000000u) >= 0)          why = "flag bit 31 was accepted";
+        else if (nos_input_event(&ev, INPUT_EV_FLUSH | 8u) >= 0)  why = "FLUSH with an unknown bit was accepted";
+        else if (nos_input_event(&ev, INPUT_EV_FLUSH) < 0)       why = "FLUSH alone was refused";
         /* On a framebuffer: a blit whose reserved field is not 0 fails, the
            same blit with 0 works. The screen is taken for two calls and
            given back at once. In text mode there is nothing to blit. */
@@ -1759,11 +1760,60 @@ void _start(void) {
         if (!why && nos_fb_info(&fi) == 0 && fi.owner_pid == 0 && nos_fb_take(1) == 0) {
             static const uint32_t px = 0;
             fb_rect_t r = { 0, 0, 1, 1, 0, 1 };
-            if (nos_fb_blit(&r, &px) != -1) why = "fb_blit with a nonzero reserved field was accepted";
+            if (nos_fb_blit(&r, &px) >= 0) why = "fb_blit with a nonzero reserved field was accepted";
             r.reserved = 0;
             if (!why && nos_fb_blit(&r, &px) != 0) why = "fb_blit with reserved 0 failed";
-            if (!why && nos_fb_take(2) != -1) why = "fb_take(2) was accepted";
+            if (!why && nos_fb_take(2) >= 0) why = "fb_take(2) was accepted";
             nos_fb_take(0);
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 43. Error codes and the nanosecond clock (Phase 29, docs/syscalls.md
+       "Errors", docs/compatibility.md R4). A failed call says why with a
+       negative code from nos_errno.h. nos_clock() counts in nanoseconds and
+       agrees with the tick count; dividing its uint64_t also checks that
+       libgcc's 64-bit division is linked into programs. */
+    {
+        const char *tname = "error codes and the nanosecond clock";
+        const char *why = 0;
+        char c;
+        uint64_t a = 0, b = 0;
+        nos_echo_t e;
+        if (nos_open("st_none29.txt") != -NOS_ENOENT)            why = "open() of a missing file did not return -ENOENT";
+        else if (nos_exec("st_none29.elf", 0) != -NOS_ENOENT)     why = "exec() of a missing program did not return -ENOENT";
+        else if (nos_close(77) != -NOS_EBADF)                     why = "close() of a bad fd did not return -EBADF";
+        else if (nos_read(77, &c, 1) != -NOS_EBADF)               why = "read() of a bad fd did not return -EBADF";
+        else if (nos_kill(99999u) != -NOS_ESRCH)                  why = "kill() of a missing pid did not return -ESRCH";
+        else if (nos_set_raw_mode(2) != -NOS_EINVAL)              why = "set_raw_mode(2) did not return -EINVAL";
+        else if (nos_clock(NOS_CLOCK_REALTIME, &a) != -NOS_ENODEV) why = "the realtime clock did not return -ENODEV";
+        else if (nos_clock(7, &a) != -NOS_EINVAL)                 why = "an unknown clock did not return -EINVAL";
+        else if (nos_clock(NOS_CLOCK_MONOTONIC, (uint64_t *)0x1000) != -NOS_EFAULT)
+            why = "the clock into a kernel address did not return -EFAULT";
+        if (!why) {
+            e.size = 0; e.ip = 0x0A000202u; e.seq = 1; e.timeout_ms = 1; e.rtt_ns = 0;
+            if (nos_icmp_echo(&e) != -NOS_EINVAL)                 why = "icmp_echo with size 0 did not return -EINVAL";
+            e.size = sizeof e; e.seq = 70000u;
+            if (!why && nos_icmp_echo(&e) != -NOS_EINVAL)         why = "icmp_echo with seq 70000 did not return -EINVAL";
+            if (!why && nos_icmp_echo((nos_echo_t *)0x1000) != -NOS_EFAULT)
+                why = "icmp_echo from a kernel address did not return -EFAULT";
+        }
+        if (!why) {
+            uint32_t t0 = nos_uptime(), spins = 0;
+            if (nos_clock(NOS_CLOCK_MONOTONIC, &a) != 0) why = "the monotonic clock failed";
+            while (!why && nos_uptime() - t0 < 3) {
+                nos_yield();
+                if (++spins > 2000000u) why = "the tick count stopped advancing";
+            }
+            uint32_t t1 = nos_uptime();
+            if (!why && nos_clock(NOS_CLOCK_MONOTONIC, &b) != 0) why = "the monotonic clock failed the second time";
+            if (!why && b <= a) why = "the monotonic clock did not move forward";
+            /* ticks are 10 ms: the two readings agree to within one tick */
+            if (!why) {
+                uint32_t tb = (uint32_t)(b / 10000000u);
+                if (tb + 1 < t1 || tb > t1 + 1) why = "the clock and the tick count disagree";
+            }
         }
         if (why) st_fail(tname, why);
         else     st_pass(tname);

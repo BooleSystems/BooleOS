@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/kernel/fs/fat16.c — FAT16 read/write, subdirectories, over ATA PIO */
 #include "fat16.h"
+#include "../nos_errno.h"
 #include "../hal.h"
 #include "../messages.h"
 #include "../memory/heap.h"
@@ -383,13 +384,13 @@ static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *entry) {
                    trigger it. */
                 uint8_t *dst = (uint8_t *)e;
                 for (uint32_t b = 0; b < sizeof(fat16_dirent_t); b++) dst[b] = entry_bytes[b];
-                if (block_write_sector(lba, dir_buf) < 0) return -1;
+                if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
                 return 0;
             }
         }
     }
-    if (r < 0) return -1;             /* I/O error mid-scan */
-    if (dir_cluster == 0) return -1;  /* root directory full, can't grow */
+    if (r < 0) return -NOS_EIO;           /* I/O error mid-scan */
+    if (dir_cluster == 0) return -NOS_ENOSPC;  /* root directory full, can't grow */
 
     /* subdirectory is full: allocate + zero a new cluster, link it at
        the end of the chain, and write the entry as its first slot. The
@@ -397,21 +398,21 @@ static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *entry) {
        here (first for the zero-fill, then for the new entry's sector)
        is safe. */
     uint32_t new_cluster = fat16_alloc_cluster();
-    if (new_cluster == 0) return -1;  /* disk full */
+    if (new_cluster == 0) return -NOS_ENOSPC;  /* disk full */
 
     for (int i = 0; i < 512; i++) dir_buf[i] = 0;
     uint32_t new_lba = fat16_cluster_to_lba(new_cluster);
     for (uint32_t s = 0; s < g_sectors_per_cluster; s++) {
-        if (block_write_sector(new_lba + s, dir_buf) < 0) return -1;
+        if (block_write_sector(new_lba + s, dir_buf) < 0) return -NOS_EIO;
     }
 
     for (uint32_t b = 0; b < sizeof(fat16_dirent_t); b++) dir_buf[b] = entry_bytes[b];
-    if (block_write_sector(new_lba, dir_buf) < 0) return -1;
+    if (block_write_sector(new_lba, dir_buf) < 0) return -NOS_EIO;
 
     uint32_t last_cluster = it.cluster;   /* last cluster visited above */
     g_fat[last_cluster] = (uint16_t)new_cluster;
     g_fat[new_cluster]  = 0xFFFF;
-    return fat16_flush_fat();
+    return fat16_flush_fat() < 0 ? -NOS_EIO : 0;
 }
 
 /* ── path resolution ──────────────────────────────────────────────── */
@@ -585,12 +586,13 @@ int fat16_readdir(uint32_t dir_cluster, uint32_t idx, char name[13],
 /* ── file / directory creation ────────────────────────────────────── */
 
 int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster) {
-    if (!g_ready || !path) return -1;
+    if (!g_ready) return -NOS_ENODEV;
+    if (!path) return -NOS_EINVAL;
 
     uint32_t parent = 0;
     uint8_t name83[11] = {0};
     int r = resolve_path(dir_cluster, path, &parent, name83);
-    if (r != 1) return -1;   /* intermediate component missing, or I/O error */
+    if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;   /* intermediate component missing, or I/O error */
 
     /* idempotent: if a FILE already exists, that's not an error. A
        DIRECTORY of the same name is a real conflict, unlike before this
@@ -601,11 +603,11 @@ int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cl
     fat16_dirent_t existing;
     int found = dir_lookup(parent, name83, &existing, 0, 0);
     if (found == 1) {
-        if (existing.attr & ATTR_DIRECTORY) return -1;
+        if (existing.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
         if (out_parent_cluster) *out_parent_cluster = parent;
         return 0;
     }
-    if (found < 0) return -1;
+    if (found < 0) return -NOS_EIO;
 
     fat16_dirent_t e;
     for (int j = 0; j < 8; j++) e.name[j] = name83[j];
@@ -617,31 +619,33 @@ int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cl
     e.first_cluster = 0;
     e.size = 0;
 
-    if (dir_insert(parent, &e) < 0) return -1;
+    r = dir_insert(parent, &e);
+    if (r < 0) return r;
 
     if (out_parent_cluster) *out_parent_cluster = parent;
     return 0;
 }
 
 int fat16_mkdir(uint32_t dir_cluster, const char *path) {
-    if (!g_ready || !path) return -1;
+    if (!g_ready) return -NOS_ENODEV;
+    if (!path) return -NOS_EINVAL;
 
     uint32_t parent = 0;
     uint8_t name83[11] = {0};
     int r = resolve_path(dir_cluster, path, &parent, name83);
-    if (r != 1) return -1;
+    if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
 
     /* same idempotent/conflict policy as fat16_create, mirrored */
     fat16_dirent_t existing;
     int found = dir_lookup(parent, name83, &existing, 0, 0);
     if (found == 1) {
         if (existing.attr & ATTR_DIRECTORY) return 0;  /* idempotent */
-        return -1;                                      /* collides with a file */
+        return -NOS_EEXIST;                             /* collides with a file */
     }
-    if (found < 0) return -1;
+    if (found < 0) return -NOS_EIO;
 
     uint32_t new_cluster = fat16_alloc_cluster();
-    if (new_cluster == 0) return -1;  /* disk full */
+    if (new_cluster == 0) return -NOS_ENOSPC;  /* disk full */
 
     /* Zero the WHOLE new cluster before writing "." / ".." — a freshly
        allocated cluster carries whatever was on disk before (leftover
@@ -651,7 +655,7 @@ int fat16_mkdir(uint32_t dir_cluster, const char *path) {
     for (int i = 0; i < 512; i++) dir_buf[i] = 0;
     uint32_t new_lba = fat16_cluster_to_lba(new_cluster);
     for (uint32_t s = 0; s < g_sectors_per_cluster; s++) {
-        if (block_write_sector(new_lba + s, dir_buf) < 0) return -1;
+        if (block_write_sector(new_lba + s, dir_buf) < 0) return -NOS_EIO;
     }
 
     /* "." and ".." occupy the first two entries of the first sector —
@@ -674,7 +678,7 @@ int fat16_mkdir(uint32_t dir_cluster, const char *path) {
     entries[1].first_cluster = (uint16_t)parent;  /* 0 if parent is root */
     entries[1].size = 0;
 
-    if (block_write_sector(new_lba, dir_buf) < 0) return -1;
+    if (block_write_sector(new_lba, dir_buf) < 0) return -NOS_EIO;
 
     fat16_dirent_t e;
     for (int j = 0; j < 8; j++) e.name[j] = name83[j];
@@ -686,12 +690,13 @@ int fat16_mkdir(uint32_t dir_cluster, const char *path) {
     e.first_cluster = (uint16_t)new_cluster;
     e.size = 0;
 
-    if (dir_insert(parent, &e) < 0) {
+    r = dir_insert(parent, &e);
+    if (r < 0) {
         fat16_free_chain(new_cluster);
-        return -1;
+        return r;
     }
 
-    return fat16_flush_fat();
+    return fat16_flush_fat() < 0 ? -NOS_EIO : 0;
 }
 
 /* ── fat16_write_file ───────────────────────────────────────── */
@@ -1128,29 +1133,30 @@ static int delete_entry(uint32_t parent, const uint8_t name83[11], const fat16_d
         uint32_t flags = irq_save();
         int in_use = busy(parent, name83, first, is_dir);
         irq_restore(flags);
-        if (in_use) return -1;
+        if (in_use) return -NOS_EBUSY;
     }
 
-    if (block_read_sector(lba, dir_buf) < 0) return -1;
+    if (block_read_sector(lba, dir_buf) < 0) return -NOS_EIO;
     fat16_dirent_t *e = &((fat16_dirent_t *)dir_buf)[idx];
     if (e->name[0] == DIRENT_EMPTY || e->name[0] == DIRENT_DELETED || !name83_equal(e, name83))
-        return -1;   /* changed under us since the lookup */
+        return -NOS_ENOENT;   /* changed under us since the lookup */
     e->name[0] = DIRENT_DELETED;
-    if (block_write_sector(lba, dir_buf) < 0) return -1;
+    if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
 
     if (first < 2) return 0;   /* empty file: no chain */
     fat16_free_chain(first);
-    return fat16_flush_fat();
+    return fat16_flush_fat() < 0 ? -NOS_EIO : 0;
 }
 
 int fat16_unlink(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
-    if (!g_ready) return -1;
+    if (!g_ready) return -NOS_ENODEV;
 
     uint32_t parent, lba, idx;
     uint8_t name83[11];
     fat16_dirent_t e;
-    if (find_entry(dir_cluster, path, &parent, name83, &e, &lba, &idx) != 1) return -1;
-    if (e.attr & ATTR_DIRECTORY) return -1;   /* rmdir, not unlink */
+    int r = find_entry(dir_cluster, path, &parent, name83, &e, &lba, &idx);
+    if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
+    if (e.attr & ATTR_DIRECTORY) return -NOS_EISDIR;   /* rmdir, not unlink */
 
     return delete_entry(parent, name83, &e, lba, idx, 0, busy);
 }
@@ -1180,16 +1186,19 @@ static int dir_is_empty(uint32_t cluster) {
 }
 
 int fat16_rmdir(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
-    if (!g_ready) return -1;
+    if (!g_ready) return -NOS_ENODEV;
 
     uint32_t parent, lba, idx;
     uint8_t name83[11];
     fat16_dirent_t e;
-    if (find_entry(dir_cluster, path, &parent, name83, &e, &lba, &idx) != 1) return -1;
-    if (!(e.attr & ATTR_DIRECTORY)) return -1;   /* unlink, not rmdir */
-    if (e.first_cluster < 2) return -1;          /* a subdirectory always has a cluster */
+    int r = find_entry(dir_cluster, path, &parent, name83, &e, &lba, &idx);
+    if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
+    if (!(e.attr & ATTR_DIRECTORY)) return -NOS_ENOTDIR;   /* unlink, not rmdir */
+    if (e.first_cluster < 2) return -NOS_EINVAL;           /* a subdirectory always has a cluster */
 
-    if (dir_is_empty(e.first_cluster) != 1) return -1;
+    r = dir_is_empty(e.first_cluster);
+    if (r < 0) return -NOS_EIO;
+    if (r == 0) return -NOS_ENOTEMPTY;
 
     return delete_entry(parent, name83, &e, lba, idx, 1, busy);
 }

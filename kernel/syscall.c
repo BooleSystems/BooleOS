@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/syscall.c
 #include "syscall.h"
+#include "nos_errno.h"
 #include "fb_info.h"
+#include "clock_ping.h"
 #include "drivers/cathode.h"
 #include "drivers/vga.h"
 #include "process.h"
@@ -172,12 +174,12 @@ static uint32_t sys_fork(void) {
     frame[SYSCALL_FRAME_EAX] = 0;   /* the child sees fork() return 0 */
 
     process_t *parent = process_current();
-    if (!parent) return (uint32_t)-1;
+    if (!parent) return NOS_ERR(NOS_ESRCH);
     int parent_slot = proc_slot();
-    if (parent_slot < 0) return (uint32_t)-1;
+    if (parent_slot < 0) return NOS_ERR(NOS_ESRCH);
 
     process_t *child = process_fork(parent, frame);
-    if (!child) return (uint32_t)-1;
+    if (!child) return NOS_ERR(NOS_EAGAIN);   /* no free slot or no memory */
 
     /* duplicate the parent's open files into the child's own slot.
        For a pipe-backed fd, this raw struct copy makes the child a
@@ -208,12 +210,12 @@ static uint32_t sys_fork(void) {
 #define SYS_WRITE_CHUNK 128
 
 static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
-    if (!buf) return (uint32_t)-1;
+    if (!buf) return NOS_ERR(NOS_EFAULT);
     if (len == 0) return 0;
 
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
-    if (!user_ptr_valid(cur, (uint32_t)buf, len)) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (!user_ptr_valid(cur, (uint32_t)buf, len)) return NOS_ERR(NOS_EFAULT);
 
     /* fd 1/2 (stdout/stderr) redirected to an already-open fd (Phase
        16: SYS_EXEC_PIPE) — resolve to the real target before anything
@@ -224,11 +226,11 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
 
     if (fd >= FD_BASE) {
         int slot = proc_slot();
-        if (slot < 0) return (uint32_t)-1;
+        if (slot < 0) return NOS_ERR(NOS_ESRCH);
         uint32_t idx = fd - FD_BASE;
-        if (idx >= FD_PER_PROC) return (uint32_t)-1;
+        if (idx >= FD_PER_PROC) return NOS_ERR(NOS_EBADF);
         vfs_fd_t *f = &fd_table[slot][idx];
-        if (!f->used) return (uint32_t)-1;
+        if (!f->used) return NOS_ERR(NOS_EBADF);
 
         uint32_t total = 0;
         while (total < len) {
@@ -237,10 +239,10 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
             if (want > SYS_WRITE_CHUNK) want = SYS_WRITE_CHUNK;
 
             if (copy_from_user(cur, kchunk, (uint32_t)buf + total, want) < 0)
-                return (total > 0) ? total : (uint32_t)-1;
+                return (total > 0) ? total : NOS_ERR(NOS_EFAULT);
 
             int r = vfs_write(f, kchunk, want);
-            if (r < 0) return (total > 0) ? total : (uint32_t)-1;
+            if (r < 0) return (total > 0) ? total : (r < -1 ? (uint32_t)r : NOS_ERR(NOS_EIO));
 
             total += want;
         }
@@ -337,11 +339,11 @@ static void boot_mark_up(void) {
 }
 
 static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
-    if (!buf || len == 0) return (uint32_t)-1;
+    if (!buf || len == 0) return NOS_ERR(NOS_EINVAL);
 
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
-    if (!user_ptr_valid(cur, (uint32_t)buf, len)) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (!user_ptr_valid(cur, (uint32_t)buf, len)) return NOS_ERR(NOS_EFAULT);
 
     /* fd 0 (stdin) redirected to an already-open fd (Phase 16:
        SYS_EXEC_PIPE) — resolve before anything else. */
@@ -351,11 +353,11 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     /* fd >= FD_BASE: file read via VFS */
     if (fd >= FD_BASE) {
         int slot = proc_slot();
-        if (slot < 0) return (uint32_t)-1;
+        if (slot < 0) return NOS_ERR(NOS_ESRCH);
         uint32_t idx = fd - FD_BASE;
-        if (idx >= FD_PER_PROC) return (uint32_t)-1;
+        if (idx >= FD_PER_PROC) return NOS_ERR(NOS_EBADF);
         vfs_fd_t *f = &fd_table[slot][idx];
-        if (!f->used) return (uint32_t)-1;
+        if (!f->used) return NOS_ERR(NOS_EBADF);
 
         uint32_t total = 0;
         while (total < len) {
@@ -364,11 +366,11 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
             if (want > SYS_READ_CHUNK) want = SYS_READ_CHUNK;
 
             int r = vfs_read(f, kchunk, want);
-            if (r < 0) return (total > 0) ? total : (uint32_t)-1;
+            if (r < 0) return (total > 0) ? total : (r < -1 ? (uint32_t)r : NOS_ERR(NOS_EIO));
             if (r == 0) break;   /* EOF */
 
             if (copy_to_user(cur, (uint32_t)buf + total, kchunk, (uint32_t)r) < 0)
-                return (total > 0) ? total : (uint32_t)-1;
+                return (total > 0) ? total : NOS_ERR(NOS_EFAULT);
 
             total += (uint32_t)r;
             if ((uint32_t)r < want) break;   /* short read: EOF mid-chunk */
@@ -377,7 +379,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     }
 
     /* fd == 0: keyboard */
-    if (fd != 0) return (uint32_t)-1;
+    if (fd != 0) return NOS_ERR(NOS_EBADF);
 
     /* The first interactive read of the process lifetime means a program has
        reached its prompt: the boot is considered successful, so the failure
@@ -396,7 +398,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
         if (c == 0x03) {
             console_puts(msg(MSG_SYS_CTRL_C));
             char ctrlc = 0x03;
-            if (copy_to_user(cur, (uint32_t)buf, &ctrlc, 1) < 0) return (uint32_t)-1;
+            if (copy_to_user(cur, (uint32_t)buf, &ctrlc, 1) < 0) return NOS_ERR(NOS_EFAULT);
             return 1;
         }
 
@@ -415,7 +417,7 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
         }
 
         char ch = (char)c;
-        if (copy_to_user(cur, (uint32_t)buf + n, &ch, 1) < 0) return (uint32_t)-1;
+        if (copy_to_user(cur, (uint32_t)buf + n, &ch, 1) < 0) return NOS_ERR(NOS_EFAULT);
         n++;
 
         if (c == '\n')
@@ -435,15 +437,15 @@ static uint32_t sys_uptime(void) {
    writing 4 bytes wherever it happened to point. */
 static uint32_t sys_meminfo(uint32_t pmm_uaddr, uint32_t heap_uaddr, uint32_t procs_uaddr) {
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     uint32_t pmm_val = pmm_free_pages();
     if (pmm_uaddr && copy_to_user(cur, pmm_uaddr, &pmm_val, sizeof(pmm_val)) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
     uint32_t heap_val = heap_free_bytes();
     if (heap_uaddr && copy_to_user(cur, heap_uaddr, &heap_val, sizeof(heap_val)) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
     if (procs_uaddr) {
         uint32_t n = 0;
@@ -451,7 +453,7 @@ static uint32_t sys_meminfo(uint32_t pmm_uaddr, uint32_t heap_uaddr, uint32_t pr
             process_t *p = process_at(i);
             if (p && p->state != PROCESS_UNUSED) n++;
         }
-        if (copy_to_user(cur, procs_uaddr, &n, sizeof(n)) < 0) return (uint32_t)-1;
+        if (copy_to_user(cur, procs_uaddr, &n, sizeof(n)) < 0) return NOS_ERR(NOS_EFAULT);
     }
     return 0;
 }
@@ -495,12 +497,12 @@ static int copy_user_str(process_t *cur, uint32_t uaddr, char *buf, uint32_t max
    the buffer/refcounting design pipe_create() implements. */
 static uint32_t sys_pipe(uint32_t user_fds) {
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
     int slot = proc_slot();
-    if (slot < 0) return (uint32_t)-1;
+    if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     uint32_t pipe_idx;
-    if (pipe_create(&pipe_idx) < 0) return (uint32_t)-1;
+    if (pipe_create(&pipe_idx) < 0) return NOS_ERR(NOS_ENOMEM);   /* every pipe is in use */
 
     int read_j = -1;
     for (uint32_t j = 0; j < FD_PER_PROC; j++) {
@@ -509,7 +511,7 @@ static uint32_t sys_pipe(uint32_t user_fds) {
     if (read_j < 0) {
         pipe_release_read(pipe_idx);
         pipe_release_write(pipe_idx);
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EMFILE);
     }
     fd_table[slot][read_j].used    = 1;
     fd_table[slot][read_j].backend = VFS_PIPE_READ;
@@ -524,7 +526,7 @@ static uint32_t sys_pipe(uint32_t user_fds) {
     if (write_j < 0) {
         vfs_close(&fd_table[slot][read_j]);
         pipe_release_write(pipe_idx);
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EMFILE);
     }
     fd_table[slot][write_j].used    = 1;
     fd_table[slot][write_j].backend = VFS_PIPE_WRITE;
@@ -536,81 +538,82 @@ static uint32_t sys_pipe(uint32_t user_fds) {
     if (copy_to_user(cur, user_fds, fds, sizeof(fds)) < 0) {
         vfs_close(&fd_table[slot][read_j]);
         vfs_close(&fd_table[slot][write_j]);
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
     }
     return 0;
 }
 
 static uint32_t sys_open(const char *user_name) {
-    if (!user_name) return (uint32_t)-1;
+    if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
     int slot = proc_slot();
-    if (slot < 0) return (uint32_t)-1;
+    if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
     if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
     /* find a free slot */
     for (uint32_t j = 0; j < FD_PER_PROC; j++) {
         if (!fd_table[slot][j].used) {
-            if (vfs_open(cur->cwd_cluster, kname, &fd_table[slot][j]) < 0)
-                return (uint32_t)-1;
+            int r = vfs_open(cur->cwd_cluster, kname, &fd_table[slot][j]);
+            if (r < 0) return (uint32_t)r;
             return FD_BASE + j;
         }
     }
-    return (uint32_t)-1;  /* no free slots */
+    return NOS_ERR(NOS_EMFILE);  /* no free slots */
 }
 
 static uint32_t sys_create(const char *user_name) {
-    if (!user_name) return (uint32_t)-1;
+    if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
     int slot = proc_slot();
-    if (slot < 0) return (uint32_t)-1;
+    if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
     if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
     for (uint32_t j = 0; j < FD_PER_PROC; j++) {
         if (!fd_table[slot][j].used) {
-            if (vfs_create(cur->cwd_cluster, kname, &fd_table[slot][j]) < 0)
-                return (uint32_t)-1;
+            int r = vfs_create(cur->cwd_cluster, kname, &fd_table[slot][j]);
+            if (r < 0) return (uint32_t)r;
             return FD_BASE + j;
         }
     }
-    return (uint32_t)-1;  /* no free slots */
+    return NOS_ERR(NOS_EMFILE);  /* no free slots */
 }
 
 static uint32_t sys_close(uint32_t fd) {
-    if (fd < FD_BASE) return (uint32_t)-1;
+    if (fd < FD_BASE) return NOS_ERR(NOS_EBADF);
     int slot = proc_slot();
-    if (slot < 0) return (uint32_t)-1;
+    if (slot < 0) return NOS_ERR(NOS_ESRCH);
     uint32_t idx = fd - FD_BASE;
-    if (idx >= FD_PER_PROC) return (uint32_t)-1;
-    if (!fd_table[slot][idx].used) return (uint32_t)-1;
+    if (idx >= FD_PER_PROC) return NOS_ERR(NOS_EBADF);
+    if (!fd_table[slot][idx].used) return NOS_ERR(NOS_EBADF);
     vfs_close(&fd_table[slot][idx]);
     return 0;
 }
 
 static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
-    if (!user_name) return (uint32_t)-1;
+    if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
     if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
     /* copies the optional argument (e.g. filename for the editor) */
     exec_arg[0] = '\0';
     if (user_arg)
         copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
 
-    process_t *p = exec(kname, cur->cwd_cluster, 0);
-    if (!p) return (uint32_t)-1;
+    int err = 0;
+    process_t *p = exec_err(kname, cur->cwd_cluster, 0, &err);
+    if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
     return p->pid;
 }
@@ -630,15 +633,15 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
    run it with a stdin/stdout redirect index that doesn't point at
    anything yet. */
 static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t stdout_fd) {
-    if (!user_name) return (uint32_t)-1;
+    if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
     int slot = proc_slot();
-    if (slot < 0) return (uint32_t)-1;
+    if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
     if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
     /* SYS_EXEC_PIPE carries no argument, but exec_arg is one global that only
        sys_exec() ever reset — without clearing it here, the new process's
@@ -652,27 +655,28 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
 
     vfs_fd_t *stdin_src = 0, *stdout_src = 0;
     if (want_stdin) {
-        if (stdin_fd < FD_BASE) return (uint32_t)-1;
+        if (stdin_fd < FD_BASE) return NOS_ERR(NOS_EBADF);
         uint32_t idx = stdin_fd - FD_BASE;
-        if (idx >= FD_PER_PROC || !fd_table[slot][idx].used) return (uint32_t)-1;
+        if (idx >= FD_PER_PROC || !fd_table[slot][idx].used) return NOS_ERR(NOS_EBADF);
         stdin_src = &fd_table[slot][idx];
     }
     if (want_stdout) {
-        if (stdout_fd < FD_BASE) return (uint32_t)-1;
+        if (stdout_fd < FD_BASE) return NOS_ERR(NOS_EBADF);
         uint32_t idx = stdout_fd - FD_BASE;
-        if (idx >= FD_PER_PROC || !fd_table[slot][idx].used) return (uint32_t)-1;
+        if (idx >= FD_PER_PROC || !fd_table[slot][idx].used) return NOS_ERR(NOS_EBADF);
         stdout_src = &fd_table[slot][idx];
     }
 
-    process_t *p = exec(kname, cur->cwd_cluster, 1 /* start_blocked */);
-    if (!p) return (uint32_t)-1;
+    int err = 0;
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
+    if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;
 
     int new_slot = slot_of(p);
     if (new_slot < 0) {
         /* shouldn't happen — stay safe rather than leak a stuck slot */
         process_exit(p);
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EAGAIN);
     }
 
     if (want_stdin) {
@@ -686,7 +690,7 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
                 break;
             }
         }
-        if (!placed) { process_exit(p); return (uint32_t)-1; }
+        if (!placed) { process_exit(p); return NOS_ERR(NOS_EMFILE); }
     }
     if (want_stdout) {
         int placed = 0;
@@ -699,7 +703,7 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
                 break;
             }
         }
-        if (!placed) { process_exit(p); return (uint32_t)-1; }
+        if (!placed) { process_exit(p); return NOS_ERR(NOS_EMFILE); }
     }
 
     process_make_ready(p);
@@ -707,13 +711,13 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
 }
 
 static uint32_t sys_getarg(char *user_buf, uint32_t len) {
-    if (!user_buf || len == 0) return (uint32_t)-1;
+    if (!user_buf || len == 0) return NOS_ERR(NOS_EINVAL);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t n = 0;
     while (n < len - 1 && exec_arg[n]) {
         char *kp = user_kptr_write(cur, (uint32_t)user_buf + n);
-        if (!kp) return (uint32_t)-1;
+        if (!kp) return NOS_ERR(NOS_EFAULT);
         *kp = exec_arg[n];
         n++;
     }
@@ -735,22 +739,22 @@ static void puts_padded(const char *s, int width) {
    instead of silently falling back to the cwd. */
 static uint32_t sys_readdir(const char *user_path) {
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     uint32_t list_cluster = cur->cwd_cluster;
 
     if (user_path) {
         char kpath[USER_STR_MAX];
         if (copy_user_str(cur, (uint32_t)user_path, kpath, USER_STR_MAX) < 0)
-            return (uint32_t)-1;
+            return NOS_ERR(NOS_EFAULT);
         if (kpath[0]) {
-            if (!fat16_available()) return (uint32_t)-1;
+            if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
             int r = fat16_resolve_dir(cur->cwd_cluster, kpath, &list_cluster);
             if (r != 1) {
                 console_puts(msg(MSG_SYS_LS_NO_SUCH_DIRECTORY));
                 console_puts(kpath);
                 console_puts("\n");
-                return (uint32_t)-1;
+                return r == -2 ? NOS_ERR(NOS_ENOTDIR) : (r == 0 ? NOS_ERR(NOS_ENOENT) : NOS_ERR(NOS_EIO));
             }
         }
     }
@@ -798,16 +802,17 @@ static uint32_t sys_readdir(const char *user_path) {
 }
 
 static uint32_t sys_mkdir(const char *user_name) {
-    if (!user_name) return (uint32_t)-1;
+    if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
     if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
-    if (!fat16_available()) return (uint32_t)-1;
-    return (fat16_mkdir(cur->cwd_cluster, kname) == 0) ? 0 : (uint32_t)-1;
+    if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
+    int r = fat16_mkdir(cur->cwd_cluster, kname);
+    return r < 0 ? (uint32_t)r : 0;
 }
 
 /* fat16_busy_fn for unlink/rmdir, called with interrupts off. A file is in
@@ -837,18 +842,18 @@ static int fat16_entry_busy(uint32_t parent_cluster, const uint8_t name83[11],
 }
 
 static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
-    if (!user_name) return (uint32_t)-1;
+    if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
     if (copy_user_str(cur, (uint32_t)user_name, kname, USER_STR_MAX) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
-    if (!fat16_available()) return (uint32_t)-1;
+    if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
     int r = is_dir ? fat16_rmdir(cur->cwd_cluster, kname, fat16_entry_busy)
                    : fat16_unlink(cur->cwd_cluster, kname, fat16_entry_busy);
-    return r == 0 ? 0 : (uint32_t)-1;
+    return r < 0 ? (uint32_t)r : 0;
 }
 
 /* Only ever mutates cur->cwd_cluster on confirmed success (fat16_resolve_dir
@@ -857,19 +862,19 @@ static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
    touching it, same discipline fat16_create already uses for I/O
    errors: never guess, never leave the process in a half-changed state. */
 static uint32_t sys_chdir(const char *user_path) {
-    if (!user_path) return (uint32_t)-1;
+    if (!user_path) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kpath[USER_STR_MAX];
     if (copy_user_str(cur, (uint32_t)user_path, kpath, USER_STR_MAX) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
 
-    if (!fat16_available()) return (uint32_t)-1;
+    if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
 
     uint32_t new_cluster;
     int r = fat16_resolve_dir(cur->cwd_cluster, kpath, &new_cluster);
-    if (r != 1) return (uint32_t)-1;
+    if (r != 1) return r == -2 ? NOS_ERR(NOS_ENOTDIR) : (r == 0 ? NOS_ERR(NOS_ENOENT) : NOS_ERR(NOS_EIO));
 
     cur->cwd_cluster = new_cluster;
     return 0;
@@ -882,18 +887,18 @@ static uint32_t sys_chdir(const char *user_path) {
 #define GETCWD_MAX 128
 
 static uint32_t sys_getcwd(char *user_buf, uint32_t len) {
-    if (!user_buf || len == 0) return (uint32_t)-1;
+    if (!user_buf || len == 0) return NOS_ERR(NOS_EINVAL);
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
-    if (!user_ptr_valid(cur, (uint32_t)user_buf, len)) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (!user_ptr_valid(cur, (uint32_t)user_buf, len)) return NOS_ERR(NOS_EFAULT);
 
     char kbuf[GETCWD_MAX];
     int n = fat16_get_path(cur->cwd_cluster, kbuf, sizeof(kbuf));
-    if (n < 0) return (uint32_t)-1;
-    if ((uint32_t)n + 1 > len) return (uint32_t)-1;
+    if (n < 0) return NOS_ERR(NOS_EIO);
+    if ((uint32_t)n + 1 > len) return NOS_ERR(NOS_ERANGE);
 
     if (copy_to_user(cur, (uint32_t)user_buf, kbuf, (uint32_t)n + 1) < 0)
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
     return (uint32_t)n;
 }
 
@@ -902,7 +907,8 @@ static uint32_t sys_shutdown(void) { return (uint32_t)power_shutdown(); }
 
 static uint32_t sys_set_raw_mode(uint32_t enable) {
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (enable > 1) return NOS_ERR(NOS_EINVAL);   /* R5: only 0 and 1 mean something */
     if (enable)
         raw_mode_pid = (int)cur->pid;
     else if (raw_mode_pid == (int)cur->pid)
@@ -926,7 +932,7 @@ static uint32_t sys_set_raw_mode(uint32_t enable) {
    unaffected. */
 static uint32_t sys_wait(uint32_t pid) {
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     for (;;) {
         cpu_irq_disable();
@@ -967,7 +973,7 @@ static uint32_t sys_kill(uint32_t pid) {
             return 0;
         }
     }
-    return (uint32_t)-1;
+    return NOS_ERR(NOS_ESRCH);
 }
 
 /* Caps a single write_file() call well above anything a real file this
@@ -980,27 +986,27 @@ static uint32_t sys_kill(uint32_t pid) {
 #define SYS_WRITE_FILE_MAX_LEN (64u * 1024u)
 
 static uint32_t sys_write_file(uint32_t fd, uint32_t user_buf, uint32_t len) {
-    if (fd < FD_BASE) return (uint32_t)-1;
+    if (fd < FD_BASE) return NOS_ERR(NOS_EBADF);
     int slot = proc_slot();
-    if (slot < 0) return (uint32_t)-1;
+    if (slot < 0) return NOS_ERR(NOS_ESRCH);
     uint32_t idx = fd - FD_BASE;
-    if (idx >= FD_PER_PROC) return (uint32_t)-1;
+    if (idx >= FD_PER_PROC) return NOS_ERR(NOS_EBADF);
     vfs_fd_t *f = &fd_table[slot][idx];
-    if (!f->used || f->backend != VFS_FAT16) return (uint32_t)-1;
+    if (!f->used || f->backend != VFS_FAT16) return NOS_ERR(NOS_EBADF);
 
     if (len == 0) return (uint32_t)vfs_write_all(f, (const char *)0, 0);
-    if (len > SYS_WRITE_FILE_MAX_LEN) return (uint32_t)-1;
+    if (len > SYS_WRITE_FILE_MAX_LEN) return NOS_ERR(NOS_EINVAL);
 
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
 
     /* copies buf from userland into the kernel (heap), validated */
     char *kbuf = (char *)kmalloc(len);
-    if (!kbuf) return (uint32_t)-1;
+    if (!kbuf) return NOS_ERR(NOS_ENOMEM);
 
     if (copy_from_user(cur, kbuf, user_buf, len) < 0) {
         kfree(kbuf);
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EFAULT);
     }
 
     /* vfs_write_all() blocks on the disk; if this process is killed there
@@ -1009,7 +1015,7 @@ static uint32_t sys_write_file(uint32_t fd, uint32_t user_buf, uint32_t len) {
     int r = vfs_write_all(f, kbuf, len);
     process_track_kbuf(PROCESS_KBUF_WRITE, 0);
     kfree(kbuf);
-    return (r < 0) ? (uint32_t)-1 : 0;
+    return (r < 0) ? (r < -1 ? (uint32_t)r : NOS_ERR(NOS_EIO)) : 0;
 }
 
 /* Reference count of the physical page behind the caller's address uaddr:
@@ -1018,9 +1024,9 @@ static uint32_t sys_write_file(uint32_t fd, uint32_t user_buf, uint32_t len) {
    a mapped user address. */
 static uint32_t sys_pageref(uint32_t uaddr) {
     process_t *cur = process_current();
-    if (!cur) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t phys = vmm_get_user_phys_from_dir(cur->cr3, uaddr);
-    if (!phys) return (uint32_t)-1;
+    if (!phys) return NOS_ERR(NOS_EFAULT);
     return pmm_page_refcount(phys);
 }
 
@@ -1030,10 +1036,10 @@ static uint32_t sys_pageref(uint32_t uaddr) {
    (docs/input.md). */
 static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     process_t *cur = process_current();
-    if (!cur || !user_ptr_valid(cur, uev, sizeof(input_event_t))) return (uint32_t)-1;
+    if (!cur || !user_ptr_valid(cur, uev, sizeof(input_event_t))) return NOS_ERR(NOS_EFAULT);
     /* Unknown bits fail, so they can be given a meaning later
        (docs/compatibility.md, R5). */
-    if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return (uint32_t)-1;
+    if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return NOS_ERR(NOS_EINVAL);
     if (flags & INPUT_EV_FLUSH) input_flush_events();
     boot_mark_up();
     input_event_t ev;
@@ -1044,7 +1050,7 @@ static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
         scheduler_sleep_current(1);
     }
     input_flush_text();
-    if (copy_to_user(cur, uev, &ev, sizeof ev) < 0) return (uint32_t)-1;
+    if (copy_to_user(cur, uev, &ev, sizeof ev) < 0) return NOS_ERR(NOS_EFAULT);
     return 1;
 }
 
@@ -1071,16 +1077,19 @@ static void serial_log_unknown_syscall(uint32_t num) {
 static uint32_t sys_fb_info(uint32_t uinfo) {
     process_t *cur = process_current();
     const cathode_info_t *fi = cathode_info();
-    if (!cur || !fi || !vga_framebuffer_mode()) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (!fi || !vga_framebuffer_mode()) return NOS_ERR(NOS_ENODEV);
     fb_info_t info = { fi->width, fi->height, fi->bpp, (uint32_t)vga_fb_owner() };
-    return copy_to_user(cur, uinfo, &info, sizeof info) < 0 ? (uint32_t)-1 : 0;
+    return copy_to_user(cur, uinfo, &info, sizeof info) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
 }
 
 static uint32_t sys_fb_take(uint32_t on) {
     process_t *cur = process_current();
-    if (!cur || !vga_framebuffer_mode() || on > 1) return (uint32_t)-1;
-    if (on) return vga_fb_take((int)cur->pid) == 0 ? 0 : (uint32_t)-1;
-    if (vga_fb_owner() != (int)cur->pid) return (uint32_t)-1;
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (on > 1) return NOS_ERR(NOS_EINVAL);
+    if (!vga_framebuffer_mode()) return NOS_ERR(NOS_ENODEV);
+    if (on) return vga_fb_take((int)cur->pid) == 0 ? 0 : NOS_ERR(NOS_EBUSY);
+    if (vga_fb_owner() != (int)cur->pid) return NOS_ERR(NOS_EPERM);
     vga_fb_release((int)cur->pid);
     return 0;
 }
@@ -1107,26 +1116,68 @@ static uint32_t g_blit_row[FB_BLIT_MAX_W];   /* only the screen's owner blits */
 static uint32_t sys_fb_blit(uint32_t urect, uint32_t upixels) {
     process_t *cur = process_current();
     fb_rect_t r;
-    if (!cur || vga_fb_owner() != (int)cur->pid) return (uint32_t)-1;
-    if (copy_from_user(cur, &r, urect, sizeof r) < 0) return (uint32_t)-1;
-    if (r.reserved != 0) return (uint32_t)-1;   /* docs/compatibility.md, R5 */
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (vga_fb_owner() != (int)cur->pid) return NOS_ERR(NOS_EPERM);
+    if (copy_from_user(cur, &r, urect, sizeof r) < 0) return NOS_ERR(NOS_EFAULT);
+    if (r.reserved != 0) return NOS_ERR(NOS_EINVAL);   /* docs/compatibility.md, R5 */
     if (r.w == 0 || r.h == 0) return 0;
     if (r.w > FB_BLIT_MAX_W || r.h > FB_BLIT_MAX_H || r.pitch > FB_BLIT_MAX_W
         || (r.pitch != 0 && r.pitch < r.w))
-        return (uint32_t)-1;
+        return NOS_ERR(NOS_EINVAL);
     if (r.pitch == 0) {   /* one row, repeated h times: a fill */
-        if (copy_from_user_pages(cur, g_blit_row, upixels, r.w * 4) < 0) return (uint32_t)-1;
+        if (copy_from_user_pages(cur, g_blit_row, upixels, r.w * 4) < 0) return NOS_ERR(NOS_EFAULT);
         for (uint32_t row = 0; row < r.h; row++)
             cathode_blit_row(r.x, r.y + (int32_t)row, g_blit_row, (int)r.w);
         return 0;
     }
     for (uint32_t row = 0; row < r.h; row++) {
         uint32_t src = upixels + row * r.pitch * 4;
-        if (src < upixels) return (uint32_t)-1;   /* wrapped */
-        if (copy_from_user_pages(cur, g_blit_row, src, r.w * 4) < 0) return (uint32_t)-1;
+        if (src < upixels) return NOS_ERR(NOS_EFAULT);   /* wrapped */
+        if (copy_from_user_pages(cur, g_blit_row, src, r.w * 4) < 0) return NOS_ERR(NOS_EFAULT);
         cathode_blit_row(r.x, r.y + (int32_t)row, g_blit_row, (int)r.w);
     }
     return 0;
+}
+
+/* SYS_CLOCK (Phase 29, R4): time in nanoseconds, so a program never counts
+   timer ticks. The tick length divides a second exactly (100 Hz: 10 ms), so
+   this is one 64-bit multiplication and no 64-bit division in the kernel. */
+static uint32_t sys_clock(uint32_t which, uint32_t uns) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (which == NOS_CLOCK_REALTIME) return NOS_ERR(NOS_ENODEV);
+    if (which != NOS_CLOCK_MONOTONIC) return NOS_ERR(NOS_EINVAL);
+    uint32_t hz = timer_freq();
+    if (hz == 0) return NOS_ERR(NOS_ENODEV);
+    uint64_t ns = timer_get_ticks64() * (uint64_t)(1000000000u / hz);
+    return copy_to_user(cur, uns, &ns, sizeof ns) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
+}
+
+/* SYS_ICMP_ECHO (Phase 29, R4): SYS_PING with milliseconds in and
+   nanoseconds out, a size field (R5) and errno codes. */
+static uint32_t sys_icmp_echo(uint32_t ureq) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    nos_echo_t req;
+    if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
+    if (req.size != sizeof req || req.seq > 0xFFFFu) return NOS_ERR(NOS_EINVAL);
+    uint32_t hz = timer_freq();
+    if (hz == 0) return NOS_ERR(NOS_ENODEV);
+    uint32_t ms = req.timeout_ms ? req.timeout_ms : 1000u;
+    if (ms > 10000u) ms = 10000u;
+    uint32_t ticks = (ms * hz + 999u) / 1000u;   /* round up: never wait less than asked */
+    if (ticks == 0) ticks = 1;
+    int r = icmp_ping(req.ip, (uint16_t)req.seq, ticks);
+    switch (r) {
+        case PING_ERR_NO_CARD: return NOS_ERR(NOS_ENODEV);
+        case PING_ERR_NO_ARP:  return NOS_ERR(NOS_EHOSTUNREACH);
+        case PING_ERR_TIMEOUT: return NOS_ERR(NOS_ETIMEDOUT);
+        case PING_ERR_BUSY:    return NOS_ERR(NOS_EBUSY);
+        default: break;
+    }
+    if (r < 0) return NOS_ERR(NOS_EIO);
+    req.rtt_ns = (uint64_t)(uint32_t)r * (uint64_t)(1000000000u / hz);
+    return copy_to_user(cur, ureq, &req, sizeof req) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
 }
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
@@ -1153,7 +1204,10 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_CLEAR:     console_clear(); return 0;
         case SYS_GETARG:    return sys_getarg((char *)arg1, arg2);
         case SYS_KBD_FLUSH: input_flush(); return 0;
-        case SYS_SETCOLOR:     console_set_color((console_color_t)arg1, (console_color_t)arg2); return 0;
+        case SYS_SETCOLOR:
+            if (arg1 > 15 || arg2 > 15) return NOS_ERR(NOS_EINVAL);   /* R5: 16 colors */
+            console_set_color((console_color_t)arg1, (console_color_t)arg2);
+            return 0;
         case SYS_SET_RAW_MODE: return sys_set_raw_mode(arg1);
         case SYS_WAIT:         return sys_wait(arg1);
         case SYS_READDIR:      return sys_readdir((const char *)arg1);
@@ -1174,17 +1228,19 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_RMDIR:        return sys_unlink_rmdir((const char *)arg1, 1);
         case SYS_PING:         return (uint32_t)icmp_ping(arg1, (uint16_t)arg2, arg3);
         case SYS_USB_LIST:
-            if (!xhci_ready()) { xhci_print_list(); return (uint32_t)-1; }
+            if (!xhci_ready()) { xhci_print_list(); return NOS_ERR(NOS_ENODEV); }
             xhci_print_list();
             return (uint32_t)xhci_device_count();
         case SYS_INPUT_EVENT:  return sys_input_event(arg1, arg2);
         case SYS_FB_INFO:      return sys_fb_info(arg1);
         case SYS_FB_TAKE:      return sys_fb_take(arg1);
         case SYS_FB_BLIT:      return sys_fb_blit(arg1, arg2);
+        case SYS_CLOCK:        return sys_clock(arg1, arg2);
+        case SYS_ICMP_ECHO:    return sys_icmp_echo(arg1);
         default:
             /* Serial only: a program must not be able to write to the
                screen through a bad call (docs/compatibility.md, R5). */
             serial_log_unknown_syscall(num);
-            return (uint32_t)-1;
+            return NOS_ERR(NOS_ENOSYS);
     }
 }

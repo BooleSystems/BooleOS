@@ -139,6 +139,7 @@ static const char *const g_msgs[] = {
 
     // exec()
     [MSG_EXEC_NOT_FOUND] = "[EXEC] not found: ",
+    [MSG_EXEC_APP_NO_ARCH] = "[EXEC] no build for this computer in app: ",
     [MSG_EXEC_FAILED_TO_CREATE_PAGE] = "[EXEC] failed to create page directory\n",
     [MSG_EXEC_ELF_LOAD_FAILED] = "[EXEC] elf_load failed: ",
     [MSG_EXEC_OUT_OF_MEMORY_FOR] = "[EXEC] out of memory for user stack\n",

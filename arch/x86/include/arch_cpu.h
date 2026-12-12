@@ -7,6 +7,11 @@
 
 #include <stdint.h>
 
+/* The file exec() loads from an app directory (NAME.APP, docs/compatibility.md
+   "Apps with more than one architecture"): one ELF per architecture, named for
+   it, so a 32-bit x86 system reads I686.ELF and ignores the others. */
+#define ARCH_APP_ELF "I686.ELF"
+
 /* Saves EFLAGS and disables interrupts; irq_restore() puts the saved EFLAGS
    back. Nestable, unlike a bare cli/sti: a section entered with interrupts
    already off (an exception handler, an outer section) leaves them off. */

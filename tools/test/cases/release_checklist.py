@@ -88,6 +88,35 @@ def run(ctx):
                 and not re.search(r"\b%s\b" % name, sdoc):
             bad.append("docs/syscalls.md: %s (%s) is not documented" % (name, num))
 
+    # every table row has *since* and *status* (docs/compatibility.md, R12):
+    # since is a released minor not newer than this one, status is one of the
+    # three states, and nothing is stable before 1.0
+    vkey = tuple(int(x) for x in ver.split(".")[:2])
+    for name, num in re.findall(r"#define\s+(SYS_\w+)\s+(\d+)", sysh):
+        m = re.search(r"^\|\s*%s\s*\|\s*`%s`\s*\|\s*(\d+\.\d+)\s*\|\s*(\w+)" % (num, name), sdoc, re.M)
+        if not m:
+            bad.append("docs/syscalls.md: the %s row lacks its since/status columns" % name)
+            continue
+        since, status = m.group(1), m.group(2)
+        if tuple(int(x) for x in since.split(".")) > vkey:
+            bad.append("docs/syscalls.md: %s says since %s, newer than %s" % (name, since, ver))
+        if status not in ("testing", "stable", "obsolete"):
+            bad.append("docs/syscalls.md: %s has status %r" % (name, status))
+        elif status == "stable" and vkey < (1, 0):
+            bad.append("docs/syscalls.md: %s is stable before 1.0" % name)
+
+    # this release keeps its abicheck for the compat case (tools/compat/README.md)
+    if vkey >= (0, 29):
+        cdir = os.path.join(ROOT, "tools", "compat", "%d.%d" % vkey)
+        for f in ("ABICHECK.ELF", "ABICHECK.out"):
+            if not os.path.exists(os.path.join(cdir, f)):
+                bad.append("tools/compat/%d.%d/%s is missing (copy it from the closing build)" % (vkey + (f,)))
+        outp = os.path.join(cdir, "ABICHECK.out")
+        if os.path.exists(outp):
+            first = open(outp, encoding="ascii").readline().rstrip("\n")
+            if first != r"abicheck: built for ABI %d\.%d" % vkey:
+                bad.append("tools/compat/%d.%d/ABICHECK.out: first line is %r" % (vkey + (first,)))
+
     # TODO.md keeps no WIP stub of a closed version
     todo = read("docs", "TODO.md")
     for l in todo.splitlines():

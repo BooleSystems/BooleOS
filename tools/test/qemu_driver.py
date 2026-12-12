@@ -177,7 +177,8 @@ class Vm:
         mouse_*() moves the USB mouse.
         disk_files: (host path, 8.3 name) pairs copied with mcopy into the
         root of this VM's disk copy before boot (Phase 27: a program too big
-        for the ramfs). The template itself is never written."""
+        for the ramfs). A name may hold directories ("HELLO.APP/I686.ELF"),
+        made with mmd first. The template itself is never written."""
         self.case = case
         self.usb = usb
         self.ahci = ahci
@@ -224,7 +225,15 @@ class Vm:
 
     def start(self, timeout=10):
         shutil.copyfile(make_disk_template(), self.disk_path)
+        made = set()
         for host_path, name in self.disk_files:
+            parts = name.split("/")
+            for k in range(1, len(parts)):     # "APP.APP/I686.ELF": make APP.APP first
+                d = "/".join(parts[:k])
+                if d not in made:
+                    subprocess.run(["mmd", "-i", self.disk_path, "::/" + d],
+                                   check=True, stdout=subprocess.DEVNULL)
+                    made.add(d)
             subprocess.run(["mcopy", "-o", "-i", self.disk_path, host_path, "::/" + name],
                            check=True, stdout=subprocess.DEVNULL)
         for p in (self.serial_path, self.pcap_path):

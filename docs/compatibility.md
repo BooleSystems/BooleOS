@@ -157,6 +157,13 @@ also learned that exposing the tick rate is a trap: when the kernel tick
 changed from 100 Hz, programs that had assumed 100 had to be shielded with a
 fixed `USER_HZ` value. BooleOS should not expose its tick rate at all.
 
+*Done in 0.29:* `SYS_CLOCK` returns nanoseconds since boot as a `uint64_t`
+through a pointer, from a 64-bit tick count that does not wrap, and
+`SYS_ICMP_ECHO` takes its timeout in milliseconds and gives the round trip in
+nanoseconds. `SYS_UPTIME` and `SYS_PING` are obsolete. The realtime clock id
+exists and returns `-ENODEV` until there is an RTC driver. Sizes and offsets
+come with `lseek` (Phase 31) and FAT32 (Phase 32).
+
 ### R5. Reject what is not known
 
 - An unknown syscall number returns an error, quietly. Today the kernel also
@@ -182,12 +189,26 @@ every other call and adds the size field where a structure may grow.
 *Check:* selftest 42 (unknown flag bits and reserved fields); every new call
 that takes flags gets the same test (`CLAUDE.md`).
 
+*Done in 0.29:* the sweep of the other calls. `SYS_SET_RAW_MODE` takes only 0
+and 1, `SYS_SETCOLOR` only colors 0 to 15, `SYS_CLOCK` only the two clock ids,
+and `nos_echo_t` (`SYS_ICMP_ECHO`) carries its size as its first field. The
+rest take no flags, sizes or ids that could be unknown: file descriptors,
+pids, paths and pointers already fail when they are bad. `SYS_GOTOXY` keeps
+clipping to the screen, because the console size depends on the screen, not
+on the program.
+
 ### R6. One error convention, written down
 
 Results from -4095 to -1 are errors, each with a named constant in a shared
 header (`NOS_ENOENT`, `NOS_EINVAL`, ...). Today most calls return a bare -1, and
 `SYS_PING` uses -1 to -5 with its own meanings. The numbers are frozen with
 the rest at 1.0; new errors may be added, existing ones keep their number.
+
+*Done in 0.29:* `kernel/nos_errno.h`, with Linux's numbers so a port and Balun
+map them one to one. Every call returns a code, listed in
+[syscalls.md](syscalls.md#errors), except the two obsolete ones, which keep
+their old results until 1.0. A program that tested `< 0` keeps working (the
+old -1 is `-NOS_EPERM`). Selftest 43 checks a sample.
 
 ### R7. Assembly lives only in `arch/` and one libnos file per architecture
 
@@ -326,6 +347,9 @@ Things to settle before 1.0:
   `-mno-sse -mno-mmx -mno-80387`, so floating point is a build error rather
   than silent corruption. The FPU state and the defined start state come in
   Phase 31.
+- *Done in 0.29:* the printing calls are documented as output for people,
+  free to change and not to be parsed ([syscalls.md](syscalls.md)). Data
+  versions come when a program needs one; none does today.
 
 ### R12. Every ABI change is recorded
 
@@ -336,6 +360,11 @@ recommended. Every change to a call is a CHANGELOG line.
 
 *Check:* `release_checklist` already compares `docs/syscalls.md` with
 `kernel/syscall.h`; it gains the two columns.
+
+*Done in 0.29:* both columns, filled from the git history of
+`kernel/syscall.h`. Every call is `testing` or `obsolete` until 1.0 makes the
+current ones `stable`; `release_checklist` fails a row without the columns, a
+*since* newer than the release, an unknown status, or `stable` before 1.0.
 
 ### R13. Compatibility code is attack surface
 
@@ -350,6 +379,45 @@ almost nobody used it and it was still code to secure. So:
   friends) as the normal path, and gets its own cases in the syscall fuzzer;
 - an old syscall kept for compatibility is implemented on top of the new one
   when possible, so there is one copy of the logic.
+
+### Apps with more than one architecture
+
+Decided and built in 0.29. An app that ships for more than one architecture is
+a directory named `NAME.APP` (8.3, like every name on the FAT16 disk) that
+holds one ELF per architecture and a manifest:
+
+```
+HELLO.APP/
+  MANIFEST      name=HELLO
+                version=1.2
+                arches=i686
+                abi=0.29
+  I686.ELF      32-bit x86, the only build today
+  X86_64.ELF    later, when the x86-64 port exists (and AARCH64.ELF,
+  RISCV64.ELF   RISCV64.ELF, LOONG64.ELF, one per port)
+```
+
+- `run hello.app` (and `exec()`) load `HELLO.APP/I686.ELF` on a 32-bit x86
+  system. The file name comes from one constant per architecture,
+  `ARCH_APP_ELF` in `arch/x86/include/arch_cpu.h`. Files for other
+  architectures are never opened.
+- An app with no file for this architecture fails with `-ENOEXEC` and the line
+  "no build for this computer in app: NAME.APP"; a missing app fails with
+  `-ENOENT` like a missing program.
+- The kernel reads no part of the manifest. It is for people, the installer of
+  Phase 32 and tools: `name` and `version` say what the app is, `arches` lists
+  the builds inside, `abi` is the oldest ABI note among them. Whether a build
+  may run is decided by that ELF's own ABI note (R10), the same check every
+  program goes through, so the manifest cannot claim something the file does
+  not. Keeping a text parser out of the kernel follows R13.
+- Fields are `key=value`, one per line, ASCII. A reader ignores a key it does
+  not know, so later fields (an icon, a description for Raster) can be added
+  without breaking older tools. A manifest is never required for a plain ELF:
+  a single-architecture program can stay one file.
+- `tools/mkapp.py` makes the directory and the manifest from built ELF files,
+  reading the ABI from them. The `app_dir` test case checks it.
+- An archive form (one file to download) is left for when there is something
+  to download it with; it would hold exactly this directory.
 
 ## 4. Plan by phase
 
@@ -379,7 +447,8 @@ code:
   with one ELF per architecture and a `key=value` manifest: name, version, the
   architectures it contains, the minimum ABI. A 32-bit-only system ignores the
   other ELF files. This is a file layout, not a package manager (the ROADMAP
-  already decided against one).
+  already decided against one). Done in 0.29: "Apps with more than one
+  architecture" above.
 
 **Phase 30 (audit fixes).** Per-process fault isolation: a fault in one program
 kills that program, not the system. Compatibility depends on it; an old program
@@ -443,15 +512,15 @@ entry of that phase points back to this file.
 | R1 libnos only | enforced (`source_rules`) | nothing |
 | R2 fixed layouts | enforced (`ABI_SIZE`/`ABI_OFFSET`) | every new shared structure |
 | R3 64-bit pointers in structures | no structure holds a pointer today | Phase 29, when one does |
-| R4 64-bit time and sizes | not yet: `SYS_UPTIME` is 32-bit ticks (wraps after ~497 days), ping takes ticks | Phase 29 (time in nanoseconds, no tick rate exposed); Phase 31 `lseek`; Phase 32 disk sizes |
-| R5 unknown means error | numbers, `input_event` flags, `fb_take`, `fb_rect_t.reserved` | Phase 29: every other call, size fields |
-| R6 error codes | not yet | Phase 29 |
+| R4 64-bit time and sizes | done for time in 0.29: `SYS_CLOCK` and `SYS_ICMP_ECHO` in nanoseconds; `SYS_UPTIME`, `SYS_PING` obsolete | Phase 31 `lseek`; Phase 32 disk sizes; 1.0 removes the obsolete calls |
+| R5 unknown means error | numbers, every flag, mode, color and clock id (0.29), `fb_rect_t.reserved`, size field in `nos_echo_t` | every new call (`CLAUDE.md`) |
+| R6 error codes | done in 0.29: `nos_errno.h`, every call but the two obsolete ones | frozen at 1.0 |
 | R7 assembly in `arch/` | enforced (`source_rules`) | `crt0`, when there is one |
 | R8 machine assumptions | compiler checks (`portable_build`) | Phase 30: page size constant, barriers, `uaddr_t`, unaligned helpers |
 | R9 second architecture | x86-64 build of libnos and programs (`portable_build`) | Phase 30: portable kernel files; later ARM64 or RISC-V |
 | R10 ABI note in programs | done in 0.28: every program carries it, the loader reads it and refuses a newer ABI | from 1.0: note required, older than 1.0 refused with "recompile it" |
-| R11 documented behavior | integer-only baseline enforced at build | Phase 29: data versions of the printing calls or "for people only"; Phase 31: zeroed start registers and EFLAGS, `argc`/`argv`, FPU state saved per process |
-| R12 ABI change record | not yet | Phase 29 (*since* and *status* columns) |
+| R11 documented behavior | integer-only baseline enforced at build; printing calls documented as for people only (0.29) | Phase 31: zeroed start registers and EFLAGS, `argc`/`argv`, FPU state saved per process |
+| R12 ABI change record | done in 0.29: *since* and *status* in `docs/syscalls.md`, checked by `release_checklist` | at 1.0, `testing` becomes `stable` |
 | R13 compat code is attack surface | no compatibility path exists | when one is added (after 1.0) |
 
 ## 5. Lessons from other systems
@@ -505,9 +574,6 @@ Saying it now is cheaper than walking it back later.
   wall-clock call returns an error. Decide whether it exists at 1.0.
 - Whether the 32-bit entry path on x86-64 is part of the first 64-bit release
   or comes later.
-- The fields of the app manifest (Phase 29). The ABI note (R10) is settled.
-- Whether `SYS_PS` and the other console-printing calls get data versions
-  before 1.0 or are declared "for people only".
 
 ## 8. Sources
 
