@@ -346,16 +346,15 @@ uint32_t fat16_cluster_to_lba(uint32_t cluster) {
    (other systems recount when they doubt it), written with the FAT. */
 static int fat_write_fsinfo(void) {
     if (g_fat_type != 32 || g_fsinfo_lba == 0) return 0;
-    static uint8_t fsi[512];
-    if (block_read_sector(g_fsinfo_lba, fsi) < 0) return -1;
-    uint32_t *w = (uint32_t *)fsi;
+    static uint32_t w[128];   /* the sector as 32-bit words (little-endian) */
+    if (block_read_sector(g_fsinfo_lba, w) < 0) return -1;
     if (w[0] != FSINFO_LEAD || w[121] != FSINFO_STRUC || w[127] != FSINFO_TRAIL)
         return 0;   /* not a valid FSInfo: leave the sector alone */
     uint32_t free_now = g_free_count, hint = g_next_free;
     if (w[122] == free_now && w[123] == hint) return 0;
     w[122] = free_now;
     w[123] = hint;
-    return block_write_sector(g_fsinfo_lba, fsi) < 0 ? -1 : 0;
+    return block_write_sector(g_fsinfo_lba, w) < 0 ? -1 : 0;
 }
 
 /* Writes the FAT sectors changed since the last flush to every FAT copy
