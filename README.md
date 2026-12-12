@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.31.0 - Phase 31: General polish
+ BooleOS v0.32.0 - Phase 32: FAT32 and an installer
 ```
 
 ## Overview
@@ -56,8 +56,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **29** | Syscall compatibility: named error codes with Linux's numbers in every call (`kernel/nos_errno.h`); `SYS_CLOCK` (64-bit nanoseconds since boot) and `SYS_ICMP_ECHO` replace `SYS_UPTIME` and `SYS_PING`, which are obsolete until 1.0; every flag, mode, color and clock id checked; *since*/*status* for every call in `docs/syscalls.md`; the `compat` case, which runs programs of earlier releases on each new kernel, and `abicheck`, which every release stores; app directories `NAME.APP` with one ELF per architecture (`tools/mkapp.py`); selftest at 43 tests ([docs/syscalls.md](docs/syscalls.md), [docs/compatibility.md](docs/compatibility.md), [docs/sdk.md](docs/sdk.md)) | ✅ Done |
 | **30** | Second pass of audit fixes: a crash in a program ends only that program, with a `[FAULT]` line, while the boot shell still takes the crash path into Safe Mode; FAT16 runs each operation whole under one sleeping, recursive lock, which closes the directory-sector race known since 0.22; the kernel's machine assumptions (page size, memory barriers on device rings, `uaddr_t` for user addresses) are explicit and every kernel C file passes the 64-bit checks of `portable_build`; a key pressed during the boot no longer leaves the PS/2 keyboard dead; selftest at 45 tests, new case `kbd_early` ([docs/scheduler.md](docs/scheduler.md), [docs/filesystem.md](docs/filesystem.md), [docs/compatibility.md](docs/compatibility.md)) | ✅ Done |
 | **31** | General polish: floating point for programs (x87, and SSE where the CPU has it, saved per process); a program starts with zeroed registers and EFLAGS 0x202 and gets `argc`, `argv` and an empty `envp`; `SYS_SEEK` and `nos_seek()`; the shell commands `rm`, `rmdir`, `cp` and `mv`, several commands on one line with `;`, and error messages in one plain sentence; the boot time on serial; a PS/2 mouse driver next to the USB one; `exec()` no longer loses the pid of a program that exits at once; selftest at 48 tests, new cases `shell_files` and `ps2_mouse` ([docs/sdk.md](docs/sdk.md), [docs/shell.md](docs/shell.md), [docs/input.md](docs/input.md), [docs/scheduler.md](docs/scheduler.md)) | ✅ Done |
+| **32** | FAT32 and an installer: the FAT driver mounts FAT16 and FAT32 (picked from the cluster count), with the root as a cluster chain, FSInfo and only the changed FAT sectors written; the volume is found at sector 0 or in the first FAT partition of an MBR; `run install` writes GRUB's `boot.img` and `core.img`, one FAT32 partition the kernel formats itself, the kernel, the ramfs and the GRUB menu, so the disk boots alone, and refuses a disk in use or with data; system calls 46 to 49 for disk information, raw I/O, formatting and the boot payload; selftest at 49 tests, new cases `fat32` and `installer` ([docs/filesystem.md](docs/filesystem.md), [docs/install.md](docs/install.md)) | ✅ Done |
 
-For planned Phases 32–35, see **[ROADMAP.md](ROADMAP.md)**.
+For planned Phases 33–35, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 

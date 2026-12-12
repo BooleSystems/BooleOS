@@ -13,12 +13,11 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.31.0** (`kernel/version.h`). Last closed phase:
-**Phase 31** (floating point for programs, the start state and `argc`/`argv`,
-`SYS_SEEK`, `rm`/`rmdir`/`cp`/`mv` and `;` in the shell, the PS/2 mouse, the
-`exec()` pid race, selftest at 48 tests), released as `0.31.0`, tagged
-`v0.31.0`. Next: Phase 32 (FAT32 and an installer). `nightly` carries
-`0.32.0-nightly` work from here on.
+Current version: **0.32.0** (`kernel/version.h`). Last closed phase:
+**Phase 32** (FAT32 next to FAT16, the volume inside an MBR partition, the
+installer and the disk system calls 46 to 49, selftest at 49 tests),
+released as `0.32.0`, tagged `v0.32.0`. Next: Phase 33 (the test suite
+outside QEMU). `nightly` carries `0.33.0-nightly` work from here on.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
@@ -28,75 +27,31 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 30 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 32 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
-release, release checklist; docs/testing.md "Release gate"). Still open in docs/TODO.md: only the selftest hangs seen
-before the idle-loop fix (none since, not reproducible). The harness covers Safe Mode's menu and
+release, release checklist; docs/testing.md "Release gate"). Still open in docs/TODO.md: the selftest hangs seen
+before the idle-loop fix (none since, not reproducible) and an incremental
+`make` that sometimes needs a second run to repack the ramfs. The harness covers Safe Mode's menu and
 restricted shell (`safemode`) and the GRUB previous-release entry
 (`prev_release`); it does not cover the editor or a crash and reboot
 (QEMU runs with `-no-reboot`).
 
 ### Closed phases (one line each; detail in CHANGELOG.md / README.md)
 
-- Phases 1–14 — see the README "Completed phases" table (Phase 14 closed
-  as `0.14.0`; `0.14.1`/`0.14.2` were PATCH-only docs/test-tool work).
-- Phase 15 — FAT16 subdirectories, `cwd_cluster` — `0.15.0`
-  (`0.15.1` PATCH: libnos syscall wrapper library).
-- Phase 16 — inter-process pipes, real blocking `waitpid` — `0.16.0`.
-- Phase 17 — Cleanup A (audit fixes, technical debt, libnos/shell tools +
-  reboot/shutdown, test/build infrastructure) — `0.17.0` (`0.17.1` PATCH: docs).
-- Phase 18 — Safety/portability foundation: HAL, `msg(ID)`, PMM on the real
-  memory map, Safe Mode (counter, TUI, restricted shell, previous-release GRUB
-  entry) — `0.18.0`.
-- Phase 19 — SDK / app-development experience: `exec()` from FAT16 (via
-  `vfs_open()`), size-checked ELF loader, `printf` family in libnos, `sdk/` +
-  `docs/sdk.md`, `make test-elf` — `0.19.0`.
-- Phase 20 — Crash handler leads into Safe Mode: an unhandled exception saves a
-  record (polling-only ATA I/O), resets, and Safe Mode shows the crash; `crash
-  <de|pf|gpf>` test command — `0.20.0` (`0.20.1` PATCH: the `debug` boot
-  argument works). The roadmap was renumbered (old 20–30 are now 21–31).
-- Phase 21 — Copy-on-write `fork()`: `VMM_COW`, a per-page refcount in the PMM,
-  `vmm_cow_break()`, `CR0.WP`, `SYS_PAGEREF`; `process_exit()` releases data
-  pages (ROADMAP 23-A and the data-page half of 23-C) — `0.21.0`.
-- Phase 22 — `unlink()`/`rmdir()`: `fat16_unlink()`/`fat16_rmdir()` (dirent
-  `0xE5` first, then the FAT chain freed), `SYS_UNLINK`/`SYS_RMDIR` (35/36),
-  `nos_unlink()`/`nos_rmdir()`, `sys_kill()` now closes fds too; selftest
-  expanded to 31 tests — `0.22.0` (`0.22.1` PATCH: VGA console race fixed,
-  selftest test 32).
-- Phase 23 — Process memory release (23-B): `vmm_destroy_directory()`,
-  `process_exit()` frees the PD and page tables, selftest expanded to 34
-  tests — `0.23.0`. 23-A/23-C had landed in Phase 21.
-- Phase 24 — `e1000` driver + minimal TCP/IP: raw driver (24-A), ARP
-  (24-B), IPv4 + ICMP echo, `SYS_PING`, shell `ping` (24-C); headless QEMU
-  harness `make test` and CI; idle-loop lost-wakeup fix — `0.24.0`.
+- Phases 1–14: see the README "Completed phases" table.
+- 15 subdirectories (`0.15.x`); 16 pipes, blocking `waitpid`; 17 cleanup A;
+  18 HAL, `msg(ID)`, Safe Mode; 19 SDK, `exec()` from FAT16; 20 crash into
+  Safe Mode; 21 copy-on-write `fork()`; 22 `unlink`/`rmdir`; 23 process
+  memory release; 24 e1000, ARP, ICMP, `make test`; 25 AHCI, release gate,
+  three branches, GPL; 26 USB HID (xHCI), Deflection; 27 direct map, heap,
+  `arch/x86`; 28 framebuffer, Raster, ABI note; 29 syscall compatibility;
+  30 fault isolation, FAT lock; 31 polish, floating point, `SYS_SEEK`,
+  PS/2 mouse; 32 FAT32, MBR partitions, the installer. Each phase N closed
+  as `0.N.0`; the patches are in CHANGELOG.md.
 
-- Phase 25 — AHCI disk driver (`kernel/drivers/ahci.c`, polling, static
-  buffers, HAL backend choice), release gate `make test-stable`, branches
-  nightly/current/stable, GPL license — `0.25.0`.
-- Phase 26 — USB HID via xHCI: polled xHCI driver, HID boot keyboard and
-  mouse, Deflection input queue, `SYS_USB_LIST`/`lsusb`,
-  `SYS_INPUT_EVENT`/`inputmon`, test case `usb_hid` — `0.26.0`.
-- Phase 27 — kernel memory and `arch/x86`: direct map at `0xC0000000`, a
-  64 MB heap of its own, MMIO window, PMM up to 512 MB, programs up to 16 MB
-  (27-A); x86 code moved to `arch/x86/` behind `include/arch/` (27-B);
-  selftest 41 tests, FAT16 full-disk rewrite fix; `user/lib/` MIT — `0.27.0`.
-- Phase 28 — framebuffer + simple GUI: Cathode console on the framebuffer
-  (28-A), Raster launcher, default GRUB entry (28-B), portability rules, ABI
-  note in every program, the Super key, GUI debug/text mode entries, CI in
-  three parallel jobs (28-C) — `0.28.0`.
-- Phase 29 — syscall compatibility: error codes (R6), `SYS_CLOCK` and
-  `SYS_ICMP_ECHO` (R4), every flag checked (R5), *since*/*status* (R12), the
-  `compat` case and `abicheck`, app directories — `0.29.0`.
-- Phase 30 — second pass of audit fixes: per-process fault isolation, the
-  whole-operation FAT16 lock, R8 in the kernel, the PS/2 bytes left from
-  before the kernel (`kbd_early`) — `0.30.0`.
-- Phase 31 — general polish: floating point, the start state and
-  `argc`/`argv`, `SYS_SEEK`, shell file commands and `;`, the PS/2 mouse —
-  `0.31.0`.
-
-### Next: Phase 32 — FAT32 and an installer
+### Next: Phase 33 — the test suite outside QEMU
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -136,7 +91,7 @@ Deferred, not blocking: test `docs/setup.md` on Windows (carried over from Phase
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 32–35: Phase 34 is the DOOM port, Phase 35 reviews and freezes the
+(Phases 33–35: Phase 34 is the DOOM port, Phase 35 reviews and freezes the
 ABI and ends at a release candidate; v1.0.0 is tagged only after the owner
 tests it). A
 package manager phase was deliberately decided against — don't add one.
@@ -299,6 +254,17 @@ package manager phase was deliberately decided against — don't add one.
   file open in any process and a directory that is any process's cwd (via a
   `fat16_busy_fn` callback from `syscall.c`, so `fat16.c` stays process-free),
   and are not recursive. See `docs/filesystem.md`.
+- **One FAT driver for FAT16 and FAT32, at an offset (0.32).** `fat16.c`
+  (name kept) picks the type from the cluster count; `volume.c` finds where
+  the volume starts (sector 0, or the first FAT partition of an MBR) and
+  every FAT, boot config and Safe Mode disk read counts from there. Block
+  sector numbers stay `uint32_t` inside the kernel; the disk system calls
+  already carry `uint64_t`. See `docs/filesystem.md`.
+- **The installer writes GRUB's own images, built at build time (0.32).**
+  `grub-mkimage` makes `core.img` into the ramfs with `boot.img` and the menu;
+  the kernel only formats FAT32 (`fat_format.c`) and refuses raw disk I/O
+  and a format while a volume is mounted, reads included, so a program never
+  sees the disk under the FAT driver. See `docs/install.md`.
 - **`SYS_PCI_LIST` returns the device count** (for `selftest`); `lspci`
   ignores it. See `docs/testing.md`.
 
@@ -317,28 +283,12 @@ package manager phase was deliberately decided against — don't add one.
   Phase 25 kept `pc` and added the AHCI controller to it, so it passes; it fails
   under `-machine q35` by design (docs/ahci.md).
 
-- **`exec_arg` (`kernel/syscall.c`) is one global shared by all
-  processes**; `SYS_GETARG` can read an arg clobbered by another exec.
-  `sys_exec_pipe()` clears it (17-C). Needs per-process argument storage;
-  `SYS_EXEC_PIPE` also has no argument register left. 
 - **No exit-code syscall:** `SYS_EXIT` ignores its code and `SYS_WAIT`
   returns nothing but 0 (the selftest passes child results through pipes).
-- **`dir_buf`/`sector_buf` in `fat16.c` are global buffers held across
-  blocking ATA writes** — a concurrent FAT16 call from another process can
-  clobber them. `unlink`/`rmdir` share the gap: two processes rewriting one
-  directory sector can lose an entry. Two concurrent selftests fail cleanup
-  (30/31), but fixed shared names + the cwd refusal explain that too, so it is
-  not proof of the race (`docs/filesystem.md`). Fix = whole-operation FAT16 lock, Phase 30
-  (`docs/filesystem.md`).
 - **Shell redirection limits:** builtins can't be redirected; `>`/`<`
   can't combine with `|` and pass no arguments (`docs/shell.md`).
 - **`SYS_WRITE` chunks at 128 bytes**, each chunk doing its own dirent
   lookup (slow for large redirected output).
-- **No shell command for `unlink`/`rmdir`** (no `rm`/`rmdir` in `shell.c`);
-  only programs calling `nos_unlink()`/`nos_rmdir()` can delete.
-- **The Makefiles track no header dependencies.** After changing a `.h`
-  (above all an enum such as `messages.h`), run `make clean` first, or old
-  objects keep the old values and print the wrong messages.
 - **GUI debug boots to the shell on the framebuffer console**: there are no
   windows yet, so it is the debug output plus the shell, without Raster.
 - **No syscall exposes `kmalloc()` to userland**, so userland can't test a

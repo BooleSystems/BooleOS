@@ -75,9 +75,9 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **29** | Syscall deprecation/compatibility strategy | ✅ Done | CHANGELOG `[0.29.0]`, `docs/syscalls.md`, `docs/compatibility.md` |
 | **30** | Second pass of audit fixes | ✅ Done | CHANGELOG `[0.30.0]`, `docs/scheduler.md`, `docs/filesystem.md`, `docs/compatibility.md` |
 | **31** | General polish | ✅ Done | CHANGELOG `[0.31.0]`, `docs/sdk.md`, `docs/shell.md`, `docs/input.md` |
-| **32** | FAT32 (FAT16 keeps working) + an installer that puts the system on a disk | 🔜 Planned | below |
-| **32-A** | FAT32 driver next to FAT16 (format detected at mount) | 🚧 Done on `nightly`, ships in 0.32.0 | CHANGELOG `[Unreleased]`, `docs/filesystem.md` |
-| **32-B** | Installer: copy the system to a disk and boot from it | 🚧 Done on `nightly`, ships in 0.32.0 | CHANGELOG `[Unreleased]`, `docs/install.md`, `docs/filesystem.md` |
+| **32** | FAT32 (FAT16 keeps working) + an installer that puts the system on a disk | ✅ Done | CHANGELOG `[0.32.0]`, `docs/filesystem.md`, `docs/install.md` |
+| **32-A** | FAT32 driver next to FAT16 (format detected at mount) | ✅ Done | CHANGELOG `[0.32.0]`, `docs/filesystem.md` |
+| **32-B** | Installer: copy the system to a disk and boot from it | ✅ Done | CHANGELOG `[0.32.0]`, `docs/install.md`, `docs/filesystem.md` |
 | **33** | Run the test suite outside QEMU (Bochs, VirtualBox), headless | 🔜 Planned | below |
 | **34** | DOOM engine port | 🔜 Planned | below |
 | **34-A0** | Minimal C library in libnos for the engine: stdio on files, string/ctype/stdlib, `malloc`, a sleep | 🔜 Planned | below |
@@ -222,7 +222,9 @@ Done in 0.31.0, except the Windows test of `docs/setup.md` (last item), which is
 - Multiple commands per line with `;` (low priority, optional). Done in 0.31.
 - Actually test `docs/setup.md` on Windows (not blocking; no environment was available when this was written — carried over from Phase 17; macOS is out of scope)
 
-### Phase 32 — FAT32 and an installer
+### Phase 32 — FAT32 and an installer (closed in 0.32.0)
+
+Done in 0.32.0. One part of the approach changed: block LBAs stay 32-bit inside the kernel (`block_read_sector()` takes a `uint32_t`, 2 TB). The structures the new disk system calls exchange already use 64-bit sector numbers, and the installer caps its partition at 32 GB, so the internal type can widen later without an ABI change. The installer refuses any disk whose sector 0 holds data (not only one with partitions) unless given `--force`.
 
 - **Goal:** FAT16 tops out at 2 GB per volume, and with AHCI (Phase 25) the disks are bigger than that. FAT32 raises the limit, and an installer lets the system live on a disk of its own instead of only running from an ISO. FAT16 keeps working: existing 32 MB images and the whole test suite stay valid.
 - **Approach (32-A):** a FAT32 implementation beside `kernel/fs/fat16.c`, picked at mount time from the BPB (the cluster count decides the type, as the FAT spec says, not the label): 32-bit FAT entries, the root directory as a normal cluster chain (`BPB_RootClus`), FSInfo, the second FAT kept in sync, long enough clusters chains for multi-GB volumes. The VFS interface does not change; common code (dirent lookup, path resolution) is shared rather than copied, and the duplicated-logic rule of CLAUDE.md applies (a fix lands in both). `tools/make_disk.sh` learns to build a FAT32 image too. Block LBAs become 64-bit-capable (today `block_read_sector()` takes a `uint32_t`, which is 2 TB).

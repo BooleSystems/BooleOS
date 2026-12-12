@@ -161,8 +161,12 @@ fixed `USER_HZ` value. BooleOS should not expose its tick rate at all.
 through a pointer, from a 64-bit tick count that does not wrap, and
 `SYS_ICMP_ECHO` takes its timeout in milliseconds and gives the round trip in
 nanoseconds. `SYS_UPTIME` and `SYS_PING` are obsolete. The realtime clock id
-exists and returns `-ENODEV` until there is an RTC driver. Sizes and offsets
-come with `lseek` (Phase 31) and FAT32 (Phase 32).
+exists and returns `-ENODEV` until there is an RTC driver.
+
+*Done in 0.31 and 0.32:* `SYS_SEEK` takes and returns the position as an
+`int64_t` through a pointer, and the disk calls of 0.32 carry sector numbers
+and sizes as `uint64_t` in their structures. Inside the kernel, block sector
+numbers are still 32-bit (2 TB); that can widen without an ABI change.
 
 ### R5. Reject what is not known
 
@@ -542,7 +546,7 @@ run the portable selftests on it, not only the boot banner.
 
 ## Where each rule stands
 
-As of 0.31.0. A phase named here is where the rule is applied; the ROADMAP
+As of 0.32.0. A phase named here is where the rule is applied; the ROADMAP
 entry of that phase points back to this file.
 
 | Rule | State | What is left, and where |
@@ -550,7 +554,7 @@ entry of that phase points back to this file.
 | R1 libnos only | enforced (`source_rules`) | nothing |
 | R2 fixed layouts | enforced (`ABI_SIZE`/`ABI_OFFSET`) | every new shared structure |
 | R3 64-bit pointers in structures | no structure holds a pointer today | Phase 29, when one does |
-| R4 64-bit time and sizes | done for time in 0.29: `SYS_CLOCK` and `SYS_ICMP_ECHO` in nanoseconds; `SYS_UPTIME`, `SYS_PING` obsolete | Phase 31 `lseek`; Phase 32 disk sizes; 1.0 removes the obsolete calls |
+| R4 64-bit time and sizes | time in 0.29 (`SYS_CLOCK`, `SYS_ICMP_ECHO` in nanoseconds; `SYS_UPTIME`, `SYS_PING` obsolete); file positions in 0.31 (`SYS_SEEK`, `int64_t`); disk sectors and sizes in 0.32 (calls 46 to 48, `uint64_t`) | a call that returns a file's size, when one is added (64-bit from the start); 1.0 removes the obsolete calls |
 | R5 unknown means error | numbers, every flag, mode, color and clock id (0.29), `fb_rect_t.reserved`, size field in `nos_echo_t` | every new call (`CLAUDE.md`) |
 | R6 error codes | done in 0.29: `nos_errno.h`, every call but the two obsolete ones | frozen at 1.0 |
 | R7 assembly in `arch/` | enforced (`source_rules`) | `crt0`, when there is one |
