@@ -532,7 +532,7 @@ run the portable selftests on it, not only the boot banner.
 
 ## Where each rule stands
 
-As of 0.30.0. A phase named here is where the rule is applied; the ROADMAP
+As of 0.31.0. A phase named here is where the rule is applied; the ROADMAP
 entry of that phase points back to this file.
 
 | Rule | State | What is left, and where |
@@ -547,7 +547,7 @@ entry of that phase points back to this file.
 | R8 machine assumptions | done in 0.30 for the kernel: page size constant, barriers, `uaddr_t`, checked casts (`portable_build`) | a port replaces the low-memory 1:1 helpers in the drivers |
 | R9 second architecture | x86-64 build of libnos and programs, and every kernel C file checked for x86-64 (0.30, `portable_build`) | an `arch/x86_64` directory so the kernel links; later ARM64 or RISC-V |
 | R10 ABI note in programs | done in 0.28: every program carries it, the loader reads it and refuses a newer ABI | from 1.0: note required, older than 1.0 refused with "recompile it" |
-| R11 documented behavior | integer-only baseline enforced at build; printing calls documented as for people only (0.29) | Phase 31: zeroed start registers and EFLAGS, `argc`/`argv`, FPU state saved per process |
+| R11 documented behavior | printing calls documented as for people only (0.29); zeroed start registers and EFLAGS 0x202, `argc`/`argv`, FPU state saved per process (0.31) | frozen at 1.0 |
 | R12 ABI change record | done in 0.29: *since* and *status* in `docs/syscalls.md`, checked by `release_checklist` | at 1.0, `testing` becomes `stable` |
 | R13 compat code is attack surface | no compatibility path exists | when one is added (after 1.0) |
 

@@ -13,11 +13,12 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.30.0** (`kernel/version.h`). Last closed phase:
-**Phase 30** (a fault in a program ends only that program, the whole-operation
-FAT16 lock, R8 in the kernel, the boot-time PS/2 keyboard fix, selftest at 45
-tests), released as `0.30.0`, tagged `v0.30.0`. Next: Phase 31 (general
-polish). `nightly` carries `0.31.0-nightly` work from here on.
+Current version: **0.31.0** (`kernel/version.h`). Last closed phase:
+**Phase 31** (floating point for programs, the start state and `argc`/`argv`,
+`SYS_SEEK`, `rm`/`rmdir`/`cp`/`mv` and `;` in the shell, the PS/2 mouse, the
+`exec()` pid race, selftest at 48 tests), released as `0.31.0`, tagged
+`v0.31.0`. Next: Phase 32 (FAT32 and an installer). `nightly` carries
+`0.32.0-nightly` work from here on.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
@@ -27,7 +28,7 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 28 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 30 cases); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
@@ -91,8 +92,11 @@ restricted shell (`safemode`) and the GRUB previous-release entry
 - Phase 30 — second pass of audit fixes: per-process fault isolation, the
   whole-operation FAT16 lock, R8 in the kernel, the PS/2 bytes left from
   before the kernel (`kbd_early`) — `0.30.0`.
+- Phase 31 — general polish: floating point, the start state and
+  `argc`/`argv`, `SYS_SEEK`, shell file commands and `;`, the PS/2 mouse —
+  `0.31.0`.
 
-### Next: Phase 31 — general polish
+### Next: Phase 32 — FAT32 and an installer
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -127,12 +131,12 @@ Things that cost time in 0.25.0, so they are not a surprise again:
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
 GitHub Release with the zip (see the Definition of Done in CLAUDE.md).
-Deferred, not blocking: test `docs/setup.md` on Windows (Phase 31).
+Deferred, not blocking: test `docs/setup.md` on Windows (carried over from Phase 31).
 
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 31–34, v1.0.0 closes right after Phase 34, the DOOM port). A
+(Phases 32–34, v1.0.0 closes right after Phase 34, the DOOM port). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)

@@ -1,0 +1,10 @@
+abicheck: built for ABI 0\.31
+abicheck: pid ok
+abicheck: open missing = -2
+abicheck: close bad fd = -9
+abicheck: unknown call = -38
+abicheck: raw mode 2 = -22
+abicheck: file ok
+abicheck: pipe ok
+abicheck: clock ok
+abicheck: done

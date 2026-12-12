@@ -22,11 +22,9 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [0.31.0] - 2026-12-12 - Phase 31: General polish
 
-### Changed
-- `kernel/version.h` is `0.31.0-nightly`.
-- `tools/prev/` holds the v0.30.0 snapshot (kernel and ramfs built from the `v0.30.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.30.0.
+Programs can use floating point, start in a known state with their arguments, and seek in a file, which the DOOM port needs. The shell gets the file commands it was missing and clearer errors, a PS/2 mouse works next to the USB one, and `exec()` no longer loses track of a program that ends at once.
 
 ### Added
 
@@ -39,14 +37,14 @@ at the time.
 - PS/2 mouse (`kernel/drivers/ps2_mouse.c`, docs/input.md): the i8042's second port on IRQ 12, standard 3-byte packets, feeding Deflection with device id 2 (`INPUT_DEV_PS2_MOUSE`), so Raster and `SYS_INPUT_EVENT` read it like the USB mouse. The boot log says `[MOUSE] PS/2 mouse... OK` or `none`. v86, which runs the site's Try It, has only a PS/2 mouse.
 - Several shell commands on one line with `;` (docs/shell.md).
 - Harness case `ps2_mouse`: a boot with no USB, mouse moves, a left and a right click and a key pressed in between, read through `inputmon`.
+- `tools/compat/0.31/`: the `abicheck` of this release, run by the `compat` case on every later kernel.
 - Selftests 46 (floating point survives a switch), 47 (start state and argc/argv) and 48 (seek); 48 tests in total.
 
-### Changed (programs)
+### Changed
 
+- `kernel/version.h` is `0.31.0`, phase 31. The program ABI in `kernel/abi_note.h` is 0.31, for `SYS_SEEK`.
+- `tools/prev/` holds the v0.30.0 snapshot (kernel and ramfs built from the `v0.30.0` tree in a clean worktree), so the GRUB "previous release" entry of 0.31.0 is v0.30.0.
 - A program starts with EFLAGS 0x202 and `eax`, `ebx`, `ecx`, `edx`, `esi`, `edi`, `ebp` zero, instead of the kernel's flags and leftover registers (docs/compatibility.md R11).
-
-### Changed (shell)
-
 - Shell error messages say what went wrong in one plain sentence, each starting with the command's name (`kill: no such process`, `shell: command not found: x`).
 
 ### Fixed
@@ -54,7 +52,6 @@ at the time.
 - Rewriting an open file left its descriptor pointing at the file's old, freed clusters: `vfs_write_all` now refreshes the descriptor's first cluster and size.
 - The `SYS_GETARG` argument was one global that the next `exec()` overwrote, so a program that asked late could get another program's argument. Each process now keeps its own copy.
 - `exec()` could return 0 for a program that started: a short program could run, exit and free its slot before the kernel read its pid, and the focus-group write then hit the slot's next user. The program is now spawned blocked and made ready only after its pid is read; `exec_pipe()` and the Super key's launcher do the same.
-- The PS/2 keyboard's IRQ 1 handler now leaves a byte that came from the mouse port to IRQ 12, so mouse traffic no longer turns into stray key presses.
 
 ## [0.30.0] - 2026-12-12 - Phase 30: Second pass of audit fixes
 
