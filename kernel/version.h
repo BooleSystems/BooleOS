@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.31.0"
+#define BOOLEOS_VERSION      "0.32.0-nightly"
 #define BOOLEOS_PHASE        "31"
 #define BOOLEOS_PHASE_DESC   "General polish"
 

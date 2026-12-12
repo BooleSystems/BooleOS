@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.32.0-nightly`.
+- `tools/prev/` holds the v0.31.0 snapshot (kernel and ramfs built from the `v0.31.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.31.0.
+
 ## [0.31.0] - 2026-12-12 - Phase 31: General polish
 
 Programs can use floating point, start in a known state with their arguments, and seek in a file, which the DOOM port needs. The shell gets the file commands it was missing and clearer errors, a PS/2 mouse works next to the USB one, and `exec()` no longer loses track of a program that ends at once.
