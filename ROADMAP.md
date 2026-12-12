@@ -73,7 +73,7 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **28-B** | Raster — launcher/grid, the GUI delivered in this phase (on top of Cathode) | ✅ Done | CHANGELOG `[0.28.0]`, `docs/graphics.md` |
 | **28-C** | Portability groundwork for programs, the ABI note, the Super key and the boot menu | ✅ Done | CHANGELOG `[0.28.0]`, `docs/compatibility.md`, `docs/input.md`, `docs/safemode.md` |
 | **29** | Syscall deprecation/compatibility strategy | ✅ Done | CHANGELOG `[0.29.0]`, `docs/syscalls.md`, `docs/compatibility.md` |
-| **30** | Second pass of audit fixes | 🔜 Planned | below |
+| **30** | Second pass of audit fixes | ✅ Done | CHANGELOG `[0.30.0]`, `docs/scheduler.md`, `docs/filesystem.md`, `docs/compatibility.md` |
 | **31** | General polish | 🔜 Planned | below |
 | **32** | FAT32 (FAT16 keeps working) + an installer that puts the system on a disk | 🔜 Planned | below |
 | **32-A** | FAT32 driver next to FAT16 (format detected at mount) | 🔜 Planned | below |

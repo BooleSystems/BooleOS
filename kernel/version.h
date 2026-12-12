@@ -18,9 +18,9 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.30.0-nightly"
-#define BOOLEOS_PHASE        "29"
-#define BOOLEOS_PHASE_DESC   "Syscall compatibility"
+#define BOOLEOS_VERSION      "0.30.0"
+#define BOOLEOS_PHASE        "30"
+#define BOOLEOS_PHASE_DESC   "Second pass of audit fixes"
 
 // Composed strings so callers don't have to concatenate these by hand.
 #define BOOLEOS_BANNER       "BooleOS v" BOOLEOS_VERSION " - Phase " BOOLEOS_PHASE ": " BOOLEOS_PHASE_DESC
