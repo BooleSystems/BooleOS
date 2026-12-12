@@ -55,8 +55,11 @@ def stop_in_kernel(vm, gdb, addr):
     counts only once the kernel's [IDT] line is on serial."""
     for _ in range(20):
         gdb.wait_stop(60)
-        if gdb.pc() == addr and "[IDT]" in vm.serial():
+        pc = gdb.pc()
+        if pc == addr and "[IDT]" in vm.serial():
             return
+        if pc == addr:
+            gdb.step_over(addr)   # GRUB's code at that address, not the kernel's
         gdb.cont()
     raise TestFailure("the CPU never stopped at %s in the kernel" % STOP_AT)
 

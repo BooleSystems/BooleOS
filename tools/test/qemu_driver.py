@@ -692,8 +692,13 @@ class GdbStub:
             raise TestFailure("gdb stub refused a hardware breakpoint at %#x: %r" % (addr, r))
 
     def pc(self):
-        """EIP of the stopped CPU (register 8 of the i386 target)."""
+        """EIP of the stopped CPU (register 8 of the i386 target). QEMU 7.2
+        (the one on CI) answers the single-register read "p" with an empty
+        packet, meaning unsupported: EIP is then read from the "g" dump of
+        all registers, where it is the ninth 32-bit word."""
         r = self.cmd("p8")
+        if r == "":
+            r = self.regs()[64:72]
         try:
             return int.from_bytes(bytes.fromhex(r), "little")
         except ValueError:
@@ -726,6 +731,16 @@ class GdbStub:
     def cont(self):
         """Let the CPU run; wait_stop() reads the stop reply."""
         self._send("c")
+
+    def step_over(self, addr):
+        """Move the CPU one instruction past the hardware breakpoint at addr
+        and put the breakpoint back, the way gdb resumes from one. A plain
+        cont from the breakpoint's own address stops there again at once on
+        some QEMU versions (7.2, the one on CI), so the CPU never moves."""
+        self.delete_hbreak(addr)
+        self._send("s")
+        self.wait_stop(10)
+        self.hbreak(addr)
 
     def wait_stop(self, timeout):
         r = self._packet(timeout)
