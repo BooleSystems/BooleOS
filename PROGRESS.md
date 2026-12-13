@@ -13,11 +13,12 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.32.0** (`kernel/version.h`). Last closed phase:
-**Phase 32** (FAT32 next to FAT16, the volume inside an MBR partition, the
-installer and the disk system calls 46 to 49, selftest at 49 tests),
-released as `0.32.0`, tagged `v0.32.0`. Next: Phase 33 (the test suite
-outside QEMU). `nightly` carries `0.33.0-nightly` work from here on.
+Current version: **0.33.0** (`kernel/version.h`). Last closed phase:
+**Phase 33** (the test suite on Bochs next to QEMU, the spurious IRQ and
+no-VBE black screen fixes it found; VirtualBox deferred, docs/TODO.md),
+released as `0.33.0`, tagged `v0.33.0`. Next: Phase 34 (the DOOM port,
+starting with 34-A0, the C library in libnos). `nightly` carries
+`0.34.0-nightly` work from here on.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
@@ -27,7 +28,7 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 32 cases); it
+`cd tools && make test` validates headless (docs/testing.md, 34 cases; `make test-bochs` runs them on Bochs, where 17 pass and 17 skip); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
@@ -48,10 +49,10 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   three branches, GPL; 26 USB HID (xHCI), Deflection; 27 direct map, heap,
   `arch/x86`; 28 framebuffer, Raster, ABI note; 29 syscall compatibility;
   30 fault isolation, FAT lock; 31 polish, floating point, `SYS_SEEK`,
-  PS/2 mouse; 32 FAT32, MBR partitions, the installer. Each phase N closed
+  PS/2 mouse; 32 FAT32, MBR partitions, the installer; 33 the suite on Bochs. Each phase N closed
   as `0.N.0`; the patches are in CHANGELOG.md.
 
-### Next: Phase 33 — the test suite outside QEMU
+### Next: Phase 34 — the DOOM port
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -78,10 +79,7 @@ Things that cost time in 0.25.0, so they are not a surprise again:
   `release_checklist` case fails the gate otherwise (and fails on Portuguese
   accents, a `[Unreleased]` left in the CHANGELOG, a stale README banner, ...).
 - The CI container has no git checkout; code run by the gate must not need git.
-- Phase numbering moved: the roadmap now has 27 = heap + `arch/x86`, 28 = GUI,
-  29 = syscall compatibility (+ ABI independence, binary compatibility test),
-  30 = audit fixes, 31 = polish, 32 = FAT32 + installer, 33 = tests outside QEMU,
-  34 = DOOM, then 1.0.0. MINOR must equal the phase number being closed.
+- MINOR must equal the phase number being closed (ROADMAP.md has the numbers).
 
 See ROADMAP.md. Release routine after tagging: `make clean && make &&
 make snapshot` on the tagged tree, commit `tools/prev/`, and publish the
@@ -91,13 +89,16 @@ Deferred, not blocking: test `docs/setup.md` on Windows (carried over from Phase
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 33–35: Phase 34 is the DOOM port, Phase 35 reviews and freezes the
+(Phases 34–35: Phase 34 is the DOOM port, Phase 35 reviews and freezes the
 ABI and ends at a release candidate; v1.0.0 is tagged only after the owner
 tests it). A
 package manager phase was deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
 
+- **GRUB never loads its `vga` video module (0.33).** On a card without VBE it hands the kernel a 640x480 16-color planar framebuffer, which the kernel cannot draw on, so it fell back to VGA text into a card left in graphics mode: a black screen. `tools/grub.cfg.in` and `GRUB_CORE_MODULES` load `vbe` (or `efi_gop`/`efi_uga`), `video_bochs` and `video_cirrus` only; do not put `all_video` back. See docs/testing.md "Test drivers".
+- **Every 8259 line has an IDT gate, and a spurious IRQ 7/15 gets no EOI (0.33).** `irq_handler()` reads the in-service register before treating 7 or 15 as real; a spurious 15 gets only the master's EOI. A driver added on line 7 or 15 must keep that check first. See docs/arch.md "Spurious interrupts".
+- **Bochs runs the suite without VBE (0.33).** Its RFB display cannot draw 32 bpp, and Bochs dies when typing starts with VBE on, so the Bochs driver boots in VGA text mode and the GUI cases skip there; QEMU keeps covering the GUI. `BOCHS_VGA_EXT=vbe` is for trying a newer Bochs.
 - **The xHCI driver is polled, from the timer interrupt (docs/usb.md).** Boot enumeration runs with interrupts on, waiting on timer ticks; after it `xhci_poll()` drains the event ring at 100 Hz from `timer_callback()`, before `scheduler_tick()`. No MSI, no IRQ line, no hotplug, no hubs. All rings and contexts are static memory below 8 MB; the MMIO window is mapped before the first `exec()`. Safe Mode starts before USB and reads PS/2 only.
 - **Deflection: one input queue for every device (docs/input.md).** Drivers push `input_event_t`s with BooleOS key codes; the queue keeps three views: text (for `SYS_READ`), raw key events (`SYS_READ_RAW`) and full events (`SYS_INPUT_EVENT`). Reading a full event drops the matching text, so a program that reads events (like `inputmon`) does not leave its keys at the next prompt.
 - **Test harness USB input.** QEMU 8.2 aborts on `input-send-event` with a device when a text console exists, and `usb-mouse` has no `display` property. The harness runs `-vga none -device VGA,id=vga0 -monitor none -parallel none` and binds `usb-kbd` to `vga0`: `input-send-event device=vga0` then reaches only the USB keyboard, `send-key` only PS/2, and unbound mouse events the USB mouse. Build user programs and the ramfs with a plain `make`: `make -j` can pack an old ramfs image.

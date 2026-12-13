@@ -24,6 +24,10 @@ at the time.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-13 - Phase 33: The test suite outside QEMU
+
+The automatic test suite also runs on Bochs, headless, next to QEMU, and the first runs found two real bugs: a spurious interrupt that crashed the kernel and a black screen on a graphics card without VBE. VirtualBox is left for later: it needs hardware virtualization that the test hosts do not have.
+
 ### Fixed
 - **A spurious IRQ 7 or 15 crashed the kernel.** The 8259 PIC raises its lowest line when a request goes away before the CPU acknowledges it; the IDT had gates only for the five lines with a driver, so a spurious IRQ 7 hit an empty entry (#GP, error code 0x13B). Every PIC line now has an entry stub and a gate (`arch/x86/isr.asm`, `arch/x86/idt.c`), and `irq_handler()` reads the PIC's in-service register: a spurious 7 or 15 is counted in `g_spurious_irqs` and gets no EOI (a spurious 15 gets the master's only). Found by the Bochs driver, where it happened right after the PS/2 mouse came up; a real PC can do the same. New case `spurious_irq` (docs/arch.md "Spurious interrupts").
 - **Black screen on a VGA without VBE.** GRUB's `vga` video module answered the kernel's 1024x768x32 framebuffer request with 640x480 in 16 colors; the kernel draws only on a 24 or 32 bpp framebuffer, so it fell back to VGA text into a card that was in graphics mode, and only the serial port showed anything. The GRUB menu (`tools/grub.cfg.in`) and the installed system's `core.img` now load GRUB's video drivers without `vga`, so such a PC stays in text mode and the text console shows. Found by the Bochs driver; `boot_ok` now requires the shell's banner on the screen.
@@ -32,9 +36,10 @@ at the time.
 - **The test suite on Bochs (Phase 33, docs/testing.md "Test drivers").** `tools/test/bochs_driver.py`: Bochs 2.7 with SeaBIOS and its PCI VGA without VBE, COM1 to a file, keys as RFB KeyEvents, the screen read back from the RFB pixels against the VGA BIOS's font, guest memory through Bochs' debugger. `run.py --driver bochs`, `make test DRIVER=bochs`, `make test-bochs`, `make test-stable DRIVER=bochs`. What Bochs lacks (AHCI, USB, QMP, the gdb stub, frame capture) is reported as SKIP with a reason, never as PASS; a case can name the drivers it runs on (`DRIVERS`). `--driver virtualbox` is reported as SKIP: VirtualBox needs VT-x or AMD-V, which the test hosts do not have.
 - CI job `bochs`: `make test` on Bochs on every branch, `make test-stable DRIVER=bochs` on `stable`.
 - Case `driver_check`: a tiny Multiboot2 kernel (`tools/test/drivercheck/`) proves on each driver that serial, screen and keys work, that a triple fault is reported as a failure and that a silent kernel makes a wait time out.
+- `tools/compat/0.33/`: the `abicheck` of this release, run by the `compat` case on every later kernel.
 
 ### Changed
-- `kernel/version.h` is `0.33.0-nightly`.
+- `kernel/version.h` is `0.33.0`, phase 33. The program ABI stays 0.32: no system call changed.
 - The harness: a VM whose process is gone or whose QEMU reports a dead state (`query-status`) fails the wait at once instead of timing out; `fat32` and `installer` put their disk on AHCI where the driver has it and on IDE otherwise; `stability` does 100 boots without USB on Bochs.
 - The boot message for the IDT now reads `[3] IRQ gates (32-47)`.
 - `tools/prev/` holds the v0.32.0 snapshot (kernel and ramfs built from the `v0.32.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.32.0.
