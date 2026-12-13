@@ -9,7 +9,13 @@ Phase 31: the kernel prints "[BOOT] Kernel ready in N ms" before the
 shell starts (ticks since the PIT started). This case checks the line is
 there and notes it next to the host's wall time from the VM start to the
 prompt. Both are information, never a pass or fail threshold: CI runs
-QEMU without KVM, where guest time and host time differ."""
+QEMU without KVM, where guest time and host time differ.
+
+Phase 33: the shell's banner has to be on the screen too, not only on the
+serial port. On a VGA without VBE (Bochs' default here) GRUB's `vga`
+module used to set a 640x480 16-color mode for the framebuffer request,
+the kernel turned it down and wrote VGA text into a card that was not in
+text mode: the serial port looked fine and the screen was black."""
 
 import re
 import time
@@ -41,6 +47,9 @@ def run(ctx):
             raise TestFailure("%d red-background cells on screen (crash handler?)" % red)
         if "ERROR" in vm.screen_text() or "PANIC" in vm.last_screen:
             raise TestFailure("error text on screen")
+        if "BooleOS shell" not in vm.last_screen:
+            raise TestFailure("the shell's banner is on serial but not on the screen "
+                              "(screen read from %s)" % getattr(vm, "screen_source", "?"))
         for want in ("[NET] e1000: MAC 52:54:00:12:34:56, link up",):
             if want not in log:
                 raise TestFailure("missing boot line: %r" % want)

@@ -24,13 +24,18 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # The harness never reads or writes the developer's build/: `make test`
 # builds into its own directory (build-test/ by default) and passes it here.
 BUILD = os.path.abspath(os.environ.get("BOOLEOS_TEST_BUILD", os.path.join(ROOT, "build-test")))
-TEST_DIR = os.path.join(BUILD, "test")
 # BOOLEOS_TEST_ISO points the whole harness at another ISO: `make test-stable`
 # uses the one inside the release zip, so the artifact itself is what is tested.
 ISO = os.path.abspath(os.environ.get("BOOLEOS_TEST_ISO") or os.path.join(BUILD, "booleos.iso"))
-DISK_TEMPLATE = os.path.join(TEST_DIR, "disk-template.img")
 
 QEMU = os.environ.get("QEMU", "qemu-system-i386")
+# Which hypervisor Vm() starts (Phase 33): "qemu" (QemuVm, here) or "bochs"
+# (bochs_driver.BochsVm). Cases never name one; see Vm() below.
+DRIVER = os.environ.get("BOOLEOS_TEST_DRIVER", "qemu")
+# Artifacts: build-test/test/<case>/ on QEMU, build-test/test-<driver>/<case>/
+# on another driver, so a Bochs run never overwrites the QEMU run's logs.
+TEST_DIR = os.path.join(BUILD, "test" if DRIVER == "qemu" else "test-" + DRIVER)
+DISK_TEMPLATE = os.path.join(TEST_DIR, "disk-template.img")
 
 # Poll period of the wait loops. This is how often a condition is re-checked,
 # never a synchronization delay: every wait returns as soon as its condition
@@ -71,6 +76,11 @@ class TestFailure(Exception):
 
 class Timeout(TestFailure):
     pass
+
+
+class Skip(Exception):
+    """The driver cannot do what the case needs (an AHCI disk on Bochs, QMP
+    on anything but QEMU). run.py reports SKIP: never a pass, never a fail."""
 
 
 # The selftest's disk-full test (user/selftest.c, test 41) runs only on a disk
@@ -185,10 +195,12 @@ def copy_disk(src, dst):
 USB = "vga0"
 
 
-class Vm:
+class QemuVm:
+    driver = "qemu"
+
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
                  disk_files=(), mem="256M", gdb=False, disk="fat16", cdrom=True,
-                 disk_image=None):
+                 disk_image=None, iso=None, framebuffer=False):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -197,6 +209,14 @@ class Vm:
         that inject frames pass a dgram backend (tools/test/netpkt.py).
         ahci: put the disk on an ICH9 AHCI controller (SATA) instead of the
         IDE controller; the kernel then has no IDE disk (Phase 25).
+        "prefer" (Phase 33): AHCI where the driver has it (QEMU), IDE where
+        it does not (Bochs), for a case that tests something else on the
+        disk and only uses SATA because real machines do; True means the
+        case needs AHCI and is a Skip on a driver without it.
+        framebuffer: the case needs GRUB's 1024x768x32 framebuffer (the
+        GUI, Raster at boot, pixel checks). QEMU's VGA always has it; on a
+        driver whose VGA has no VBE (Bochs, see bochs_driver.BOCHS_VGA_EXT)
+        the case is a Skip.
         mem: guest RAM, QEMU's -m (256M like `make run` unless a case
         tests another size).
         usb: add an xHCI controller with a USB keyboard and a USB mouse on it
@@ -215,7 +235,10 @@ class Vm:
         disk_image: a file to copy as the disk instead of a template (Phase
         32-B: the disk an earlier VM of the same case installed to).
         cdrom: False boots from the disk alone, with no install media
-        (QEMU's -boot c and no -cdrom), as an installed machine does."""
+        (QEMU's -boot c and no -cdrom), as an installed machine does.
+        iso: another ISO than the one under test (Phase 33: driver_check
+        boots its own tiny kernel to check the driver itself)."""
+        self.iso = iso or ISO
         self.case = case
         self.usb = usb
         self.ahci = ahci
@@ -267,23 +290,13 @@ class Vm:
 
     def start(self, timeout=10):
         copy_disk(self.disk_image or make_disk_template(self.disk_kind), self.disk_path)
-        made = set()
-        for host_path, name in self.disk_files:
-            parts = name.split("/")
-            for k in range(1, len(parts)):     # "APP.APP/I686.ELF": make APP.APP first
-                d = "/".join(parts[:k])
-                if d not in made:
-                    subprocess.run(["mmd", "-i", mtools_target(self.disk_path, self.disk_kind), "::/" + d],
-                                   check=True, stdout=subprocess.DEVNULL)
-                    made.add(d)
-            subprocess.run(["mcopy", "-o", "-i", mtools_target(self.disk_path, self.disk_kind), host_path, "::/" + name],
-                           check=True, stdout=subprocess.DEVNULL)
+        self._copy_disk_files()
         for p in (self.serial_path, self.pcap_path):
             if os.path.exists(p):
                 os.remove(p)
         # QEMU_FLAGS of tools/Makefile, with -display none instead of sdl and
         # the serial port in a file instead of stdio.
-        media = ["-boot", "d", "-cdrom", ISO] if self.cdrom else ["-boot", "c"]
+        media = ["-boot", "d", "-cdrom", self.iso] if self.cdrom else ["-boot", "c"]
         args = [QEMU,
                 *media,
                 *self.disk_args(),
@@ -336,6 +349,21 @@ class Vm:
                 time.sleep(POLL)
         self._qmp_read()                      # greeting
         self._qmp_cmd("qmp_capabilities")
+
+    def _copy_disk_files(self):
+        """disk_files into this VM's disk copy (mtools; the template itself is
+        never written)."""
+        made = set()
+        for host_path, name in self.disk_files:
+            parts = name.split("/")
+            for k in range(1, len(parts)):     # "APP.APP/I686.ELF": make APP.APP first
+                d = "/".join(parts[:k])
+                if d not in made:
+                    subprocess.run(["mmd", "-i", mtools_target(self.disk_path, self.disk_kind), "::/" + d],
+                                   check=True, stdout=subprocess.DEVNULL)
+                    made.add(d)
+            subprocess.run(["mcopy", "-o", "-i", mtools_target(self.disk_path, self.disk_kind), host_path, "::/" + name],
+                           check=True, stdout=subprocess.DEVNULL)
 
     def disk_args(self):
         if self.ahci == "both":
@@ -436,10 +464,22 @@ class Vm:
                 f.write("%8.2f %+6.2f  %s\n" % (t, 0.0 if prev is None else t - prev, line))
                 prev = t
 
+    # QEMU's run states that mean the guest will not run again by itself:
+    # with -no-reboot a reset (a triple fault, or a reboot the guest asked
+    # for) becomes a shutdown, and -no-shutdown keeps QEMU paused in it
+    # instead of exiting. Before Phase 33 a wait on such a VM ran into its
+    # timeout and failed as a Timeout; driver_check found it.
+    DEAD_STATES = ("shutdown", "guest-panicked", "internal-error", "io-error")
+
     def _alive_check(self):
         self.track()
         if self.proc is not None and self.proc.poll() is not None:
             raise TestFailure("QEMU exited unexpectedly (code %d)" % self.proc.returncode)
+        if self.qmp is not None:
+            st = (self._qmp_cmd("query-status") or {}).get("status")
+            if st in self.DEAD_STATES:
+                raise TestFailure("QEMU stopped the guest (run state %r: with -no-reboot a "
+                                  "triple fault or a reboot ends the VM)" % st)
 
     def wait_serial(self, regex, timeout, advance=True):
         """Wait until `regex` matches serial output after the cursor. Returns
@@ -792,6 +832,29 @@ class GdbStub:
             self._packet(5)
         finally:
             self.sock.close()
+
+
+def Vm(case, **kw):
+    """A VM on the hypervisor that BOOLEOS_TEST_DRIVER names (Phase 33): a
+    QemuVm by default, a bochs_driver.BochsVm with "bochs". Both have the
+    same interface (start, quit, serial and its waits, screen_text, press and
+    the typing helpers on top of it); a need that a driver cannot meet raises
+    Skip, at construction (Vm(ahci=True) on Bochs) or at the call (vm.hmp()
+    on Bochs)."""
+    if DRIVER == "qemu":
+        return QemuVm(case, **kw)
+    if DRIVER == "bochs":
+        import bochs_driver
+        return bochs_driver.BochsVm(case, **kw)
+    if DRIVER == "virtualbox":
+        # Phase 33 planned VirtualBox too. VirtualBox 7 runs only with VT-x
+        # or AMD-V, and the hosts the suite runs on so far (CI, the cloud
+        # sessions) have neither, so there is no driver yet: every case
+        # reports SKIP with this reason. docs/TODO.md.
+        raise Skip("no VirtualBox driver yet (VirtualBox needs VT-x or AMD-V, "
+                   "which the test hosts lack)")
+    raise TestFailure("unknown BOOLEOS_TEST_DRIVER %r (have: qemu, bochs, virtualbox)"
+                      % DRIVER)
 
 
 NO_DISK_MSG = "ATA probe reported no disk"

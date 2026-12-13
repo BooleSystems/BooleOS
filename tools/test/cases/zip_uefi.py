@@ -17,6 +17,8 @@ def version():
     with open(os.path.join(ROOT, "kernel", "version.h")) as f:
         return re.search(r'#define BOOLEOS_VERSION\s+"([^"]+)"', f.read()).group(1)
 
+# OVMF through qemu-system-x86_64 itself, not through a driver.
+DRIVERS = ("qemu",)
 ORDER = 51
 STAGE = "stable"
 

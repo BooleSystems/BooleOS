@@ -16,6 +16,8 @@ import zipfile
 
 from qemu_driver import ROOT, TestFailure
 
+# Host only, no VM: the same on every driver, so it runs once, on QEMU.
+DRIVERS = ("qemu",)
 ORDER = 50
 STAGE = "stable"
 

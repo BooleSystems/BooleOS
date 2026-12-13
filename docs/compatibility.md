@@ -546,7 +546,7 @@ run the portable selftests on it, not only the boot banner.
 
 ## Where each rule stands
 
-As of 0.32.0. A phase named here is where the rule is applied; the ROADMAP
+As of 0.33.0. A phase named here is where the rule is applied; the ROADMAP
 entry of that phase points back to this file.
 
 | Rule | State | What is left, and where |

@@ -17,6 +17,13 @@ only) whenever a version is closed.
 
 Known, NOT blocking any phase:
 
+- TODO: a VirtualBox test driver (Phase 33's second hypervisor). VirtualBox
+  needs VT-x or AMD-V, and neither the cloud hosts the suite runs on nor
+  GitHub's standard runners offer it, so `--driver virtualbox` reports every
+  case as SKIP with that reason (`tools/test/qemu_driver.py`, `Vm()`). Write
+  it (`VBoxManage --headless`, serial to a file, `keyboardputscancode`,
+  `screenshotpng`) when a host with hardware virtualization runs the suite.
+
 - TODO: unexplained selftest hangs, seen BEFORE the idle-loop fix (0.24.0,
   docs/scheduler.md "Idle loop"): about 1 run in 3 never finished within
   240 s headless, stopping at a different test each time (3, 7, 27, 28, 30).

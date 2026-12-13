@@ -36,7 +36,7 @@ is the one thing in BooleOS that can make a real machine unbootable.
 | Where | What |
 |-------|------|
 | sector 0 (MBR) | GRUB's `boot.img` (the first 440 bytes; the jump at 0x66 that skips its drive fix-up becomes two NOPs, as `grub-install` does on a hard disk, so a BIOS that passes a floppy-looking drive number gets 0x80), the disk signature, and one partition entry: active, type 0x0C (FAT32 LBA), from sector 2048 to the end of the disk, at most 32 GB |
-| sectors 1 to 2047 | GRUB's `core.img`, made at build time by `grub-mkimage` with the modules `biosdisk part_msdos fat normal multiboot2 all_video boot` and the prefix `(hd0,msdos1)/boot/grub` (about 150 KB, 300 sectors) |
+| sectors 1 to 2047 | GRUB's `core.img`, made at build time by `grub-mkimage` with the modules `biosdisk part_msdos fat normal multiboot2 vbe video_bochs video_cirrus boot` (GRUB's `all_video` without `vga`, see the comment in `tools/grub.cfg.in`) and the prefix `(hd0,msdos1)/boot/grub` (about 150 KB, 300 sectors) |
 | the partition | an empty FAT32 volume (`SYS_DISK_FORMAT`, docs/filesystem.md "Formatting"), label `BOOLEOS` |
 | `/boot/booleos.elf` | the kernel the ISO booted with |
 | `/boot/ramfs.img` | the ramfs image the ISO booted with, copied from memory (`SYS_BOOT_IMAGE`) |

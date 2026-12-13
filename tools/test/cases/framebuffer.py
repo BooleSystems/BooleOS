@@ -107,7 +107,7 @@ def check_pixels(vm, ctx, w, h, scale, what):
 
 
 def run(ctx):
-    with Vm(ctx.name, subdir="fb") as vm:
+    with Vm(ctx.name, subdir="fb", framebuffer=True) as vm:
         boot_to_shell(vm, require_disk=False)
         m = re.search(FB_RE, vm.serial())
         if not m:
@@ -131,7 +131,7 @@ def run(ctx):
         if not any(raw[2 * i + 1] == 0x4F for i in range(2000)):
             raise TestFailure("no white-on-red cell: the crash banner is not on the console")
 
-    with Vm(ctx.name, subdir="text", keep_dir=True) as vm:
+    with Vm(ctx.name, subdir="text", keep_dir=True, framebuffer=True) as vm:
         grub_boot(vm, r"\(text mode\)")
         boot_to_shell(vm, require_disk=False)
         if "[FB]   VGA text mode, 80x25" not in vm.serial():

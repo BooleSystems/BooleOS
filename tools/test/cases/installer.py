@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Phase 32-B: the installer (docs/install.md).
 
-1. Boot the ISO with a blank 64 MB disk on AHCI as the only disk: no volume
+1. Boot the ISO with a blank 64 MB disk on AHCI (IDE on Bochs, Phase 33) as the only disk: no volume
    is mounted. `run install` on it writes GRUB to the MBR and the gap,
    one FAT32 partition from sector 2048, formats it and copies the kernel,
    the ramfs image and the menu.
@@ -52,23 +52,23 @@ def run(ctx):
     os.makedirs(base, exist_ok=True)
     installed = os.path.join(base, "installed.img")
 
-    with Vm(ctx.name, subdir="install", ahci=True, disk="blank") as vm:
+    with Vm(ctx.name, subdir="install", ahci="prefer", disk="blank") as vm:
         boot_to_shell(vm, require_disk=False)
         if FAT32_OK in vm.serial() or "[FAT16] Initializing... OK" in vm.serial():
             raise TestFailure("a volume was mounted from the blank disk")
         start = vm.cursor
         vm.type_line("run install")
-        m = vm.wait_serial(r"BooleOS is installed\.|install: [^\n]*", 300)
+        m = vm.wait_serial(r"BooleOS is installed\.|install: [^\n]*\n", 300)
         out = vm.serial()[start:]
         if not m.group(0).startswith("BooleOS is installed"):
             raise TestFailure("install failed: %s\n%s" % (m.group(0), out[-1500:]))
         for f in ("/boot/booleos.elf", "/boot/ramfs.img", "/boot/grub/grub.cfg"):
             if f not in out:
                 raise TestFailure("install did not report copying %s:\n%s" % (f, out[-1500:]))
-        ctx.note("run install on a blank AHCI disk: done")
+        ctx.note("run install on a blank %s disk: done" % ("IDE" if vm.driver == "bochs" else "AHCI"))
 
         vm.type_line("run install --force")
-        out = vm.wait_serial(r"install: [^\n]*|BooleOS is installed", 30).group(0)
+        out = vm.wait_serial(r"install: [^\n]*\n|BooleOS is installed", 30).group(0)
         if "in use" not in out:
             raise TestFailure("a second install over the mounted volume was not refused: %r" % out)
         ctx.note("a second install is refused while the new volume is mounted")
@@ -107,7 +107,7 @@ def run(ctx):
     # the disk-full selftest runs only on a disk that carries its marker
     subprocess.run(["mcopy", "-i", mtools_target(installed, "fat32-mbr"), full_marker_file(),
                     "::/FULLTEST.OK"], check=True)
-    with booted_vm(ctx, subdir="boot", ahci=True, cdrom=False, disk_image=installed) as vm:
+    with booted_vm(ctx, subdir="boot", ahci="prefer", cdrom=False, disk_image=installed) as vm:
         if FAT32_OK not in vm.serial():
             raise TestFailure("the installed system did not mount its FAT32 volume")
         start = vm.cursor
@@ -122,9 +122,9 @@ def run(ctx):
              % (m.group(1), m.group(2)))
 
     # The FAT16 template is mounted at boot, so the refusal is the "in use" one.
-    with booted_vm(ctx, subdir="refuse", ahci=True, disk="fat16") as vm:
+    with booted_vm(ctx, subdir="refuse", ahci="prefer", disk="fat16") as vm:
         vm.type_line("run install")
-        out = vm.wait_serial(r"install: [^\n]*|BooleOS is installed", 30).group(0)
+        out = vm.wait_serial(r"install: [^\n]*\n|BooleOS is installed", 30).group(0)
         if "in use" not in out:
             raise TestFailure("install on a disk with a mounted FAT16 volume was not refused: %r" % out)
         vm.quit()
@@ -136,10 +136,10 @@ def run(ctx):
     with open(junk, "wb") as f:
         f.write(b"NOT A BLANK DISK".ljust(512, b"\xa5"))
         f.truncate(64 * 1024 * 1024)
-    with Vm(ctx.name, subdir="notempty", ahci=True, disk_image=junk) as vm:
+    with Vm(ctx.name, subdir="notempty", ahci="prefer", disk_image=junk) as vm:
         boot_to_shell(vm, require_disk=False)
         vm.type_line("run install")
-        out = vm.wait_serial(r"install: [^\n]*|BooleOS is installed", 30).group(0)
+        out = vm.wait_serial(r"install: [^\n]*\n|BooleOS is installed", 30).group(0)
         if "not empty" not in out:
             raise TestFailure("install on a disk with data in sector 0 was not refused: %r" % out)
         vm.quit()

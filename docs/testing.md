@@ -596,7 +596,9 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | Case | What it checks |
 |---|---|
 | `kbd_early` | a key that arrives while the kernel sets up its interrupts must not kill the keyboard (0.30; found on the site's "Try BooleOS" page). The CPU is stopped at `arch_interrupts_init`, before the PIC reset, through QEMU's gdb stub (`Vm(gdb=True)`, a small client in `qemu_driver.py`, no gdb needed). QEMU throws away a QMP key sent while the CPU is stopped, so the case writes a 10-byte stub over the start of that function that sends the controller's "write keyboard output buffer" command (0xD2) with the make code of X, lets it run to its last instruction, then puts the bytes and every register back. The kernel must print `[KB]   N byte(s) left in the controller from before the kernel, dropped` with N >= 1, boot to the prompt, and run `echo kbok` typed afterwards. QEMU's PIC re-arms IRQ1 on the next key, so an old kernel gets its keyboard back in QEMU (v86 and PCs stay silent): the dropped-byte line is the check that fails on a kernel without the fix. |
-| `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` line. A boot without the disk is only reported here (that is `boot_flake`'s job). The `[BOOT] Kernel ready in N ms` line must be there; the case notes it next to the host's wall time to the prompt, as information only (no KVM on CI, so guest and host time differ). |
+| `driver_check` | the test driver itself (Phase 33), on whichever driver runs the suite. It builds a tiny Multiboot2 kernel (`tools/test/drivercheck/check.asm`, not BooleOS) into three ISOs. The working one: its serial line arrives, the word it writes into VGA text memory is on `screen_text()`, and keys sent with `press()` come back as their PS/2 scancodes (`a` = 1E, Enter = 1C). The triple-faulting one must be reported as a dead VM (a failure that is not a timeout). The silent one must make a wait time out. So a driver that cannot see a failure is caught before it reports BooleOS as passing. It also found that SeaBIOS on Bochs leaves COM1 at 5 data bits: the kernel sets the port up itself, the check kernel now does too. |
+| `spurious_irq` | a spurious IRQ 7 or 15 does not crash the kernel (0.33, [arch.md](arch.md) "Spurious interrupts"). QEMU's PIC never raises one, so with the shell at its prompt QEMU's gdb stub stops the CPU at `syscall_handler`, a 6-byte stub written there runs `int 0x27; int 0x2f; jmp $` (what the CPU does on a spurious IRQ: the in-service bit stays clear), and once the CPU is at the jump the bytes and registers are put back. `g_spurious_irqs` must have grown by 2, the shell must answer `echo spurok` and no crash banner may appear. On a kernel built before the fix the stub never reaches the jump (checked: the case fails there). QEMU only (the gdb stub). |
+| `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` line. A boot without the disk is only reported here (that is `boot_flake`'s job). The `[BOOT] Kernel ready in N ms` line must be there; the case notes it next to the host's wall time to the prompt, as information only (no KVM on CI, so guest and host time differ). Since 0.33 the shell's banner must also be on the screen, not only on serial: on a VGA without VBE (Bochs here) GRUB's `vga` module used to set a 640x480 16-color mode, the kernel turned it down and wrote VGA text into a card in graphics mode, a black screen (see "Test drivers"). |
 | `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 48, no `[FAIL]`, three `[FAULT] stopped selftest` lines (test 44), no crash banner, within 120 s. The test disk carries the `FULLTEST.OK` marker, so the disk-full test runs. It takes ~25 s, most of it filling the disk twice. The timer test's two lines must be 0.3 to 3.0 s apart by the host clock. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
 | `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then kills `selftest` with Ctrl+C after `[PASS] file create`: `Heap` and `Mem PMM` must come back to the same values. A kill inside `sys_write_file()` used to leave its 44-byte kernel buffer behind (229344 to 229300 B, 0.24.2 fixed it). |
 | `ata_kill` | starts `run selftest` 12 times and kills it with Ctrl+C after its 1st, 2nd, ... 8th `[PASS]`, so the kill lands in different disk operations (in practice every kill is inside an ATA command, and the case notes how many held the gate). After each one `ls` must list the disk within 20 s, and at the end there is no `[ATA] IRQ timeout` on the serial port and `Heap` and `Mem PMM` are unchanged. Before 0.24.2 a process killed inside an ATA command kept the gate, and the next disk access blocked for good. |
@@ -622,7 +624,7 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
 | `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATA]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case; with an explicit `RUNS=` it only reports. The probe bug it measured (about 1 boot in 100 reported no disk) was fixed in 0.24.2: 0 in 300 boots afterwards, 4 VMs in parallel. |
 | `safemode` | picks GRUB's Safe Mode entry with the arrow keys and drives Safe Mode key by key, reading the screen (Safe Mode writes nothing to the serial port): the menu gives the command-line reason; option 3 shows the boot sector (512 bytes per sector, `55 AA`); option 4 reads LBA 0 (the signature on the second page) and ESC leaves without reading; option 2 then 0 leaves the reboot submenu; option 5 mounts FAT16 and the restricted shell answers `help`, `pwd`, `ls`, `cat readme.txt`, an unknown command and `back`. Every key is checked on screen before the next is sent, so a key lost by `read_key()` fails the case. A boot where the ATA probe finds no disk fails the case. |
-| `prev_release` | picks GRUB's fifth entry (fourth before 0.28), the previous release saved in `tools/prev/`, checks that the entry and the serial banner carry the version in `tools/prev/VERSION` and that the old shell answers `uname`. Passes with a note when there is no snapshot. |
+| `prev_release` | picks GRUB's fifth entry (fourth before 0.28), the previous release saved in `tools/prev/`, checks that the entry and the serial banner carry the version in `tools/prev/VERSION` and that the old shell answers `uname`. Passes with a note when there is no snapshot. On Bochs it is a SKIP while the snapshot is older than 0.33.0, whose kernels crash on Bochs' spurious IRQ 7 (fixed in 0.33.0). |
 | `framebuffer` | the framebuffer console (Phase 28-A, [graphics.md](graphics.md)): the `[FB]` boot line; every one of the 2000 cells is compared with the screen's pixels, drawn from the font file and the VGA palette (the cursor's bar is allowed on one cell); the area outside the 80x25 console is black. Then `crash fb` takes the screen, paints it white and divides by zero: with the VM stopped at the crash, the screen must again match the cells and show the white-on-red crash text. Last, GRUB's `BooleOS (text mode)` entry must boot in VGA text mode. |
 | `boot_menu` | the GRUB menu by title: default, GUI debug only in a `-nightly` build, text mode, Safe Mode (and the previous release when the ISO has one). The default entry opens Raster before any prompt and End + Enter on the exit tile gives the prompt; GUI debug gives `[DEBUG]` lines and the prompt without Raster; text mode gives the VGA text shell. Safe Mode > Reboot > 3 reboots; the next default boot of the same disk is one GUI debug boot, and the boot after it opens Raster again. Cases pick GRUB entries by title (`grub_boot()`), never by position. |
 | `raster` | the launcher (Phase 28-B): `raster` from the shell, the arrow keys and Enter on the USB keyboard run `inputmon` from its tile and come back after a key, the USB mouse selects and clicks the `forktest` tile, Esc leaves. Every step is checked on the screen's pixels (the title bar, the selected tile's color) and on the serial port. Afterwards no key typed in Raster reaches the shell. A second boot puts an `/apps.txt` with 21 entries on the disk: serial must say `entries 27, 3x3 per page, pages 3`, Down past the last row, PgDn, End, Up and a click on the `<` button must move across the pages (serial and pixels agree), a tile from the file runs `forktest`, and the entry for a program that is not there gives `raster: cannot run`. |
@@ -717,6 +719,86 @@ the USB keyboard and mouse; `press()`, `type_line()` and `command_on()` take
 `device=qemu_driver.USB` to type on the USB keyboard, and `mouse_move()` /
 `mouse_button()` drive the USB mouse.
 
+### Test drivers (Phase 33): `make test-bochs`
+
+QEMU forgives things a PC does not, so the same cases also run on Bochs.
+`run.py --driver bochs` (or `BOOLEOS_TEST_DRIVER=bochs`, or
+`make test DRIVER=bochs`, or `make test-bochs`) gives every case a `BochsVm`
+(`tools/test/bochs_driver.py`) where it would get a `QemuVm`; `Vm()` in
+`qemu_driver.py` picks the class, so a case does not know which one it got.
+Artifacts go to `build-test/test-bochs/<case>/` (`bochs.log`, `bochs.console`,
+`bochsrc`, `serial.log`).
+
+How the Bochs driver does each part:
+
+- **Firmware:** SeaBIOS (`/usr/share/seabios/bios.bin`, the `seabios`
+  package), since Bochs 2.7's own `BIOS-bochs-latest` triple-faults in its
+  32-bit setup on Ubuntu 24.04. SeaBIOS runs a VGA BIOS only from a PCI
+  card, so the VGA is Bochs' PCI one (`pci: ... slot1=pcivga`); with the
+  ISA VGA nothing set text mode up and the screen stayed blank.
+- **No VBE:** `vga: extension=none` (`BOCHS_VGA_EXT`). With VBE, GRUB gives
+  the kernel its 1024x768x32 framebuffer, which Bochs' RFB display cannot
+  draw (8 bpp at most): the panic is only a report, but Bochs goes on with a
+  screen buffer of the wrong size and dies (`std::bad_alloc` or a segfault)
+  as soon as keys and screen updates come in. So on Bochs every entry boots
+  on the VGA text console, and the framebuffer is tested on QEMU. That
+  no-VBE path is worth testing on its own: it found the black-screen bug
+  below.
+- **Serial:** COM1 to `serial.log`, as on QEMU.
+- **Keys:** the driver is the VNC client of Bochs' RFB display and sends
+  RFB KeyEvents, which Bochs turns into PS/2 scancodes. A QEMU qcode maps to
+  an X11 keysym (`_KEYSYMS`).
+- **Screen:** `xp` in Bochs' debugger cannot see the VGA's memory, so the
+  80x25 cells are read back from the RFB display's pixels (8 bpp, BGR233):
+  each 9x16 cell is matched against the 8x16 font of the VGA BIOS ROM, the
+  font Bochs draws with, and its two colors give the attribute. GRUB's menu
+  reads back exactly. With `BOCHS_VGA_EXT=vbe` the cells come from the
+  kernel's `console_screen` array instead, read through the debugger.
+- **Memory and symbols:** SIGINT stops the guest at the debugger prompt,
+  `xp` reads physical memory, `c` goes on.
+- **Death:** `reset_on_triple_fault=0` makes a triple fault a Bochs panic
+  that ends Bochs (QEMU's `-no-reboot`); the driver checks the process on
+  every wait. When Bochs dies before its first prompt, the failure message
+  carries the last lines of `bochs.log` and of its console, since CI
+  artifacts are not always at hand.
+- **Clock:** `clock: sync=slowdown` (`BOCHS_CLOCK_SYNC`): guest time never
+  runs ahead of the host's clock and falls behind when the host is slow.
+  With `sync=realtime` a loaded CI runner kept the guest at wall speed while
+  Bochs drew the screen far less often, and GRUB's 3 s countdown ran out
+  before the harness saw the menu. With `slowdown` the countdown and the
+  screen slow down together; a run on a loaded host takes longer but passes.
+
+What Bochs does not have raises `Skip`, and `run.py` reports `SKIP` with the
+reason, never `PASS`: AHCI (Bochs has no SATA controller, so `ahci_disk` and
+the AHCI half of `safemode` skip; `fat32` and `installer` use AHCI where the
+driver has it, IDE otherwise), the USB keyboard and mouse bound to a console,
+QMP and the monitor, the gdb stub, frame injection and capture (`net_ping_in`,
+`net_malformed`, and the wire half of `net_ping_out`, after its ping has
+passed), screendump, and the framebuffer (`Vm(framebuffer=True)`:
+`framebuffer`, `boot_menu`). On Bochs today 17 cases pass and 17 skip (16 and 18 while `tools/prev/` is older than 0.33.0, see `prev_release`),
+in about 18 minutes. A case that only makes sense on one driver says
+so with `DRIVERS = ("qemu",)` (the host-only cases, and `zip_uefi`, which
+boots OVMF itself). On Bochs `stability` does 100 boots with no USB instead
+of 300. `--driver virtualbox` is reported as SKIP for every case: VirtualBox
+needs VT-x or AMD-V, which the test hosts (and GitHub's runners) do not
+offer, so there is no VirtualBox driver yet (docs/TODO.md).
+
+Two real bugs it found, both fixed in 0.33, each with a case that fails on
+the code before the fix:
+
+- **Spurious IRQ 7:** right after the PS/2 mouse came up, Bochs' PIC raised
+  a spurious IRQ 7 (a real PC can too); the IDT had no gate for it and the
+  kernel died with #GP (error code 0x13B, vector 0x27). Case `spurious_irq`.
+- **Black screen without VBE:** GRUB's `vga` module answered the kernel's
+  framebuffer request with 640x480 in 16 colors; the kernel draws only on a
+  24 or 32 bpp framebuffer, so it wrote VGA text into a card in graphics
+  mode. The menu now loads all of GRUB's video drivers but `vga`
+  (`tools/grub.cfg.in`, and the installed `core.img`), so such a PC stays in
+  text mode. Case `boot_ok` (the banner must be on the screen); on the old
+  ISO it fails on Bochs, checked.
+
+A Bochs boot to the prompt takes about 9 s (QEMU about 5 s).
+
 ### CI
 
 `.github/workflows/test.yml` runs `make test` on every push to `nightly` and
@@ -747,6 +829,12 @@ failed `portable_build` on a machine with GCC 16, over a `char[32]` holding
 32 spaces and no 0. `source_rules` also checks that case itself, so it fails
 with any compiler.
 
+A third job, `bochs` (0.33), runs the same `tools/ci_test.sh` with
+`DRIVER=bochs` on every branch: `make test` on Bochs, and `make test-stable
+DRIVER=bochs` on `stable`, against the release zip. It installs `bochs`,
+`bochsbios`, `vgabios` and `seabios` from Debian. A failed run uploads
+`build-test/test-bochs/`.
+
 ### Release gate (`make test-stable`)
 
 Each branch layer has a gate (CLAUDE.md, "Branch strategy"). `nightly` has
@@ -773,7 +861,9 @@ release artifact and not only the build folder:
 | `stability` | 300 boots (`RUNS=` changes it), 4 VMs at a time, each to the shell prompt; every other boot also has `qemu-xhci` with a USB keyboard and mouse. A boot without the disk, with a timeout, or with no prompt after `Shell started!` fails the case. The ATA probe bug of 0.24.2 showed in about 1 boot in 100, the first-switch preemption race of 0.26.0 in about 1 in 200. |
 | `release_checklist` | the mechanical part of the Definition of Done (B): `version.h` is a clean `X.Y.Z` and `BOOLEOS_PHASE` matches MINOR; CHANGELOG has nothing under `[Unreleased]` and its newest heading is this version; the README banner, `SECURITY.md` ("Today that is `vX.Y.Z`") and `PROGRESS.md` ("Current version") match; every `#define SYS_*` of `syscall.h` is in `docs/syscalls.md`, with *since* (not newer than this version) and *status* (`testing`, `stable` or `obsolete`, never `stable` before 1.0); from 0.29, `tools/compat/<X.Y>/ABICHECK.ELF` and `ABICHECK.out` exist and the `.out` names this ABI; `docs/TODO.md` has no `WIP:` stub; `tools/prev/VERSION` is older than this version; README links every `docs/*.md`; no Portuguese (accented letters) in code, docs and tools; every source file has an `SPDX-License-Identifier:` line, `LICENSE` and `COPYING` exist, `LICENSES/` has a text for every license the SPDX lines name and its GPL copy matches `COPYING`; no uncommitted changes. All problems are listed, not only the first. |
 
-It takes about 15 minutes. `CASE=name` runs one case on the zip. The checklist
+It takes about 15 minutes. `CASE=name` runs one case on the zip.
+`make test-stable DRIVER=bochs` runs the same gate on Bochs (CI's `bochs`
+job does on `stable`). The checklist
 case was validated on a worktree of the `v0.24.2` tag: it passed every check
 except one real leftover (Portuguese comments in `boot/linker.ld`, fixed on
 `nightly`). After the release, `tools/verify_release.sh vX.Y.Z` checks what
@@ -787,6 +877,8 @@ commit that already passed.
 
 ### Limits
 
+- Bochs runs without VBE (see "Test drivers"), so the framebuffer, Raster's
+  pixels and the GUI cases are covered on QEMU only.
 - QEMU's TCG is not real hardware. Timing, the IDE model, the e1000 model
   (it holds received frames for ~1 s after an RCTL write) and the PIT all
   behave in their own way, and a pass here says nothing about a real PC.
@@ -806,7 +898,9 @@ user/selftest.c    the test suite itself (see docs/shell.md for the file list)
 tools/test_elf_load.c  host-side test of kernel/elf.c (make test-elf)
 tools/test_input_queue.c  host-side test of kernel/input.c (make test-input)
 user/cat.c          minimal pipe sink, used for the manual pipeline test above
-tools/test/qemu_driver.py  headless QEMU driver of make test (QMP, serial, VGA, pcap)
+tools/test/qemu_driver.py  headless QEMU driver of make test (QMP, serial, VGA, pcap); Vm() picks the driver
+tools/test/bochs_driver.py the Bochs driver (Phase 33: debugger console, RFB keys and screen)
+tools/test/drivercheck/    the tiny kernel of the driver_check case
 tools/test/run.py          make test's runner (PASS/FAIL/XFAIL/XPASS)
 tools/test/cases/*.py      the make test cases
 ```

@@ -75,6 +75,24 @@ RISC-V) has no use for the PC drivers that call these and would not build them.
 
 `irq_handler_t` is `void (*)(uint32_t vector)`.
 
+#### Spurious interrupts (0.33)
+
+The 8259 PIC raises its lowest-priority line, IRQ 7 on the master or IRQ 15
+on the slave, when a request goes away before the CPU acknowledges it (a
+glitch on the line, or a device that drops its request). That interrupt is
+spurious: the PIC's in-service register has no bit set for it. Before 0.33
+the IDT had gates only for the lines with a driver (0, 1, 12, 14, 15), so a
+spurious IRQ 7 hit an empty IDT entry and the kernel died with #GP. Bochs
+raised one right after the PS/2 mouse came up (docs/testing.md, "Test
+drivers").
+
+Now `arch/x86/isr.asm` has an entry stub for all 16 lines (a macro) and
+`idt_init()` installs gates 32 to 47. `irq_handler()` reads the in-service
+register (OCW3 0x0B) for vectors 39 and 47: a spurious IRQ 7 is counted in
+`g_spurious_irqs` and gets no EOI; a spurious IRQ 15 is counted and gets the
+EOI on the master only (the master did take the cascade line). A line with
+no handler gets its EOI and nothing else. The `spurious_irq` case checks it.
+
 ### `arch/timer.h`
 
 `arch_timer_init(hz, handler)` starts the periodic tick and calls `handler` on

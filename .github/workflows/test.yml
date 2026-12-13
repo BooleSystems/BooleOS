@@ -40,6 +40,34 @@ jobs:
           path: build-test/test/
           retention-days: 7
 
+  # The same cases on Bochs (Phase 33, `make test-bochs`; `make test-stable
+  # DRIVER=bochs` on stable, against the release zip). Bochs' IDE, timer and
+  # VGA are not QEMU's, so it catches what QEMU forgives (it found the
+  # spurious IRQ 7 crash and the black screen on a VGA without VBE, both
+  # fixed in 0.33). Cases that need what only QEMU has (AHCI,
+  # USB, QMP, the gdb stub, frame capture) report SKIP. One job: the host-only
+  # cases are not repeated here, and the rest takes about 20 to 30 minutes
+  # (Bochs' clock slows down with the runner, docs/testing.md). On `stable`
+  # the gate adds 100 boots, hence the longer limit.
+  bochs:
+    runs-on: ubuntu-latest
+    container: randomdude/gcc-cross-i686-elf
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: make test on Bochs (make test-stable on the stable branch)
+        run: bash tools/ci_test.sh
+        env:
+          STAGE: ${{ github.ref_name == 'stable' && 'stable' || 'current' }}
+          DRIVER: bochs
+      - name: keep the artifacts of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bochs-artifacts
+          path: build-test/test-bochs/
+          retention-days: 7
+
   # The host-only checks again with the newest GCC release (Docker's official
   # `gcc:latest`), on every branch. The cross compiler in the job above is
   # older, and a newer GCC adds warnings that -Werror turns into a failed

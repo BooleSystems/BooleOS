@@ -96,7 +96,7 @@ def _wait_stopped(vm, timeout=15):
 
 def run(ctx):
     # 1 + 2: the menu and the default entry.
-    with Vm(ctx.name, subdir="default") as vm:
+    with Vm(ctx.name, subdir="default", framebuffer=True) as vm:
         titles = grub_titles(vm)
         nightly = bool(titles) and titles[0].endswith("-nightly")
         want = [DEFAULT_RE]
@@ -115,7 +115,7 @@ def run(ctx):
 
     # 3: GUI debug.
     if nightly:
-        with Vm(ctx.name, subdir="guidebug", keep_dir=True) as vm:
+        with Vm(ctx.name, subdir="guidebug", keep_dir=True, framebuffer=True) as vm:
             grub_boot(vm, r"\(GUI debug\)")
             _expect_shell_no_raster(vm, "GUI debug entry")
             if "[DEBUG]" not in vm.serial():
@@ -125,7 +125,7 @@ def run(ctx):
         ctx.note("not a nightly: no GUI debug entry, as intended")
 
     # 4: text mode.
-    with Vm(ctx.name, subdir="text", keep_dir=True) as vm:
+    with Vm(ctx.name, subdir="text", keep_dir=True, framebuffer=True) as vm:
         grub_boot(vm, r"\(text mode\)")
         _expect_shell_no_raster(vm, "text-mode entry")
         if "[FB]   VGA text mode, 80x25" not in vm.serial():
@@ -134,7 +134,7 @@ def run(ctx):
 
     # 5: Safe Mode > Reboot > 3, then two boots of the same disk.
     keep = os.path.join(TEST_DIR, ctx.name, "guidebug-disk.img")
-    with Vm(ctx.name, subdir="safe", keep_dir=True) as vm:
+    with Vm(ctx.name, subdir="safe", keep_dir=True, framebuffer=True) as vm:
         grub_boot(vm, r"\(Safe Mode\)")
         vm.wait_screen(SAFE_MENU, 30)
         vm.type_text("2")
@@ -149,7 +149,7 @@ def run(ctx):
     old = os.environ.get("TEST_DISK")
     os.environ["TEST_DISK"] = keep
     try:
-        with Vm(ctx.name, subdir="once", keep_dir=True) as vm:
+        with Vm(ctx.name, subdir="once", keep_dir=True, framebuffer=True) as vm:
             grub_boot(vm, DEFAULT_RE)
             _expect_shell_no_raster(vm, "boot after Safe Mode's GUI debug")
             log = vm.serial()
@@ -161,7 +161,7 @@ def run(ctx):
             shutil.copyfile(vm.disk_path, keep)
         ctx.note("next default boot: one GUI debug boot ([DEBUG] lines, no Raster)")
 
-        with Vm(ctx.name, subdir="after", keep_dir=True) as vm:
+        with Vm(ctx.name, subdir="after", keep_dir=True, framebuffer=True) as vm:
             grub_boot(vm, DEFAULT_RE)
             _expect_raster_then_exit(vm, ctx, "the boot after that")
             if GUIDEBUG_ONCE in vm.serial():

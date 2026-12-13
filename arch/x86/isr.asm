@@ -2,11 +2,11 @@
 bits 32
 
 global idt_flush
-global irq0
-global irq1
-global irq12
-global irq14
-global irq15
+%assign i 0
+%rep 16
+global irq%+i
+%assign i i+1
+%endrep
 global isr128_resume
 
 ; CPU exception stubs
@@ -60,68 +60,32 @@ idt_flush:
 
 ; -------------------------------------------------------
 ; IRQ handlers (hardware interrupts, PIC-remapped to 32+)
+;
+; One stub per PIC line, IRQ 0-15 = vectors 32-47 (0.33). Before 0.33 only
+; the lines with a driver had a gate, and a spurious IRQ 7 (what the 8259
+; reports when a request goes away before the CPU takes it, on real PCs
+; and in Bochs) hit an empty IDT entry: #GP, kernel crash. irq_handler()
+; tells a spurious IRQ 7 or 15 from a real one.
 ; -------------------------------------------------------
-irq0:
+%macro IRQ_STUB 1
+irq%1:
     push dword 0
-    push dword 32
+    push dword (32 + %1)
     pusha
-    mov eax, 32
+    mov eax, (32 + %1)
     push eax
     call irq_handler
     add esp, 4
     popa
     add esp, 8
     iret
+%endmacro
 
-irq1:
-    push dword 0
-    push dword 33
-    pusha
-    mov eax, 33
-    push eax
-    call irq_handler
-    add esp, 4
-    popa
-    add esp, 8
-    iret
-
-; IRQ12 (PS/2 mouse, 0.31; PIC-remapped to 44)
-irq12:
-    push dword 0
-    push dword 44
-    pusha
-    mov eax, 44
-    push eax
-    call irq_handler
-    add esp, 4
-    popa
-    add esp, 8
-    iret
-
-; IRQ14/15 (ATA primary/secondary channels, PIC-remapped to 46/47)
-irq14:
-    push dword 0
-    push dword 46
-    pusha
-    mov eax, 46
-    push eax
-    call irq_handler
-    add esp, 4
-    popa
-    add esp, 8
-    iret
-
-irq15:
-    push dword 0
-    push dword 47
-    pusha
-    mov eax, 47
-    push eax
-    call irq_handler
-    add esp, 4
-    popa
-    add esp, 8
-    iret
+%assign i 0
+%rep 16
+IRQ_STUB i
+%assign i i+1
+%endrep
 
 ; -------------------------------------------------------
 ; Common exception stub

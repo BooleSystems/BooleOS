@@ -11,6 +11,8 @@ import subprocess
 
 from qemu_driver import ROOT, TestFailure
 
+# Host only, no VM: the same on every driver, so it runs once, on QEMU.
+DRIVERS = ("qemu",)
 ORDER = 0
 COST = 13   # seconds on CI, for run.py --shard
 

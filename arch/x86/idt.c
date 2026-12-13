@@ -29,11 +29,14 @@ static idt_ptr_t     idtp;
 static isr_handler_t handlers[IDT_SIZE];
 
 /* IRQ stubs (hardware interrupts) */
-extern void irq0(void);
-extern void irq1(void);
-extern void irq12(void);
-extern void irq14(void);
-extern void irq15(void);
+extern void irq0(void),  irq1(void),  irq2(void),  irq3(void);
+extern void irq4(void),  irq5(void),  irq6(void),  irq7(void);
+extern void irq8(void),  irq9(void),  irq10(void), irq11(void);
+extern void irq12(void), irq13(void), irq14(void), irq15(void);
+
+/* Spurious IRQ 7 and 15 taken and ignored since boot (0.33). Read by the
+   spurious_irq test case through the gdb stub; nothing else uses it. */
+volatile uint32_t g_spurious_irqs;
 
 /* Syscall gate */
 extern void isr128(void);
@@ -181,7 +184,31 @@ void exception_handler(uint32_t int_no, uint32_t err_code, uint32_t eip, uint32_
     crash_reset();
 }
 
+/* In-service register of the 8259 at cmd (0x20 or 0xA0): OCW3 0x0B selects
+   it for the next read of the command port. */
+static uint8_t pic_isr(uint16_t cmd) {
+    uint8_t v;
+    __asm__ volatile ("outb %0, %1" : : "a"((uint8_t)0x0B), "Nd"(cmd));
+    __asm__ volatile ("inb %1, %0" : "=a"(v) : "Nd"(cmd));
+    return v;
+}
+
 void irq_handler(uint32_t int_no) {
+    /* A spurious interrupt: the 8259 reports its lowest line (7 on the
+       master, 15 on the slave) when a request goes away before the CPU
+       acknowledges it. Its bit is then not set in the in-service register,
+       and it must get no EOI, or the EOI would end some other interrupt
+       still in service. A spurious 15 did go through the master's cascade
+       line, so the master still gets its EOI. */
+    if (int_no == 39 && !(pic_isr(0x20) & 0x80)) {
+        g_spurious_irqs++;
+        return;
+    }
+    if (int_no == 47 && !(pic_isr(0xA0) & 0x80)) {
+        g_spurious_irqs++;
+        __asm__ volatile ("outb %0, %1" : : "a"((uint8_t)0x20), "Nd"((uint16_t)0x20));
+        return;
+    }
     if (int_no >= 40)
         __asm__ volatile ("outb %0, %1" : : "a"((uint8_t)0x20), "Nd"((uint16_t)0xA0));
     __asm__ volatile ("outb %0, %1" : : "a"((uint8_t)0x20), "Nd"((uint16_t)0x20));
@@ -211,6 +238,11 @@ static void (*isr_table[32])(void) = {
     isr24, isr25, isr26, isr27, isr28, isr29, isr30, isr31,
 };
 
+static void (*irq_table[16])(void) = {
+    irq0,  irq1,  irq2,  irq3,  irq4,  irq5,  irq6,  irq7,
+    irq8,  irq9,  irq10, irq11, irq12, irq13, irq14, irq15,
+};
+
 void idt_init(void) {
     int i;
     idt_entry_t *idt = (idt_entry_t *)IDT_ADDRESS;
@@ -230,11 +262,10 @@ void idt_init(void) {
         idt_set_gate((uint8_t)i, isr_table[i], 0x08, 0x8E);
 
     console_puts(msg(MSG_IDT_3_IRQ_GATES_32_33));
-    idt_set_gate(32, irq0, 0x08, 0x8E);
-    idt_set_gate(33, irq1, 0x08, 0x8E);
-    idt_set_gate(44, irq12, 0x08, 0x8E);   /* PS/2 mouse (0.31) */
-    idt_set_gate(46, irq14, 0x08, 0x8E);   /* ATA primary channel */
-    idt_set_gate(47, irq15, 0x08, 0x8E);   /* ATA secondary channel */
+    /* Every PIC line has a gate, also the ones without a driver: a line
+       with no handler only gets its EOI (irq_handler). */
+    for (i = 0; i < 16; i++)
+        idt_set_gate((uint8_t)(32 + i), irq_table[i], 0x08, 0x8E);
 
     /* 0xEF = present | DPL=3 | 32-bit trap gate — preserves IF (no implicit cli) */
     console_puts(msg(MSG_IDT_4_SYSCALL_GATE_0X80_DPL));

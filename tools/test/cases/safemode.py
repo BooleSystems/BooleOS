@@ -14,7 +14,7 @@ The restricted shell mounts FAT16 itself; a boot where the ATA probe finds
 no disk (boot_flake measures that; fixed in 0.24.2) shows up there as "no
 usable FAT16 disk" and fails the case."""
 
-from qemu_driver import Vm, TestFailure, grub_boot
+from qemu_driver import Skip, Vm, TestFailure, grub_boot
 
 ORDER = 70
 COST = 10   # seconds on CI, for run.py --shard
@@ -110,5 +110,10 @@ def run(ctx):
     # The same walk on a machine whose only disk is an AHCI one (Phase 25):
     # Safe Mode runs before paging, so the driver has to work on the
     # controller's physical address there.
-    with Vm(ctx.name, subdir="ahci", ahci=True) as vm:
-        _one_boot(vm)
+    try:
+        with Vm(ctx.name, subdir="ahci", ahci=True) as vm:
+            _one_boot(vm)
+    except Skip as e:
+        # Phase 33: on a driver with no AHCI (Bochs) the IDE walk above
+        # still ran and passed; only this half is skipped, and said so.
+        ctx.note("AHCI half skipped: %s" % e)

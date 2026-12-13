@@ -16,6 +16,13 @@ A case can drop the mark at run time with `ctx.xfail = None`.
 for a known failure that the -icount mode hides by construction.
 `XFAIL_STRICT = False` is for an INTERMITTENT known failure: a clean run is
 not evidence of a fix, so it reports PASS (with a note) instead of XPASS.
+
+Drivers (Phase 33): BOOLEOS_TEST_DRIVER=bochs (or --driver bochs) runs the
+cases on Bochs instead of QEMU. A case that raises qemu_driver.Skip (it needs
+something the driver cannot do: AHCI on Bochs, QMP) reports SKIP, which is
+neither a pass nor a failure. `DRIVERS = ("qemu",)` in a case limits it to
+those drivers (a host-side case runs once, with the QEMU suite); on another
+driver it reports SKIP without running.
 """
 
 import argparse
@@ -28,6 +35,13 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+
+# --driver has to be known before qemu_driver is imported: it picks TEST_DIR.
+for _i, _arg in enumerate(sys.argv):
+    if _arg == "--driver" and _i + 1 < len(sys.argv):
+        os.environ["BOOLEOS_TEST_DRIVER"] = sys.argv[_i + 1]
+    elif _arg.startswith("--driver="):
+        os.environ["BOOLEOS_TEST_DRIVER"] = _arg.split("=", 1)[1]
 
 import qemu_driver  # noqa: E402
 
@@ -72,7 +86,12 @@ def main():
     ap.add_argument("--shard", default=os.environ.get("BOOLEOS_TEST_SHARD", ""),
                     help="K/N: run only the K-th of N groups of cases (CI runs the "
                          "groups as parallel jobs; every case is in exactly one group)")
+    ap.add_argument("--driver", default="",
+                    help="qemu or bochs (default: BOOLEOS_TEST_DRIVER, else qemu)")
     a = ap.parse_args()
+    driver = qemu_driver.DRIVER
+    if driver != "qemu":
+        print("driver: %s" % driver, flush=True)
 
     files = sorted(glob.glob(os.path.join(HERE, "cases", "*.py")))
     names = [os.path.splitext(os.path.basename(f))[0] for f in files]
@@ -117,9 +136,16 @@ def main():
         ctx = Ctx(name, a.runs, xfail)
         print("RUN  %s" % name, flush=True)
         t0 = time.monotonic()
+        skip = None
+        drivers = getattr(mod, "DRIVERS", None)
+        if drivers is not None and driver not in drivers:
+            skip = "runs on %s only" % ", ".join(drivers)
         try:
-            mod.run(ctx)
+            if skip is None:
+                mod.run(ctx)
             ok, why = True, ""
+        except qemu_driver.Skip as e:
+            ok, why, skip = True, "", str(e) or "the driver cannot run this case"
         except Exception as e:  # noqa: BLE001 - any exception is a failure
             ok, why = False, "%s: %s" % (type(e).__name__, e)
             tb = traceback.format_exc()
@@ -128,7 +154,9 @@ def main():
             with open(os.path.join(d, "failure.txt"), "w") as fh:
                 fh.write(tb)
         dt = time.monotonic() - t0
-        if ctx.xfail and ok and not getattr(mod, "XFAIL_STRICT", True):
+        if skip is not None:
+            status, why = "SKIP", "%s: %s" % (driver, skip)
+        elif ctx.xfail and ok and not getattr(mod, "XFAIL_STRICT", True):
             status = "PASS"
             ctx.note("intermittent known failure did not show this run; not a fix (%s)" % ctx.xfail)
         elif ctx.xfail:
@@ -139,16 +167,18 @@ def main():
             status = "PASS" if ok else "FAIL"
         results.append((name, status, dt, why))
         print("%-5s %-12s %7.1fs%s" % (status, name, dt, "  " + why if why else ""), flush=True)
-        if status != "PASS":
+        if status not in ("PASS", "SKIP"):
             print("      artifacts: %s" % os.path.join(qemu_driver.TEST_DIR, name), flush=True)
 
     total = time.monotonic() - t_all
-    count = {k: sum(1 for r in results if r[1] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS")}
+    count = {k: sum(1 for r in results if r[1] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS", "SKIP")}
     print("")
     if FAST:
         print("(test-fast: -icount mode, NOT faithful; see docs/testing.md)")
-    print("Summary: %d passed, %d failed, %d xfail, %d xpass (%d cases, %.1fs total)"
-          % (count["PASS"], count["FAIL"], count["XFAIL"], count["XPASS"], len(results), total))
+    skipped = (", %d skipped" % count["SKIP"]) if count["SKIP"] else ""
+    print("Summary: %d passed, %d failed, %d xfail, %d xpass%s (%d cases, %.1fs total%s)"
+          % (count["PASS"], count["FAIL"], count["XFAIL"], count["XPASS"], skipped, len(results), total,
+             "" if driver == "qemu" else ", driver " + driver))
     for name, status, _, why in results:
         if status in ("FAIL", "XPASS"):
             print("  %s %s: %s" % (status, name, why))
