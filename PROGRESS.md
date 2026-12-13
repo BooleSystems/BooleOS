@@ -18,7 +18,11 @@ Current version: **0.33.0** (`kernel/version.h`). Last closed phase:
 no-VBE black screen fixes it found; VirtualBox deferred, docs/TODO.md),
 released as `0.33.0`, tagged `v0.33.0`. Next: Phase 34 (the DOOM port,
 starting with 34-A0, the C library in libnos). `nightly` carries
-`0.34.0-nightly` work from here on.
+`0.34.0-nightly` work from here on. 34-B's kernel side is done
+(`SYS_MEM_RESERVE` 50, `SYS_SLEEP` 51, ABI 0.34), before 34-A0 because
+`malloc` needs it. Choices: one reservation per program at a fixed address
+(no region list in the kernel), all pages taken at the call (no lazy
+allocation, so no new fault path), 64 MB at most.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and

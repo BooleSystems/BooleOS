@@ -34,6 +34,7 @@
 #include "clock_ping.h"
 #include "file_seek.h"
 #include "disk_api.h"
+#include "mem_reserve.h"
 #include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */
@@ -162,6 +163,14 @@ int nos_icmp_echo(nos_echo_t *req);
    0, or a negative NOS_E* code: -EINVAL for a position before 0 or past the
    end of the file, -ESPIPE for a pipe or the keyboard/screen. */
 int nos_seek(int fd, int64_t *offset, int whence);
+
+/* SYS_MEM_RESERVE / SYS_SLEEP (Phase 34-B). nos_mem_reserve() gives the
+   program one block of zeroed memory, at most NOS_MEM_RESERVE_MAX bytes,
+   once: its address, or a negative NOS_E* code (-EINVAL, -EEXIST for a
+   second call, -ENOMEM). nos_sleep() stops the program for at least ms
+   milliseconds (0 only gives up the CPU) and returns 0. */
+intptr_t nos_mem_reserve(uint32_t bytes);
+int      nos_sleep(uint32_t ms);
 
 /* Disk calls (Phase 32-B, the installer; kernel/disk_api.h). Each takes a
    structure whose size field the caller sets. nos_disk_info() says what

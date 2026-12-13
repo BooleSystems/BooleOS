@@ -70,6 +70,15 @@ static int pipe_roundtrip(void) {
     return ok;
 }
 
+static int memory_works(void) {
+    intptr_t r = nos_mem_reserve(65536);
+    if (r <= 0) return 0;
+    volatile unsigned char *m = (volatile unsigned char *)r;
+    if (m[0] != 0 || m[65535] != 0) return 0;
+    m[65535] = 7;
+    return m[65535] == 7;
+}
+
 static int clock_moves(void) {
     uint64_t a = 0, b = 0;
     if (nos_clock(NOS_CLOCK_MONOTONIC, &a) != 0) return 0;
@@ -97,6 +106,9 @@ void _start(void) {
     ac_check("file", file_roundtrip());
     ac_check("pipe", pipe_roundtrip());
     ac_check("clock", clock_moves());
+    ac_check("memory", memory_works());
+    ac_result("second reservation", (int)nos_mem_reserve(4096));
+    ac_check("sleep", nos_sleep(20) == 0);
     ac_puts("abicheck: done\n");
     nos_exit(0);
 }

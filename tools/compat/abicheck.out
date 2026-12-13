@@ -7,4 +7,7 @@ abicheck: raw mode 2 = -22
 abicheck: file ok
 abicheck: pipe ok
 abicheck: clock ok
+abicheck: memory ok
+abicheck: second reservation = -17
+abicheck: sleep ok
 abicheck: done

@@ -271,6 +271,14 @@ int nos_clock(int which, uint64_t *ns) {
     return ret;
 }
 
+intptr_t nos_mem_reserve(uint32_t bytes) {
+    return (intptr_t)(int32_t)nos_arch_syscall(SYS_MEM_RESERVE, (uintptr_t)(bytes), 0, 0);
+}
+
+int nos_sleep(uint32_t ms) {
+    return (int)nos_arch_syscall(SYS_SLEEP, (uintptr_t)(ms), 0, 0);
+}
+
 int nos_icmp_echo(nos_echo_t *req) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_ICMP_ECHO, (uintptr_t)(req), 0, 0);

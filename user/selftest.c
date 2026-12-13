@@ -2212,6 +2212,51 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
+    /* 50. One block of memory and a millisecond sleep (Phase 34-B). */
+    {
+        const char *tname = "memory reservation and sleep (34)";
+        const char *why = 0;
+        const uint32_t size = 4u * 1024u * 1024u;
+        intptr_t r;
+        if (nos_mem_reserve(0) != -NOS_EINVAL)                          why = "mem_reserve(0) was not refused with EINVAL";
+        else if (nos_mem_reserve(NOS_MEM_RESERVE_MAX + 1) != -NOS_EINVAL) why = "a reservation over the maximum was not refused with EINVAL";
+        if (!why) {
+            r = nos_mem_reserve(size);
+            if (r <= 0) why = "mem_reserve(4 MB) failed";
+            else {
+                volatile uint8_t *m = (volatile uint8_t *)r;
+                if (m[0] != 0 || m[size / 2] != 0 || m[size - 1] != 0) why = "the reserved block is not zeroed";
+                m[0] = 0x5A;
+                m[size - 1] = 0xA5;
+                if (!why && (m[0] != 0x5A || m[size - 1] != 0xA5)) why = "the reserved block does not hold what was written";
+                if (!why && nos_mem_reserve(4096) != -NOS_EEXIST) why = "a second reservation was not refused with EEXIST";
+                if (!why) {
+                    int pid = nos_fork();
+                    if (pid == 0) {
+                        m[0] = 0x11;   /* the child's own copy */
+                        nos_exit(0);
+                    } else if (pid < 0) {
+                        why = "fork with a reserved block failed";
+                    } else {
+                        nos_wait(pid);
+                        if (m[0] != 0x5A) why = "a write by the child reached the parent's block";
+                    }
+                }
+            }
+        }
+        if (!why) {
+            uint64_t a = 0, b = 0;
+            nos_clock(NOS_CLOCK_MONOTONIC, &a);
+            if (nos_sleep(50) != 0) why = "sleep(50) failed";
+            nos_clock(NOS_CLOCK_MONOTONIC, &b);
+            if (!why && b - a < 50000000u) why = "sleep(50) returned before 50 ms";
+            if (!why && b - a > 2000000000u) why = "sleep(50) took over 2 s";
+            if (!why && nos_sleep(0) != 0) why = "sleep(0) failed";
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));

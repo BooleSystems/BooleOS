@@ -30,7 +30,7 @@
    call, to the version that commit will ship in (CLAUDE.md, "Portability
    rules"). */
 #define BOOLEOS_ABI_MAJOR 0
-#define BOOLEOS_ABI_MINOR 32
+#define BOOLEOS_ABI_MINOR 34
 
 /* The policy exec() applies (kernel/elf.c, elf_abi_check()).
    Before 1.0 nothing is promised, but nothing is refused that might run

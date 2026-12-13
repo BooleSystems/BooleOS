@@ -24,7 +24,8 @@ at the time.
 
 ## [Unreleased]
 
-## [Unreleased]
+### Added
+- System calls `SYS_MEM_RESERVE` (50): one block of zeroed memory per program, up to 64 MB, and `SYS_SLEEP` (51): stop the caller for at least N milliseconds. libnos `nos_mem_reserve()` and `nos_sleep()`; syscall ABI 0.34; selftest at 50 tests, `abicheck` calls both.
 
 ### Changed
 - `kernel/version.h` is `0.34.0-nightly`.

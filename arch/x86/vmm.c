@@ -221,6 +221,15 @@ int vmm_cow_break(uint32_t pd_phys, uint32_t virt) {
     return 1;
 }
 
+void vmm_unmap_user_page(uint32_t pd_phys, uint32_t virt) {
+    uint32_t *pte = vmm_get_user_pte(pd_phys, virt);
+    if (!pte || !(*pte & VMM_PRESENT)) return;
+    pmm_free_page(*pte & 0xFFFFF000);
+    *pte = 0;
+    if (read_cr3() == pd_phys) 
+        __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
+}
+
 uint32_t vmm_create_directory(void) {
     uint32_t pd_phys = pmm_alloc_page();
     if (!pd_phys) return 0;
