@@ -24,6 +24,12 @@ at the time.
 
 ## [Unreleased]
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `0.34.0-nightly`.
+- `tools/prev/` holds the v0.33.0 snapshot (kernel and ramfs built from the `v0.33.0` tag's tree), so the "previous release" GRUB entry of the next version is v0.33.0.
+
 ## [0.33.0] - 2026-12-13 - Phase 33: The test suite outside QEMU
 
 The automatic test suite also runs on Bochs, headless, next to QEMU, and the first runs found two real bugs: a spurious interrupt that crashed the kernel and a black screen on a graphics card without VBE. VirtualBox is left for later: it needs hardware virtualization that the test hosts do not have.
