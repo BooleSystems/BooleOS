@@ -53,9 +53,6 @@ BOCHS = os.environ.get("BOCHS", "bochs")
 # its VBE extension (GRUB's framebuffer mode needs VBE).
 BOCHS_BIOS = os.environ.get("BOCHS_BIOS", "/usr/share/seabios/bios.bin")
 BOCHS_VGABIOS = os.environ.get("BOCHS_VGABIOS", "/usr/share/bochs/VGABIOS-lgpl-latest")
-# Emulated instructions per second. With clock sync=realtime the guest's
-# timers follow the host's clock, as on QEMU; ips only sets how Bochs spreads
-# them over the instructions it runs.
 # The VGA without Bochs' VBE extension, so GRUB finds no graphics mode and
 # every entry boots on the VGA text console. With VBE, GRUB sets the
 # kernel's 1024x768x32 framebuffer, which Bochs' RFB display cannot draw
@@ -66,7 +63,18 @@ BOCHS_VGABIOS = os.environ.get("BOCHS_VGABIOS", "/usr/share/bochs/VGABIOS-lgpl-l
 # no-VBE path is itself worth testing (a PC whose VGA has no VBE mode).
 # BOCHS_VGA_EXT=vbe brings VBE back, to look at it by hand.
 BOCHS_VGA_EXT = os.environ.get("BOCHS_VGA_EXT", "none")
+# Emulated instructions per second: how Bochs turns instructions into guest
+# time.
 BOCHS_IPS = int(os.environ.get("BOCHS_IPS", "50000000"))
+# Bochs' clock sync. "slowdown": guest time never runs ahead of the host's
+# clock, and falls behind it when the host cannot emulate fast enough. With
+# "realtime" a loaded host (a CI runner) kept the guest's clock at wall
+# speed while Bochs drew the screen far less often, so GRUB's 3 s countdown
+# ran out before the harness saw the menu (safemode failed on CI, and
+# locally on a loaded host). With "slowdown" the countdown and the screen
+# updates slow down together. Timeouts in the harness are wall time and
+# stay as they are.
+BOCHS_CLOCK_SYNC = os.environ.get("BOCHS_CLOCK_SYNC", "slowdown")
 
 PROMPT = re.compile(rb"<bochs:\d+> ")
 
@@ -217,7 +225,7 @@ class BochsVm(QemuVm):
             "info: action=report",
             "debug: action=ignore",
             "cpu: count=1, ips=%d, reset_on_triple_fault=0" % BOCHS_IPS,
-            "clock: sync=realtime, time0=local",
+            "clock: sync=%s, time0=local" % BOCHS_CLOCK_SYNC,
             "speaker: enabled=0",
             # Same NIC and MAC as QEMU's default, with Bochs' user-mode
             # network (its slirp gives the same 10.0.2.x addresses).
@@ -267,6 +275,22 @@ class BochsVm(QemuVm):
             except (OSError, ValueError):
                 pass
 
+    def _death_tail(self, lines=12):
+        """The last lines of bochs.log and of Bochs' console, for a failure
+        message: on CI the artifacts are not always at hand, the log is."""
+        parts = []
+        try:
+            with open(self.log_path, "rb") as f:
+                log = f.read().decode("latin-1").splitlines()
+            parts.append("bochs.log tail:\n  " + "\n  ".join(log[-lines:]))
+        except OSError:
+            parts.append("no bochs.log")
+        with self._out_lock:
+            out = bytes(self._out).decode("latin-1").splitlines()
+        if out:
+            parts.append("console tail:\n  " + "\n  ".join(out[-lines:]))
+        return "\n" + "\n".join(parts)
+
     def _wait_prompt(self, start, timeout):
         """Offset just past the first debugger prompt after `start`."""
         deadline = time.monotonic() + timeout
@@ -276,8 +300,8 @@ class BochsVm(QemuVm):
             if m:
                 return start + m.end()
             if self.proc.poll() is not None:
-                raise TestFailure("Bochs exited (code %d) before its debugger prompt, see %s"
-                                  % (self.proc.returncode, self.log_path))
+                raise TestFailure("Bochs exited (code %d) before its debugger prompt, see %s%s"
+                                  % (self.proc.returncode, self.log_path, self._death_tail()))
             if time.monotonic() > deadline:
                 raise Timeout("Bochs debugger prompt did not come within %ss" % timeout)
             time.sleep(0.01)

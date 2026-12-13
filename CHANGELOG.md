@@ -40,7 +40,7 @@ The automatic test suite also runs on Bochs, headless, next to QEMU, and the fir
 
 ### Changed
 - `kernel/version.h` is `0.33.0`, phase 33. The program ABI stays 0.32: no system call changed.
-- The harness: a VM whose process is gone or whose QEMU reports a dead state (`query-status`) fails the wait at once instead of timing out; `fat32` and `installer` put their disk on AHCI where the driver has it and on IDE otherwise; `stability` does 100 boots without USB on Bochs; `prev_release` is a SKIP on Bochs while `tools/prev/` holds a release older than 0.33.0, since those kernels have the spurious IRQ 7 crash.
+- The harness: a VM whose process is gone or whose QEMU reports a dead state (`query-status`) fails the wait at once instead of timing out; `fat32` and `installer` put their disk on AHCI where the driver has it and on IDE otherwise; `stability` does 100 boots without USB on Bochs; `prev_release` is a SKIP on Bochs while `tools/prev/` holds a release older than 0.33.0, since those kernels have the spurious IRQ 7 crash. Bochs runs with `clock: sync=slowdown`, so a slow CI runner no longer lets GRUB's countdown run out before the menu is read, and a Bochs that dies at start shows the tail of its log in the failure.
 - The boot message for the IDT now reads `[3] IRQ gates (32-47)`.
 - `tools/prev/` holds the v0.32.0 snapshot (kernel and ramfs built from the `v0.32.0` tree in a clean worktree), so the "previous release" GRUB entry of the next version is v0.32.0.
 

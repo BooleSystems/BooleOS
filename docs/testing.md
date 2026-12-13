@@ -758,7 +758,15 @@ How the Bochs driver does each part:
   `xp` reads physical memory, `c` goes on.
 - **Death:** `reset_on_triple_fault=0` makes a triple fault a Bochs panic
   that ends Bochs (QEMU's `-no-reboot`); the driver checks the process on
-  every wait.
+  every wait. When Bochs dies before its first prompt, the failure message
+  carries the last lines of `bochs.log` and of its console, since CI
+  artifacts are not always at hand.
+- **Clock:** `clock: sync=slowdown` (`BOCHS_CLOCK_SYNC`): guest time never
+  runs ahead of the host's clock and falls behind when the host is slow.
+  With `sync=realtime` a loaded CI runner kept the guest at wall speed while
+  Bochs drew the screen far less often, and GRUB's 3 s countdown ran out
+  before the harness saw the menu. With `slowdown` the countdown and the
+  screen slow down together; a run on a loaded host takes longer but passes.
 
 What Bochs does not have raises `Skip`, and `run.py` reports `SKIP` with the
 reason, never `PASS`: AHCI (Bochs has no SATA controller, so `ahci_disk` and

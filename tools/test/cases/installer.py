@@ -58,7 +58,7 @@ def run(ctx):
             raise TestFailure("a volume was mounted from the blank disk")
         start = vm.cursor
         vm.type_line("run install")
-        m = vm.wait_serial(r"BooleOS is installed\.|install: [^\n]*", 300)
+        m = vm.wait_serial(r"BooleOS is installed\.|install: [^\n]*\n", 300)
         out = vm.serial()[start:]
         if not m.group(0).startswith("BooleOS is installed"):
             raise TestFailure("install failed: %s\n%s" % (m.group(0), out[-1500:]))
@@ -68,7 +68,7 @@ def run(ctx):
         ctx.note("run install on a blank %s disk: done" % ("IDE" if vm.driver == "bochs" else "AHCI"))
 
         vm.type_line("run install --force")
-        out = vm.wait_serial(r"install: [^\n]*|BooleOS is installed", 30).group(0)
+        out = vm.wait_serial(r"install: [^\n]*\n|BooleOS is installed", 30).group(0)
         if "in use" not in out:
             raise TestFailure("a second install over the mounted volume was not refused: %r" % out)
         ctx.note("a second install is refused while the new volume is mounted")
@@ -124,7 +124,7 @@ def run(ctx):
     # The FAT16 template is mounted at boot, so the refusal is the "in use" one.
     with booted_vm(ctx, subdir="refuse", ahci="prefer", disk="fat16") as vm:
         vm.type_line("run install")
-        out = vm.wait_serial(r"install: [^\n]*|BooleOS is installed", 30).group(0)
+        out = vm.wait_serial(r"install: [^\n]*\n|BooleOS is installed", 30).group(0)
         if "in use" not in out:
             raise TestFailure("install on a disk with a mounted FAT16 volume was not refused: %r" % out)
         vm.quit()
@@ -139,7 +139,7 @@ def run(ctx):
     with Vm(ctx.name, subdir="notempty", ahci="prefer", disk_image=junk) as vm:
         boot_to_shell(vm, require_disk=False)
         vm.type_line("run install")
-        out = vm.wait_serial(r"install: [^\n]*|BooleOS is installed", 30).group(0)
+        out = vm.wait_serial(r"install: [^\n]*\n|BooleOS is installed", 30).group(0)
         if "not empty" not in out:
             raise TestFailure("install on a disk with data in sector 0 was not refused: %r" % out)
         vm.quit()
