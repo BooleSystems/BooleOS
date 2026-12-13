@@ -7,12 +7,13 @@
  * unchanged. There is no libc here — this is the whole implementation, C99,
  * using only <stdarg.h>/<stddef.h>/<stdint.h> (compiler headers, not libc).
  *
- * Supported: %d %i %u %x %X %c %s %p %%, the flags '-' '0' '+' ' ', a field
+ * Supported: %d %i %u %x %X %f %c %s %p %%, the flags '-' '0' '+' ' ', a field
  * width (digits or '*'), a precision (".N" or ".*": at least N digits for the
  * integer conversions, at most N characters for %s), and the length modifiers
  * 'h', 'hh' (the value is converted to short / char first, as C specifies)
  * and 'l' (accepted: long is 32 bits here, the same as int).
- * NOT supported: floating point (%f %e %g), 64-bit integers (%lld — an
+ * %f (since 0.34): fixed notation, precision 6 by default and 9 at most.
+ * NOT supported: %e %g, 64-bit integers (%lld — an
  * unsupported conversion is printed literally, e.g. "%lld" -> "%lld"), %n, and
  * positional arguments. Every sink is bounded by the caller's buffer, never by
  * this code, except sprintf() (see its comment).
@@ -104,6 +105,43 @@ static void emit_string(sink_t *s, const spec_t *sp, const char *str) {
 
     if (!sp->left) pad(s, ' ', fill);
     for (int i = 0; i < n; i++) s->put(s, str[i]);
+    if (sp->left) pad(s, ' ', fill);
+}
+
+/* %f: fixed notation, at most 9 decimals. Values of 1.8e19 and above do not
+   fit the 64-bit integer part and print as "inf". */
+static void emit_fixed(sink_t *s, const spec_t *sp, double v) {
+    char out[48];
+    int n = 0;
+    char sign = sp->plus ? '+' : sp->space ? ' ' : 0;
+    int prec = sp->prec < 0 ? 6 : sp->prec > 9 ? 9 : sp->prec;
+    if (__builtin_signbit(v)) { sign = '-'; v = -v; }
+    int finite = v < 1.8e19;   /* false for a NaN too */
+    if (!finite) {
+        const char *word = v != v ? "nan" : "inf";
+        while (word[n]) { out[n] = word[n]; n++; }
+    } else {
+        uint32_t scale = 1;
+        for (int i = 0; i < prec; i++) scale *= 10;
+        uint64_t ip = (uint64_t)v;
+        uint32_t frac = (uint32_t)((v - (double)ip) * scale + 0.5);
+        if (frac >= scale) { frac -= scale; ip++; }
+        char rev[24];
+        int r = 0;
+        do { rev[r++] = (char)('0' + (int)(ip % 10)); ip /= 10; } while (ip);
+        while (r) out[n++] = rev[--r];
+        if (prec) {
+            out[n++] = '.';
+            for (uint32_t d = scale / 10; d; d /= 10) out[n++] = (char)('0' + (int)(frac / d % 10));
+        }
+    }
+    int total = n + (sign ? 1 : 0);
+    int fill = sp->width > total ? sp->width - total : 0;
+    int zero_pad = finite && sp->zero && !sp->left;
+    if (!sp->left && !zero_pad) pad(s, ' ', fill);
+    if (sign) s->put(s, sign);
+    if (zero_pad) pad(s, '0', fill);
+    for (int i = 0; i < n; i++) s->put(s, out[i]);
     if (sp->left) pad(s, ' ', fill);
 }
 
@@ -201,10 +239,13 @@ static void format(sink_t *s, const char *fmt, va_list ap) {
         case 's':
             emit_string(s, &sp, va_arg(ap, const char *));
             break;
+        case 'f': case 'F':
+            emit_fixed(s, &sp, va_arg(ap, double));
+            break;
         case '%':
             s->put(s, '%');
             break;
-        default:                            /* unsupported (floats, %lld, %n, ...): print it literally */
+        default:                            /* unsupported (%e, %g, %lld, %n, ...): print it literally */
             for (const char *p = start; p <= fmt; p++) s->put(s, *p);
             break;
         }

@@ -34,6 +34,7 @@
 #include "clock_ping.h"
 #include "file_seek.h"
 #include "disk_api.h"
+#include "mem_reserve.h"
 #include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */
@@ -163,6 +164,14 @@ int nos_icmp_echo(nos_echo_t *req);
    end of the file, -ESPIPE for a pipe or the keyboard/screen. */
 int nos_seek(int fd, int64_t *offset, int whence);
 
+/* SYS_MEM_RESERVE / SYS_SLEEP (Phase 34-B). nos_mem_reserve() gives the
+   program one block of zeroed memory, at most NOS_MEM_RESERVE_MAX bytes,
+   once: its address, or a negative NOS_E* code (-EINVAL, -EEXIST for a
+   second call, -ENOMEM). nos_sleep() stops the program for at least ms
+   milliseconds (0 only gives up the CPU) and returns 0. */
+intptr_t nos_mem_reserve(uint32_t bytes);
+int      nos_sleep(uint32_t ms);
+
 /* Disk calls (Phase 32-B, the installer; kernel/disk_api.h). Each takes a
    structure whose size field the caller sets. nos_disk_info() says what
    disk there is and whether a volume is mounted. nos_disk_io() reads or
@@ -223,8 +232,8 @@ char *nos_uitoa(uint32_t v, char *buf, unsigned bufsz);
 
 /* ── printf family (user/lib/nosstdio.c, object LIBSTDIO) ─────────
    Minimal, with the standard libc names. Supports %d %i %u %x %X %c %s %p
-   %%, flags '-' '0' '+' ' ', width, precision, and h/hh/l; NO floating
-   point, NO 64-bit (%lld) and NO '#' flag. Link with lib/nosstdio.o only when
+   %% and (since 0.34) %f, flags '-' '0' '+' ' ', width, precision, and
+   h/hh/l; NO %e or %g, NO 64-bit (%lld) and NO '#' flag. Link with lib/nosstdio.o only when
    you use them. printf() writes to fd 1. snprintf() never writes more than
    `size` bytes (including the NUL) and returns the length the full output
    would have had; sprintf() is unbounded, prefer snprintf(). */

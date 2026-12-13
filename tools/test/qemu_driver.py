@@ -869,13 +869,42 @@ def grub_titles(vm, timeout=30):
     # text: the screen can be read in the middle of the drawing (an entry cut
     # at "(previous rel" was seen), so wait for the countdown. It is there
     # until the first key, and this is called before any key.
+    if vm.driver == "bochs":
+        # Bochs reads the CD slowly on a loaded CI runner: the menu has
+        # taken more than 30 s to appear there.
+        return _held_grub_titles(vm, timeout * 3)
     vm.wait_screen(r"BooleOS \(Safe Mode\)[\s\S]*executed automatically in", timeout)
+    return _titles(vm.last_screen)
+
+
+def _titles(screen):
     titles = []
-    for line in vm.last_screen.splitlines():
+    for line in screen.splitlines():
         m = re.match(r"^\s*\*?(BooleOS\b.*?)\s*$", line)
         if m:
             titles.append(m.group(1))
     return titles
+
+
+def _held_grub_titles(vm, timeout):
+    """grub_titles on Bochs, where the countdown cannot be relied on: with
+    clock sync "slowdown", guest time that fell behind (a slow CD read, the
+    debugger stops of a screen read) is caught up at full speed, so GRUB's
+    3 s can pass between two looks at the screen and the default entry boots.
+    So a key is tapped all along while waiting: GRUB takes the first one and
+    stops the countdown. The key is "up", which does nothing on the first
+    entry. The list counts as complete when two reads agree."""
+    deadline = time.monotonic() + timeout
+    last = []
+    with vm.tapping("up"):
+        while True:
+            titles = _titles(vm.screen_text())
+            if titles and titles == last and any("(Safe Mode)" in t for t in titles):
+                return titles
+            last = titles
+            if time.monotonic() > deadline:
+                raise Timeout("GRUB menu did not appear within %ss" % timeout)
+            time.sleep(0.3)
 
 
 def grub_boot(vm, title_regex, timeout=30):

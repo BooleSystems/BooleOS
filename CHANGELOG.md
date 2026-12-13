@@ -22,7 +22,21 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [0.34.0] - 2026-12-13 - Phase 34: The DOOM port
+
+### Added
+- DOOM (docs/doom.md): `run doom`, the doomgeneric engine (GPL-2.0-or-later) with a BooleOS machine layer written on libnos. No game data is included: you bring `doom1.wad` or Freedoom. New case `doom`; `portable_build` also builds the port for x86-64.
+- A C library for programs (MIT): `<stdio.h>` with `FILE`, `<stdlib.h>` with `malloc`, `<string.h>`, `<ctype.h>`, `<errno.h>` and a few more, in `libnosc.a`; `printf` takes `%f` (docs/sdk.md "The C library").
+- System calls `SYS_MEM_RESERVE` (50): one block of zeroed memory per program, up to 64 MB, and `SYS_SLEEP` (51): stop the caller for at least N milliseconds. libnos `nos_mem_reserve()` and `nos_sleep()`; syscall ABI 0.34.
+- Selftest at 51 tests; `abicheck` exercises the new calls and the C library, and its 0.34 build is stored in `tools/compat/0.34/`.
+
+### Changed
+- While a program has the screen, only that program reads the keyboard; before, the shell that started a graphical program with `run` read its keys too.
+- `tools/prev/` holds the v0.33.0 snapshot, so the "previous release" GRUB entry is v0.33.0.
+
+### Fixed
+- A ramfs of more than about 650 KB was corrupted at boot: GRUB loaded it right after the kernel, under the IDT and the page allocator's bitmap, which then overwrote its end. The kernel image now claims the memory up to 4 MB, so modules are loaded above it.
+- Test harness: Bochs could abort at start ("buffer overflow detected" in its sound mixer thread, on hosts with no sound card), so it now gets dummy sound drivers; a screen that does not change no longer times out the driver; the `safemode` and `prev_release` tests on Bochs no longer miss GRUB's menu (Bochs can run its 3 s countdown out between two screen reads, so they stop it with a key, and they allow 90 s for the menu to appear); the `framebuffer` test waits for the crash banner to be drawn before it compares pixels; the `raster` test presses Esc again if `inputmon` dropped the first one while starting; the `installer` test no longer types its next command while the installation is still printing.
 
 ## [0.33.0] - 2026-12-13 - Phase 33: The test suite outside QEMU
 

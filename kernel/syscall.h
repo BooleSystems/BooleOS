@@ -95,6 +95,11 @@
 #define SYS_BOOT_IMAGE    49  /* boot_image(offset, buf, len) — copies bytes of the ramfs image the system
                                   booted with → bytes copied (0 at the end), or -EFAULT, -ENOENT (no
                                   ramfs) (Phase 32) */
+#define SYS_MEM_RESERVE   50  /* mem_reserve(bytes) — one block of zeroed memory for the program
+                                  (kernel/mem_reserve.h) → its address, or -EINVAL (0 or over the
+                                  maximum), -EEXIST (already reserved), -ENOMEM (Phase 34-B) */
+#define SYS_SLEEP         51  /* sleep(ms) — stops the caller for at least ms milliseconds → 0
+                                  (Phase 34-B) */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 

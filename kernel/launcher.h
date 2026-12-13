@@ -22,7 +22,7 @@ void launcher_init(void);        /* hooks the Super tap into the input queue */
 void launcher_service(void);     /* from the idle loop: opens Raster after a tap */
 
 /* 1 if p may take input now: no focus group is open, or p belongs to the
-   newest one. Also notices a group that ended and drops what was typed into
+   newest one; and no other program has the screen (SYS_FB_TAKE). Also notices a group that ended and drops what was typed into
    it. Process context only. */
 int  launcher_may_read(process_t *p);
 

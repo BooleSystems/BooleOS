@@ -79,12 +79,12 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **32-A** | FAT32 driver next to FAT16 (format detected at mount) | ✅ Done | CHANGELOG `[0.32.0]`, `docs/filesystem.md` |
 | **32-B** | Installer: copy the system to a disk and boot from it | ✅ Done | CHANGELOG `[0.32.0]`, `docs/install.md`, `docs/filesystem.md` |
 | **33** | Run the test suite outside QEMU (Bochs, VirtualBox), headless | ✅ Done (Bochs; VirtualBox deferred, see the Phase 33 section) | CHANGELOG `[0.33.0]`, `docs/testing.md`, `docs/arch.md` |
-| **34** | DOOM engine port | 🔜 Planned | below |
-| **34-A0** | Minimal C library in libnos for the engine: stdio on files, string/ctype/stdlib, `malloc`, a sleep | 🔜 Planned | below |
-| **34-A** | Portability layer (`i_video`/`i_system`/`i_input`) | 🔜 Planned | below |
-| **34-B** | Single-block memory reservation syscall integration for the engine's allocator | 🔜 Planned | below |
-| **34-C** | Full engine build/link, first menu screen | 🔜 Planned | below |
-| **34-D** | Playable without crashing (no audio) | 🔜 Planned | below |
+| **34** | DOOM engine port | ✅ Done | CHANGELOG `[0.34.0]`, `docs/doom.md`, `docs/sdk.md` |
+| **34-A0** | Minimal C library in libnos for the engine: stdio on files, string/ctype/stdlib, `malloc`, a sleep | ✅ Done | CHANGELOG `[0.34.0]`, `docs/doom.md`, `docs/sdk.md` |
+| **34-A** | Portability layer (`i_video`/`i_system`/`i_input`) | ✅ Done | CHANGELOG `[0.34.0]`, `docs/doom.md`, `docs/sdk.md` |
+| **34-B** | Single-block memory reservation syscall integration for the engine's allocator | ✅ Done | CHANGELOG `[0.34.0]`, `docs/doom.md`, `docs/sdk.md` |
+| **34-C** | Full engine build/link, first menu screen | ✅ Done | CHANGELOG `[0.34.0]`, `docs/doom.md`, `docs/sdk.md` |
+| **34-D** | Playable without crashing (no audio) | ✅ Done | CHANGELOG `[0.34.0]`, `docs/doom.md`, `docs/sdk.md` |
 | **35** | Full ABI review, freeze and release candidate (v1.0.0 milestone) | 🔜 Planned | below |
 | **35-A** | Review every system call and structure before the freeze, and fix what it finds | 🔜 Planned | below |
 | **35-B** | Fix what the DOOM port showed is missing or wrong in the ABI | 🔜 Planned | below |
@@ -268,6 +268,7 @@ Done in 0.33.0 with Bochs. VirtualBox was not done: it needs VT-x or AMD-V, whic
 - 34-C: build/link of the full engine running on BooleOS, first menu screen appearing
 - 34-D: actually playing without crashing (functional level, no audio)
 - **DOOM is also the model of a portable program.** Its code touches the machine only through `i_video`/`i_system`/`i_input`, and those are written against libnos and Cathode alone (no assembly, no x86 assumption), so the same port builds for x86-64 in `portable_build` and later runs on every architecture BooleOS supports without changes. Third-party software ported later follows the same pattern ([compatibility.md](docs/compatibility.md)).
+- **Result (0.34.0):** `run doom` plays under QEMU with Freedoom: title, new game, walking and quitting (case `doom`, which plays only when `DOOM_WAD` points at a WAD). The C library and the two calls landed as planned. Left for Phase 35: `rename` as a system call, a shell `run` that waits, and faster seeking in large files (a 28 MB WAD takes about a minute to start). A test on real hardware by the owner is still to come.
 
 ### Phase 35 — Full ABI review, freeze and release candidate (v1.0.0 milestone)
 

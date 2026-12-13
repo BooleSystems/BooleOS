@@ -9,7 +9,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.33.0 - Phase 33: The test suite outside QEMU
+ BooleOS v0.34.0 - Phase 34: The DOOM port
 ```
 
 ## Overview
@@ -58,8 +58,9 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [ROADMAP.md](ROADMAP.md
 | **31** | General polish: floating point for programs (x87, and SSE where the CPU has it, saved per process); a program starts with zeroed registers and EFLAGS 0x202 and gets `argc`, `argv` and an empty `envp`; `SYS_SEEK` and `nos_seek()`; the shell commands `rm`, `rmdir`, `cp` and `mv`, several commands on one line with `;`, and error messages in one plain sentence; the boot time on serial; a PS/2 mouse driver next to the USB one; `exec()` no longer loses the pid of a program that exits at once; selftest at 48 tests, new cases `shell_files` and `ps2_mouse` ([docs/sdk.md](docs/sdk.md), [docs/shell.md](docs/shell.md), [docs/input.md](docs/input.md), [docs/scheduler.md](docs/scheduler.md)) | ✅ Done |
 | **32** | FAT32 and an installer: the FAT driver mounts FAT16 and FAT32 (picked from the cluster count), with the root as a cluster chain, FSInfo and only the changed FAT sectors written; the volume is found at sector 0 or in the first FAT partition of an MBR; `run install` writes GRUB's `boot.img` and `core.img`, one FAT32 partition the kernel formats itself, the kernel, the ramfs and the GRUB menu, so the disk boots alone, and refuses a disk in use or with data; system calls 46 to 49 for disk information, raw I/O, formatting and the boot payload; selftest at 49 tests, new cases `fat32` and `installer` ([docs/filesystem.md](docs/filesystem.md), [docs/install.md](docs/install.md)) | ✅ Done |
 | **33** | The test suite outside QEMU: a Bochs driver for the harness (`make test-bochs`, `--driver bochs`, a CI job on every branch, `make test-stable DRIVER=bochs` on `stable`) that reads the screen from the RFB display, types through it and reports what Bochs lacks as SKIP; case `driver_check` proves on each driver that a failure is seen as one; Bochs found two bugs, both fixed with a case: a spurious IRQ 7 or 15 crashed the kernel (case `spurious_irq`), and a VGA without VBE gave a black screen; VirtualBox waits for a host with hardware virtualization ([docs/testing.md](docs/testing.md), [docs/arch.md](docs/arch.md)) | ✅ Done |
+| **34** | DOOM runs: the doomgeneric engine with a machine layer on libnos (`run doom`, you bring the WAD; no sound); a C library for programs (`FILE`, `malloc`, strings, `%f`); system calls 50 and 51 to reserve memory and to sleep; while a program has the screen it alone reads the keyboard; a ramfs over about 650 KB is no longer corrupted at boot; selftest at 51 tests, new case `doom` ([docs/doom.md](docs/doom.md), [docs/sdk.md](docs/sdk.md), [docs/memory.md](docs/memory.md)) | ✅ Done |
 
-For planned Phases 34–35, see **[ROADMAP.md](ROADMAP.md)**.
+For the planned Phase 35, see **[ROADMAP.md](ROADMAP.md)**.
 
 ## Documentation
 
@@ -86,6 +87,7 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/shell.md](docs/shell.md) — interactive shell and commands
 - [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [docs/quickstart.md](docs/quickstart.md) — just run a release in QEMU, without compiling anything
+- [docs/doom.md](docs/doom.md) — the DOOM port: putting a WAD on the disk, keys, how it is built
 - [docs/sdk.md](docs/sdk.md) — Anode, the SDK: writing your own BooleOS program (template, build, run without rebuilding the ISO, libnos and printf)
 - [docs/setup.md](docs/setup.md) — building from source (developers): toolchain, Docker, make targets, debugging
 
@@ -196,6 +198,7 @@ tools/
   font/, gen_font.py  the 5x8 font as text, and the script that turns it into kernel/drivers/font_data.c
   test_elf_load.c     host-side test of kernel/elf.c (make test-elf) — see docs/testing.md
   test_input_queue.c  host-side test of kernel/input.c (make test-input) — see docs/testing.md
+user/doom/            DOOM: the doomgeneric engine and the BooleOS machine layer — see docs/doom.md
 sdk/                  SDK for writing programs from outside the kernel tree: hello.c template + Makefile — see docs/sdk.md
 build/                Build artifacts (git-ignored) — includes disk.img (persists across builds)
 docs/                 Per-system technical documentation (see "Documentation" above)

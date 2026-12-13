@@ -108,6 +108,7 @@ INPUTMON_ELF = $(BUILD)/user/inputmon.elf
 RASTER_ELF = $(BUILD)/user/raster.elf
 BIGMEM_ELF   = $(BUILD)/user/bigmem.elf
 INSTALL_ELF  = $(BUILD)/user/install.elf
+DOOM_ELF     = $(BUILD)/user/doom.elf
 RAMFS_IMG    = $(BUILD)/ramfs.img
 DISK_IMG     = $(BUILD)/disk.img
 GRUB_CFG_IN  = $(ROOT)/tools/grub.cfg.in
@@ -196,13 +197,13 @@ $(KERNEL_ELF): $(ALL_OBJS)
 # prerequisite (after the |) on purpose: it always runs first, but being phony it
 # does not make the .elf files look "changed" — what triggers a ramfs/ISO rebuild
 # is still an .elf that user/ actually rewrote.
-USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF)
+USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(DOOM_ELF)
 $(USER_ELFS): | user
 	@true
 
-$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(KERNEL_ELF) $(INSTALL_BOOT_IMG) $(INSTALL_CORE_IMG) $(INSTALL_GRUB_CFG) $(ROOT)/user/raster.apps
+$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(DOOM_ELF) $(KERNEL_ELF) $(INSTALL_BOOT_IMG) $(INSTALL_CORE_IMG) $(INSTALL_GRUB_CFG) $(ROOT)/user/raster.apps
 	@echo "  RAMFS $@"
-	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps install=$(INSTALL_ELF) install-kernel=$(KERNEL_ELF) install-boot.img=$(INSTALL_BOOT_IMG) install-core.img=$(INSTALL_CORE_IMG) install-grub.cfg=$(INSTALL_GRUB_CFG)
+	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps install=$(INSTALL_ELF) doom=$(DOOM_ELF) install-kernel=$(KERNEL_ELF) install-boot.img=$(INSTALL_BOOT_IMG) install-core.img=$(INSTALL_CORE_IMG) install-grub.cfg=$(INSTALL_GRUB_CFG)
 
 $(INSTALL_BOOT_IMG):
 	@echo "  GRUB $@"

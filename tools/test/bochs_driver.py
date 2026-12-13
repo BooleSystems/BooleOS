@@ -33,6 +33,7 @@ bound to a console (QMP), frame injection and capture (QEMU's dgram netdev and
 filter-dump), the gdb stub (a separate Bochs build), QMP itself, screendump.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -72,7 +73,8 @@ BOCHS_IPS = int(os.environ.get("BOCHS_IPS", "50000000"))
 # speed while Bochs drew the screen far less often, so GRUB's 3 s countdown
 # ran out before the harness saw the menu (safemode failed on CI, and
 # locally on a loaded host). With "slowdown" the countdown and the screen
-# updates slow down together. Timeouts in the harness are wall time and
+# updates slow down together, but time already lost is still caught up, so
+# the harness also stops the countdown (qemu_driver._held_grub_titles). Timeouts in the harness are wall time and
 # stay as they are.
 BOCHS_CLOCK_SYNC = os.environ.get("BOCHS_CLOCK_SYNC", "slowdown")
 
@@ -184,6 +186,7 @@ class BochsVm(QemuVm):
         self._out = bytearray()          # Bochs' stdout: the debugger's console
         self._out_lock = threading.Lock()
         self._rfb = None
+        self._send_lock = threading.Lock()
         self._running = False            # True between `c` and the next prompt
         self._resumed_at = 0             # console offset of the last `c`
 
@@ -227,6 +230,10 @@ class BochsVm(QemuVm):
             "cpu: count=1, ips=%d, reset_on_triple_fault=0" % BOCHS_IPS,
             "clock: sync=%s, time0=local" % BOCHS_CLOCK_SYNC,
             "speaker: enabled=0",
+            # Without this Bochs 2.7 starts its ALSA mixer thread even with
+            # the speaker off, and on a host with no sound card that thread
+            # can abort Bochs with "buffer overflow detected".
+            "sound: waveoutdrv=dummy, waveindrv=dummy, midioutdrv=dummy",
             # Same NIC and MAC as QEMU's default, with Bochs' user-mode
             # network (its slirp gives the same 10.0.2.x addresses).
             "e1000: enabled=1, mac=52:54:00:12:34:56, ethmod=slirp",
@@ -428,17 +435,21 @@ class BochsVm(QemuVm):
 
     def _rfb_screen(self, timeout=10):
         """A fresh copy of the RFB display: asks for a full update and waits
-        until an update that started after the ask has arrived."""
+        until an update that started after the ask has arrived. Bochs sends
+        updates only when the screen changes: if none comes in time, what
+        was received so far is the screen."""
         with self._fb_cond:
             seen = self._fb_updates
-        self._rfb.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, self._fb_w, self._fb_h))
+        self._rfb_send(struct.pack(">BBHHHH", 3, 0, 0, 0, self._fb_w, self._fb_h))
+        if self._fb_updates:        # there is a picture: do not wait long
+            timeout = min(timeout, 2)
         deadline = time.monotonic() + timeout
         with self._fb_cond:
             while self._fb_updates < seen + 2:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     self._alive_check()
-                    if self._fb_updates > seen:
+                    if self._fb_updates > 0:
                         break
                     raise Timeout("Bochs RFB: no display update within %ss" % timeout)
                 self._fb_cond.wait(min(left, POLL))
@@ -634,8 +645,37 @@ class BochsVm(QemuVm):
 
     # ── keyboard ────────────────────────────────────────────────
 
+    def _rfb_send(self, data):
+        with self._send_lock:       # tapping() sends from its own thread
+            self._rfb.sendall(data)
+
     def _key(self, keysym, down):
-        self._rfb.sendall(struct.pack(">BBHI", 4, 1 if down else 0, 0, keysym))
+        self._rfb_send(struct.pack(">BBHI", 4, 1 if down else 0, 0, keysym))
+
+    @contextlib.contextmanager
+    def tapping(self, key, every=0.25):
+        """Taps `key` in the background while the block runs, whatever the
+        block is doing (a screen read can wait seconds for an update)."""
+        stop = threading.Event()
+
+        def run():
+            sym = _KEYSYMS[key]
+            while not stop.is_set():
+                try:
+                    self._key(sym, True)
+                    self._key(sym, False)
+                except (OSError, AttributeError):
+                    return          # Bochs is gone; the block will say so
+                stop.wait(every)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            t.join()
+            time.sleep(0.1)         # the last tap reaches the guest
 
     def press(self, *keys, hold_ms=20, device=None):
         if device is not None:

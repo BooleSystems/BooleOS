@@ -29,6 +29,7 @@ CC     = i686-elf-gcc
 # i686, so float math is x87; ask for SSE with -msse2 -mfpmath=sse.
 CFLAGS = -m32 -std=c99 -ffreestanding -fno-stack-protector -fno-builtin \
          -nostdlib -O2 -Wall -Wextra -I$(USER)/lib -I$(ROOT)/kernel \
+         -I$(USER)/lib/include \
          -I$(USER)/lib/arch/$(ARCH)
 
 LINK   = $(USER)/link.ld
@@ -36,6 +37,12 @@ LINK   = $(USER)/link.ld
 # family (linked here because the samples use it — drop it if you don't).
 LIBNOS   = $(BUILD)/lib/booleos.o
 LIBSTDIO = $(BUILD)/lib/nosstdio.o
+
+# The C library (<stdio.h>, <stdlib.h>, <string.h>, docs/sdk.md): an
+# archive, so a program carries only what it uses.
+LIBC      = $(BUILD)/lib/libnosc.a
+LIBC_OBJS = $(addprefix $(BUILD)/lib/,nosstring.o nosalloc.o nosstdlib.o nosfile.o)
+AR        = i686-elf-ar
 
 SRCS  = $(wildcard *.c)
 ELFS  = $(patsubst %.c,$(BUILD)/%.elf,$(SRCS))
@@ -51,9 +58,17 @@ $(LIBSTDIO): $(USER)/lib/nosstdio.c $(USER)/lib/booleos.h
 	@mkdir -p $(BUILD)/lib
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/%.elf: %.c $(LINK) $(LIBNOS) $(LIBSTDIO)
+$(BUILD)/lib/nos%.o: $(USER)/lib/nos%.c $(USER)/lib/booleos.h
+	@mkdir -p $(BUILD)/lib
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(LIBC): $(LIBC_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $(LIBC_OBJS)
+
+$(BUILD)/%.elf: %.c $(LINK) $(LIBNOS) $(LIBSTDIO) $(LIBC)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T $(LINK) -o $@ $< $(LIBNOS) $(LIBSTDIO) -lgcc
+	$(CC) $(CFLAGS) -T $(LINK) -o $@ $< $(LIBC) $(LIBNOS) $(LIBSTDIO) -lgcc
 
 # `make hello.elf` as a shortcut for `make build/hello.elf`
 %.elf: $(BUILD)/%.elf

@@ -24,7 +24,7 @@ import re
 import tempfile
 import time
 
-from qemu_driver import booted_vm, TestFailure, POLL
+from qemu_driver import booted_vm, TestFailure, POLL, Timeout
 
 ORDER = 9
 COST = 25   # seconds on CI, for run.py --shard
@@ -134,8 +134,14 @@ def run(ctx):
         vm.wait_serial(r"inputmon: printing input events", 10)
         scr.wait("the console to come back", lambda: not scr.raster_up())
         vm.wait_screen(r"inputmon: printing input events", 10)
+        # inputmon prints its banner and then drops what is queued, on its
+        # first read: on a loaded host the Esc can fall between the two.
         vm.press("esc")
-        vm.wait_serial(r"inputmon: done", 10)
+        try:
+            vm.wait_serial(r"inputmon: done", 3)
+        except Timeout:
+            vm.press("esc")
+            vm.wait_serial(r"inputmon: done", 10)
         vm.wait_serial(r"raster: press a key to go back", 10)
         vm.press("spc")
         scr.wait_selected(1)

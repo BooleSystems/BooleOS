@@ -23,6 +23,7 @@ CFLAGS = -m32 \
           -Wextra \
           -I../kernel \
           -Ilib/arch/$(ARCH) \
+          -Ilib/include \
           -MMD -MP
 
 LIBNOS = $(BUILD)/lib/booleos.o
@@ -39,9 +40,16 @@ LIBMSG = $(BUILD)/lib/messages.o
 # printf family: linked only into the programs that use it (selftest, the SDK samples)
 LIBSTDIO = $(BUILD)/lib/nosstdio.o
 
+# The C library (Phase 34-A0, docs/sdk.md): <string.h>, <stdlib.h>,
+# <stdio.h> and the rest under lib/include. An archive, so a program carries
+# only the objects it uses.
+LIBC = $(BUILD)/lib/libnosc.a
+LIBC_OBJS = $(addprefix $(BUILD)/lib/,nosstring.o nosalloc.o nosstdlib.o nosfile.o)
+AR = i686-elf-ar
+
 .PHONY: all clean
 
-all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(BUILD)/install.elf $(LIBSTDIO)
+all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(BUILD)/install.elf $(BUILD)/doom.elf $(LIBSTDIO) $(LIBC)
 
 $(LIBNOS): lib/booleos.c lib/booleos.h lib/arch/$(ARCH)/nos_arch.h ../kernel/abi_note.h
 	@mkdir -p $(BUILD)/lib
@@ -50,6 +58,31 @@ $(LIBNOS): lib/booleos.c lib/booleos.h lib/arch/$(ARCH)/nos_arch.h ../kernel/abi
 $(LIBSTDIO): lib/nosstdio.c lib/booleos.h
 	@mkdir -p $(BUILD)/lib
 	$(CC) $(CFLAGS) -c -o $@ lib/nosstdio.c
+
+$(BUILD)/lib/nos%.o: lib/nos%.c lib/booleos.h
+	@mkdir -p $(BUILD)/lib
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(LIBC): $(LIBC_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $(LIBC_OBJS)
+
+# DOOM (Phase 34, user/doom/README.md): the doomgeneric engine, built as it
+# comes (third-party code: its warnings are not this project's), and the
+# BooleOS machine layer, built like every other program.
+DOOM_SRCS = $(wildcard doom/engine/*.c)
+DOOM_OBJS = $(patsubst doom/engine/%.c,$(BUILD)/doom/%.o,$(DOOM_SRCS))
+
+$(BUILD)/doom/%.o: doom/engine/%.c lib/booleos.h
+	@mkdir -p $(BUILD)/doom
+	$(CC) $(filter-out -std=c99 -Wall -Wextra,$(CFLAGS)) -std=gnu99 -w -Ilib -c -o $@ $<
+
+$(BUILD)/doom/dg_booleos.o: doom/dg_booleos.c lib/booleos.h
+	@mkdir -p $(BUILD)/doom
+	$(CC) $(CFLAGS) -Ilib -Idoom/engine -c -o $@ $<
+
+$(BUILD)/doom.elf: $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
+	$(CC) $(CFLAGS) -T link.ld -o $@ $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 $(LIBMSG): lib/messages.c lib/messages.h
 	@mkdir -p $(BUILD)/lib
@@ -92,9 +125,9 @@ $(BUILD)/bigmem.elf: bigmem.c link.ld $(LIBNOS)
 
 # abicheck (Phase 29): not in the ramfs; the compat case puts it on the test
 # disk, and each release keeps its copy in tools/compat/<X.Y>/.
-$(BUILD)/abicheck.elf: abicheck.c link.ld ../kernel/abi_note.h $(LIBNOS)
+$(BUILD)/abicheck.elf: abicheck.c link.ld ../kernel/abi_note.h $(LIBNOS) $(LIBSTDIO) $(LIBC)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ abicheck.c $(LIBNOS) $(LDLIBS)
+	$(CC) $(CFLAGS) -T link.ld -o $@ abicheck.c $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 # install (Phase 32-B): the installer, run from the install media.
 $(BUILD)/install.elf: install.c link.ld ../kernel/disk_api.h $(LIBNOS) $(LIBSTDIO)
@@ -119,9 +152,9 @@ $(BUILD)/bigprog.elf: bigprog.c link.ld $(BUILD)/bigprog_data.o $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ bigprog.c $(BUILD)/bigprog_data.o $(LIBNOS) $(LDLIBS)
 
-$(BUILD)/selftest.elf: selftest.c link.ld $(LIBNOS) $(LIBSTDIO)
+$(BUILD)/selftest.elf: selftest.c selftest_libc.c link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -T link.ld -o $@ selftest.c $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
+	$(CC) $(CFLAGS) -T link.ld -o $@ selftest.c selftest_libc.c $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 $(BUILD)/cat.elf: cat.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
@@ -133,4 +166,4 @@ clean:
 # Header dependencies (0.32): -MMD in CFLAGS writes a .d file next to each
 # object or program with the headers it included, so a changed header
 # (kernel/abi_note.h, say) rebuilds what uses it.
--include $(wildcard $(BUILD)/*.d $(BUILD)/lib/*.d)
+-include $(wildcard $(BUILD)/*.d $(BUILD)/lib/*.d $(BUILD)/doom/*.d)

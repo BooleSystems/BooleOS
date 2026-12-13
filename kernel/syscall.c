@@ -6,6 +6,7 @@
 #include "clock_ping.h"
 #include "file_seek.h"
 #include "disk_api.h"
+#include "mem_reserve.h"
 #include "fs/volume.h"
 #include "fs/fat_format.h"
 #include "drivers/cathode.h"
@@ -1387,6 +1388,52 @@ static uint32_t sys_icmp_echo(uint32_t ureq) {
     return copy_to_user(cur, ureq, &req, sizeof req) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
 }
 
+/* SYS_MEM_RESERVE (Phase 34-B). The block sits at a fixed address far above
+   the program image and its stack (both below 32 MB), so its first page
+   being mapped also tells whether this program has its block already. A
+   margin of physical memory stays free so fork() and exec() keep working. */
+#define MEM_RESERVE_BASE        0x10000000u
+#define MEM_RESERVE_KEEP_PAGES  1024u   /* 4 MB */
+
+static uint32_t sys_mem_reserve(uint32_t bytes) {
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (bytes == 0 || bytes > NOS_MEM_RESERVE_MAX) return NOS_ERR(NOS_EINVAL);
+    if (vmm_get_user_phys_from_dir(cur->cr3, MEM_RESERVE_BASE)) return NOS_ERR(NOS_EEXIST);
+
+    uint32_t pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    uint32_t tables = pages / 1024 + 1;
+    if (pages + tables + MEM_RESERVE_KEEP_PAGES > pmm_free_pages()) return NOS_ERR(NOS_ENOMEM);
+
+    for (uint32_t i = 0; i < pages; i++) {
+        uint32_t phys = pmm_alloc_page();
+        if (phys) {
+            uint32_t *p = (uint32_t *)phys_to_virt(phys);
+            for (uint32_t w = 0; w < PAGE_SIZE / 4; w++) p[w] = 0;
+            if (vmm_map_user_page(cur->cr3, MEM_RESERVE_BASE + i * PAGE_SIZE, phys) == 0)
+                continue;
+            pmm_free_page(phys);
+        }
+        while (i > 0)
+            vmm_unmap_user_page(cur->cr3, MEM_RESERVE_BASE + --i * PAGE_SIZE);
+        return NOS_ERR(NOS_ENOMEM);
+    }
+    return MEM_RESERVE_BASE;
+}
+
+/* SYS_SLEEP (Phase 34-B): at least ms milliseconds. The timer counts whole
+   ticks and the current one is already running, hence the extra tick. */
+static uint32_t sys_sleep(uint32_t ms) {
+    uint32_t hz = timer_freq();
+    if (hz == 0) return NOS_ERR(NOS_ENODEV);
+    if (ms == 0) {
+        scheduler_yield();
+        return 0;
+    }
+    scheduler_sleep_current(ms / 1000u * hz + (ms % 1000u * hz + 999u) / 1000u + 1u);
+    return 0;
+}
+
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     switch (num) {
         case SYS_WRITE:   return sys_write(arg1, (const char *)(uintptr_t)arg2, arg3);
@@ -1449,6 +1496,8 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_DISK_IO:      return sys_disk_io(arg1);
         case SYS_DISK_FORMAT:  return sys_disk_format(arg1);
         case SYS_BOOT_IMAGE:   return sys_boot_image(arg1, arg2, arg3);
+        case SYS_MEM_RESERVE:  return sys_mem_reserve(arg1);
+        case SYS_SLEEP:        return sys_sleep(arg1);
         default:
             /* Serial only: a program must not be able to write to the
                screen through a bad call (docs/compatibility.md, R5). */

@@ -101,6 +101,10 @@ void vmm_switch_directory(uint32_t cr3);
 // was mapped). The caller still owns `phys` on failure and must free it.
 int vmm_map_user_page(uint32_t pd_phys, uint32_t virt, uint32_t phys);
 
+// Unmaps a user page and frees its frame (one reference of it). Does nothing
+// if virt is not mapped as user memory.
+void vmm_unmap_user_page(uint32_t pd_phys, uint32_t virt);
+
 // Same as vmm_map_user_page(), with the PTE's low flag bits given explicitly
 // (VMM_PRESENT and VMM_USER are always added). fork() uses it to map a shared
 // page read-only + VMM_COW into the child.

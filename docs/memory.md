@@ -34,6 +34,14 @@ between processes.
   512 MB. Going past that needs a temporary-mapping mechanism (map a frame on
   demand), which is not worth it on 32-bit while the 64-bit port is planned.
 
+## The program's memory block
+
+A program that needs more than its static data asks once for a block with `SYS_MEM_RESERVE` (docs/syscalls.md, `kernel/mem_reserve.h`), and divides it itself. The block starts at `0x10000000` in the program's address space, far above the image and the stack, and is at most 64 MB. Every page is taken and zeroed at the call, so a program that got the block cannot run out of memory later while touching it; the kernel keeps 4 MB of physical memory free. It is freed with the rest of the address space when the program ends, and `fork()` shares it copy-on-write. There is no call to grow or free it: one reservation is what a `malloc()` needs, and it keeps the kernel free of a region list.
+
+## Where GRUB puts the ramfs
+
+The image claims the memory from 1 MB to 4 MB (an empty section at the end of `arch/x86/boot/linker.ld`), so GRUB loads the ramfs module and the Multiboot2 information above 4 MB. Until 0.34 they were loaded right after the kernel, below the IDT at 2 MB; a ramfs that grew past it was overwritten during boot.
+
 ## Physical memory (PMM)
 
 - Bitmap of 4 KB frames at `0x202000` (16 KB, enough for 512 MB) and a
