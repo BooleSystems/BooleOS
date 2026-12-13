@@ -200,7 +200,7 @@ class QemuVm:
 
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
                  disk_files=(), mem="256M", gdb=False, disk="fat16", cdrom=True,
-                 disk_image=None, iso=None, framebuffer=False):
+                 disk_image=None, iso=None, framebuffer=False, hold_menu=False):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -238,6 +238,8 @@ class QemuVm:
         (QEMU's -boot c and no -cdrom), as an installed machine does.
         iso: another ISO than the one under test (Phase 33: driver_check
         boots its own tiny kernel to check the driver itself)."""
+        # hold_menu is for Bochs (bochs_driver._held_iso); QEMU's GRUB menu
+        # countdown is reliable and the ISO is booted as it is.
         self.iso = iso or ISO
         self.case = case
         self.usb = usb
@@ -887,24 +889,19 @@ def _titles(screen):
 
 
 def _held_grub_titles(vm, timeout):
-    """grub_titles on Bochs, where the countdown cannot be relied on: with
-    clock sync "slowdown", guest time that fell behind (a slow CD read, the
-    debugger stops of a screen read) is caught up at full speed, so GRUB's
-    3 s can pass between two looks at the screen and the default entry boots.
-    So a key is tapped all along while waiting: GRUB takes the first one and
-    stops the countdown. The key is "up", which does nothing on the first
-    entry. The list counts as complete when two reads agree."""
+    """grub_titles on Bochs, whose VM was made with hold_menu=True: the menu
+    waits for a key and shows no countdown, so the list counts as complete
+    when two reads of the screen agree."""
     deadline = time.monotonic() + timeout
     last = []
-    with vm.tapping("up"):
-        while True:
-            titles = _titles(vm.screen_text())
-            if titles and titles == last and any("(Safe Mode)" in t for t in titles):
-                return titles
-            last = titles
-            if time.monotonic() > deadline:
-                raise Timeout("GRUB menu did not appear within %ss" % timeout)
-            time.sleep(0.3)
+    while True:
+        titles = _titles(vm.screen_text())
+        if titles and titles == last and any("(Safe Mode)" in t for t in titles):
+            return titles
+        last = titles
+        if time.monotonic() > deadline:
+            raise Timeout("GRUB menu did not appear within %ss" % timeout)
+        time.sleep(0.3)
 
 
 def grub_boot(vm, title_regex, timeout=30):

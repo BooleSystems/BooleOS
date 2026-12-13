@@ -105,7 +105,7 @@ def _one_boot(vm):
 
 
 def run(ctx):
-    with Vm(ctx.name, subdir="ide") as vm:
+    with Vm(ctx.name, subdir="ide", hold_menu=True) as vm:
         _one_boot(vm)
     # The same walk on a machine whose only disk is an AHCI one (Phase 25):
     # Safe Mode runs before paging, so the driver has to work on the

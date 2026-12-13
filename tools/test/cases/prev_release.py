@@ -45,7 +45,7 @@ def run(ctx):
     if qemu_driver.DRIVER == "bochs" and version_tuple(prev) < SPURIOUS_IRQ_FIX:
         raise Skip("the previous release v%s predates the spurious IRQ 7 fix of 0.33.0 "
                    "and can crash on Bochs" % prev)
-    with Vm(ctx.name) as vm:
+    with Vm(ctx.name, hold_menu=True) as vm:
         vm.wait_screen(r"\(previous release\)", 30)
         if ("BooleOS v%s (previous release)" % prev) not in vm.last_screen:
             raise TestFailure("GRUB entry does not name v%s" % prev)
