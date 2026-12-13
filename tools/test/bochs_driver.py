@@ -33,6 +33,7 @@ bound to a console (QMP), frame injection and capture (QEMU's dgram netdev and
 filter-dump), the gdb stub (a separate Bochs build), QMP itself, screendump.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -185,6 +186,7 @@ class BochsVm(QemuVm):
         self._out = bytearray()          # Bochs' stdout: the debugger's console
         self._out_lock = threading.Lock()
         self._rfb = None
+        self._send_lock = threading.Lock()
         self._running = False            # True between `c` and the next prompt
         self._resumed_at = 0             # console offset of the last `c`
 
@@ -438,7 +440,9 @@ class BochsVm(QemuVm):
         was received so far is the screen."""
         with self._fb_cond:
             seen = self._fb_updates
-        self._rfb.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, self._fb_w, self._fb_h))
+        self._rfb_send(struct.pack(">BBHHHH", 3, 0, 0, 0, self._fb_w, self._fb_h))
+        if self._fb_updates:        # there is a picture: do not wait long
+            timeout = min(timeout, 2)
         deadline = time.monotonic() + timeout
         with self._fb_cond:
             while self._fb_updates < seen + 2:
@@ -641,8 +645,37 @@ class BochsVm(QemuVm):
 
     # ── keyboard ────────────────────────────────────────────────
 
+    def _rfb_send(self, data):
+        with self._send_lock:       # tapping() sends from its own thread
+            self._rfb.sendall(data)
+
     def _key(self, keysym, down):
-        self._rfb.sendall(struct.pack(">BBHI", 4, 1 if down else 0, 0, keysym))
+        self._rfb_send(struct.pack(">BBHI", 4, 1 if down else 0, 0, keysym))
+
+    @contextlib.contextmanager
+    def tapping(self, key, every=0.25):
+        """Taps `key` in the background while the block runs, whatever the
+        block is doing (a screen read can wait seconds for an update)."""
+        stop = threading.Event()
+
+        def run():
+            sym = _KEYSYMS[key]
+            while not stop.is_set():
+                try:
+                    self._key(sym, True)
+                    self._key(sym, False)
+                except (OSError, AttributeError):
+                    return          # Bochs is gone; the block will say so
+                stop.wait(every)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            t.join()
+            time.sleep(0.1)         # the last tap reaches the guest
 
     def press(self, *keys, hold_ms=20, device=None):
         if device is not None:

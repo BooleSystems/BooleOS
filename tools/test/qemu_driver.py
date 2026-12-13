@@ -891,21 +891,20 @@ def _held_grub_titles(vm, timeout):
     clock sync "slowdown", guest time that fell behind (a slow CD read, the
     debugger stops of a screen read) is caught up at full speed, so GRUB's
     3 s can pass between two looks at the screen and the default entry boots.
-    So keys are sent while waiting: GRUB takes the first one from the BIOS
-    buffer and stops the countdown. The key is "up", which does nothing on
-    the first entry. The list counts as complete when two reads agree."""
+    So a key is tapped all along while waiting: GRUB takes the first one and
+    stops the countdown. The key is "up", which does nothing on the first
+    entry. The list counts as complete when two reads agree."""
     deadline = time.monotonic() + timeout
     last = []
-    while True:
-        titles = _titles(vm.screen_text())
-        if titles and titles == last and any("(Safe Mode)" in t for t in titles):
-            return titles
-        if not titles or not last:
-            vm.press("up")
-        last = titles
-        if time.monotonic() > deadline:
-            raise Timeout("GRUB menu did not appear within %ss" % timeout)
-        time.sleep(0.3)
+    with vm.tapping("up"):
+        while True:
+            titles = _titles(vm.screen_text())
+            if titles and titles == last and any("(Safe Mode)" in t for t in titles):
+                return titles
+            last = titles
+            if time.monotonic() > deadline:
+                raise Timeout("GRUB menu did not appear within %ss" % timeout)
+            time.sleep(0.3)
 
 
 def grub_boot(vm, title_regex, timeout=30):
