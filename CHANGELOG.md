@@ -37,6 +37,7 @@ at the time.
 ### Fixed
 - A ramfs of more than about 650 KB was corrupted at boot: GRUB loaded it right after the kernel, under the IDT and the page allocator's bitmap, which then overwrote its end. The kernel image now claims the memory up to 4 MB, so modules are loaded above it (found when `doom` took the ramfs to 1 MB: the installer wrote zeros for the boot sector).
 - The `safemode` and `prev_release` tests on Bochs gave GRUB's menu 30 s to appear, which a loaded CI runner sometimes exceeded; they now allow 90 s.
+- The Bochs test driver could not start Bochs on some runs ("buffer overflow detected"): Python exports `LC_CTYPE=C.UTF-8` to its children when there is no locale, and Bochs 2.7 overflows with it. Bochs now runs with `LC_ALL=C`.
 - The `installer` test could type its next command while the last line of the installation was still being printed.
 
 ## [0.33.0] - 2026-12-13 - Phase 33: The test suite outside QEMU

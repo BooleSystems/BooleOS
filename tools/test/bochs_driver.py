@@ -251,7 +251,11 @@ class BochsVm(QemuVm):
         self.t_start = time.monotonic()
         self._console = open(os.path.join(self.dir, "bochs.console"), "wb")
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, cwd=self.dir)
+                                     stderr=subprocess.STDOUT, cwd=self.dir,
+                                     # Bochs 2.7 aborts with "buffer overflow detected" under a
+                                     # UTF-8 locale, and Python exports LC_CTYPE=C.UTF-8 to its
+                                     # children when the shell has no locale.
+                                     env=dict(os.environ, LC_ALL="C"))
         threading.Thread(target=self._read_console, daemon=True).start()
         # This Bochs has its debugger built in: it stops before the first
         # instruction and waits for a command.
