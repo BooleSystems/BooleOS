@@ -13,24 +13,18 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.33.0** (`kernel/version.h`). Last closed phase:
-**Phase 33** (the test suite on Bochs next to QEMU, the spurious IRQ and
-no-VBE black screen fixes it found; VirtualBox deferred, docs/TODO.md),
-released as `0.33.0`, tagged `v0.33.0`. Next: Phase 34 (the DOOM port,
-starting with 34-A0, the C library in libnos). `nightly` carries
-`0.34.0-nightly` work from here on. 34-B's kernel side is done
-(`SYS_MEM_RESERVE` 50, `SYS_SLEEP` 51, ABI 0.34), before 34-A0 because
-`malloc` needs it. Choices: one reservation per program at a fixed address
-(no region list in the kernel), all pages taken at the call (no lazy
-allocation, so no new fault path), 64 MB at most. 34-A0 is done too (the C
-library, `user/lib/include`, `user/lib/nos*.c`). `rename` is copy + remove in
-libnos, not a system call: 35-A decides whether 1.0 needs `SYS_RENAME`.
-34-A/C/D are done: `user/doom/` plays Freedoom under QEMU (docs/doom.md),
-with the owner's test on real hardware still to come. Choices: engine
-vendored and unchanged but for config paths; `doom` in the ramfs; the screen
-owner has the keyboard. For 35-B: `rename`, a waiting `run` in the shell, and
-slow `fseek` on large files (the FAT chain is walked from the start on every
-read), which makes a 28 MB WAD take a minute to start.
+Current version: **0.34.0** (`kernel/version.h`). Last closed phase:
+**Phase 34** (the DOOM port, `user/doom/`, docs/doom.md; the C library in
+libnos; `SYS_MEM_RESERVE` 50 and `SYS_SLEEP` 51, ABI 0.34), released as
+`0.34.0`, tagged `v0.34.0`. The owner's test of DOOM on real hardware is still
+to come. Next: Phase 35 (ABI review, freeze, `v1.0.0-rc.1`). Choices made in
+34: one reservation per program at a fixed address (no region list in the
+kernel), all pages taken at the call (no lazy allocation, so no new fault
+path), 64 MB at most; DOOM engine vendored and unchanged but for config paths;
+`doom` in the ramfs; the screen owner has the keyboard. For 35: `rename` is
+copy + remove in libnos (decide whether 1.0 needs `SYS_RENAME`), a waiting
+`run` in the shell, and slow `fseek` on large files (the FAT chain is walked
+from the start on every read), which makes a 28 MB WAD take a minute to start.
 The kernel image claims 1-4 MB (linker.ld): before that the ramfs sat right
 after the kernel and anything over ~650 KB was overwritten by the IDT and the
 PMM bitmap (found when `doom` reached the ramfs).
@@ -43,7 +37,7 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 34 cases; `make test-bochs` runs them on Bochs, where 17 pass and 17 skip, `prev_release` skipping while `tools/prev` predates 0.33.0); it
+`cd tools && make test` validates headless (docs/testing.md, 35 cases; `make test-bochs` runs them on Bochs, where 17 pass and 18 skip); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
@@ -64,10 +58,11 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   three branches, GPL; 26 USB HID (xHCI), Deflection; 27 direct map, heap,
   `arch/x86`; 28 framebuffer, Raster, ABI note; 29 syscall compatibility;
   30 fault isolation, FAT lock; 31 polish, floating point, `SYS_SEEK`,
-  PS/2 mouse; 32 FAT32, MBR partitions, the installer; 33 the suite on Bochs. Each phase N closed
+  PS/2 mouse; 32 FAT32, MBR partitions, the installer; 33 the suite on Bochs;
+  34 DOOM, the C library, memory and sleep calls. Each phase N closed
   as `0.N.0`; the patches are in CHANGELOG.md.
 
-### Next: Phase 34 — the DOOM port
+### Next: Phase 35 — ABI review, freeze, release candidate
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -104,10 +99,9 @@ Deferred, not blocking: test `docs/setup.md` on Windows (carried over from Phase
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phases 34–35: Phase 34 is the DOOM port, Phase 35 reviews and freezes the
-ABI and ends at a release candidate; v1.0.0 is tagged only after the owner
-tests it). A
-package manager phase was deliberately decided against — don't add one.
+(Phase 35 reviews and freezes the ABI and ends at a release candidate; v1.0.0
+is tagged only after the owner tests it). A package manager phase was
+deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)
 

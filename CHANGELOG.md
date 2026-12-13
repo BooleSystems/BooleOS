@@ -22,23 +22,21 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [0.34.0] - 2026-12-13 - Phase 34: The DOOM port
 
 ### Added
-- System calls `SYS_MEM_RESERVE` (50): one block of zeroed memory per program, up to 64 MB, and `SYS_SLEEP` (51): stop the caller for at least N milliseconds. libnos `nos_mem_reserve()` and `nos_sleep()`; syscall ABI 0.34; selftest at 50 tests, `abicheck` calls both.
-- A C library for programs (Phase 34-A0, MIT): `<stdio.h>` with `FILE`, `<stdlib.h>` with `malloc` over the reserved block, `<string.h>`, `<ctype.h>`, `<errno.h>` and a few more, in `libnosc.a`; `printf` takes `%f`. Selftest at 51 tests (docs/sdk.md "The C library").
-- DOOM (Phase 34, docs/doom.md): `run doom`, the doomgeneric engine (GPL-2.0-or-later) with a BooleOS machine layer on libnos; no game data included. New case `doom`.
+- DOOM (docs/doom.md): `run doom`, the doomgeneric engine (GPL-2.0-or-later) with a BooleOS machine layer written on libnos. No game data is included: you bring `doom1.wad` or Freedoom. New case `doom`; `portable_build` also builds the port for x86-64.
+- A C library for programs (MIT): `<stdio.h>` with `FILE`, `<stdlib.h>` with `malloc`, `<string.h>`, `<ctype.h>`, `<errno.h>` and a few more, in `libnosc.a`; `printf` takes `%f` (docs/sdk.md "The C library").
+- System calls `SYS_MEM_RESERVE` (50): one block of zeroed memory per program, up to 64 MB, and `SYS_SLEEP` (51): stop the caller for at least N milliseconds. libnos `nos_mem_reserve()` and `nos_sleep()`; syscall ABI 0.34.
+- Selftest at 51 tests; `abicheck` exercises the new calls and the C library, and its 0.34 build is stored in `tools/compat/0.34/`.
 
 ### Changed
-- `kernel/version.h` is `0.34.0-nightly`.
-- `tools/prev/` holds the v0.33.0 snapshot (kernel and ramfs built from the `v0.33.0` tag's tree), so the "previous release" GRUB entry of the next version is v0.33.0.
 - While a program has the screen, only that program reads the keyboard; before, the shell that started a graphical program with `run` read its keys too.
+- `tools/prev/` holds the v0.33.0 snapshot, so the "previous release" GRUB entry is v0.33.0.
 
 ### Fixed
-- A ramfs of more than about 650 KB was corrupted at boot: GRUB loaded it right after the kernel, under the IDT and the page allocator's bitmap, which then overwrote its end. The kernel image now claims the memory up to 4 MB, so modules are loaded above it (found when `doom` took the ramfs to 1 MB: the installer wrote zeros for the boot sector).
-- The `safemode` and `prev_release` tests on Bochs gave GRUB's menu 30 s to appear, which a loaded CI runner sometimes exceeded; they now allow 90 s.
-- The Bochs test driver could not start Bochs on some runs ("buffer overflow detected"): Python exports `LC_CTYPE=C.UTF-8` to its children when there is no locale, and Bochs 2.7 overflows with it. Bochs now runs with `LC_ALL=C`.
-- The `installer` test could type its next command while the last line of the installation was still being printed.
+- A ramfs of more than about 650 KB was corrupted at boot: GRUB loaded it right after the kernel, under the IDT and the page allocator's bitmap, which then overwrote its end. The kernel image now claims the memory up to 4 MB, so modules are loaded above it.
+- Test harness: the Bochs driver could fail to start Bochs ("buffer overflow detected") under the `LC_CTYPE=C.UTF-8` that Python exports, so Bochs now runs with `LC_ALL=C`; the `safemode` and `prev_release` tests on Bochs give GRUB's menu 90 s instead of 30; the `installer` test no longer types its next command while the installation is still printing.
 
 ## [0.33.0] - 2026-12-13 - Phase 33: The test suite outside QEMU
 
