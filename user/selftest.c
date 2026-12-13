@@ -8,6 +8,8 @@
 #include "lib/booleos.h"
 #if defined(__i386__) || defined(__x86_64__)
 #include <cpuid.h>
+
+const char *selftest_libc(void);   /* selftest_libc.c */
 #endif
 
 /* ── tiny helpers (no libc) ───────────────────────────────────────── */
@@ -2212,7 +2214,38 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
-    /* 50. One block of memory and a millisecond sleep (Phase 34-B). */
+    /* 50. The C library (Phase 34-A0, selftest_libc.c), in a child: malloc()
+       takes the child's one memory block, and this process still has none
+       for the next test. */
+    {
+        const char *tname = "C library: strings, numbers, malloc and FILE (34)";
+        static char why[80];
+        int fds[2];
+        const char *failed = 0;
+        if (nos_pipe(fds) != 0) failed = "pipe";
+        else {
+            int pid = nos_fork();
+            if (pid == 0) {
+                const char *r = selftest_libc();
+                nos_close(fds[0]);
+                nos_write(fds[1], r ? r : "ok", (unsigned)strlen(r ? r : "ok") + 1);
+                nos_exit(0);
+            }
+            nos_close(fds[1]);
+            if (pid < 0) failed = "fork";
+            else {
+                int n = nos_read(fds[0], why, sizeof why - 1);
+                nos_wait(pid);
+                if (n <= 0) failed = "the child ended without a result";
+                else if (strcmp(why, "ok") != 0) failed = why;
+            }
+            nos_close(fds[0]);
+        }
+        if (failed) st_fail(tname, failed);
+        else        st_pass(tname);
+    }
+
+    /* 51. One block of memory and a millisecond sleep (Phase 34-B). */
     {
         const char *tname = "memory reservation and sleep (34)";
         const char *why = 0;

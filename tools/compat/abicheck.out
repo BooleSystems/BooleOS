@@ -10,4 +10,5 @@ abicheck: clock ok
 abicheck: memory ok
 abicheck: second reservation = -17
 abicheck: sleep ok
+abicheck: libc file ok
 abicheck: done

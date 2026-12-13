@@ -46,6 +46,7 @@ CFLAGS = ["-m64", "-std=c99", "-ffreestanding", "-fno-builtin", "-fno-stack-prot
 def run(ctx):
     inc = ["-I" + os.path.join(ROOT, d) for d in
            ("kernel", "user", os.path.join("user", "lib"),
+            os.path.join("user", "lib", "include"),
             os.path.join("user", "lib", "arch", "x86_64"))]
     srcs = sorted(glob.glob(os.path.join(ROOT, "user", "lib", "*.c"))
                   + glob.glob(os.path.join(ROOT, "user", "*.c"))

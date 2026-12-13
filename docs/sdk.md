@@ -153,7 +153,7 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 **Errors:** a call that fails returns a negative code from `nos_errno.h` (`-NOS_ENOENT`, `-NOS_EBADF`, ...), listed in [syscalls.md](syscalls.md#errors). Test with `< 0`, not `== -1`.
 
-**64-bit math:** programs link libgcc (`-lgcc`, last on the link line, as `sdk/Makefile` does), so dividing a `uint64_t`, like the nanoseconds from `nos_clock()`, works. Floating point works from 0.31: `float` and `double` use the x87 unit by default, and the kernel saves it per process. Add `-msse2 -mfpmath=sse` to use SSE instead, on CPUs that have it ([compatibility.md](compatibility.md) R11). `printf` still has no `%f`.
+**64-bit math:** programs link libgcc (`-lgcc`, last on the link line, as `sdk/Makefile` does), so dividing a `uint64_t`, like the nanoseconds from `nos_clock()`, works. Floating point works from 0.31: `float` and `double` use the x87 unit by default, and the kernel saves it per process. Add `-msse2 -mfpmath=sse` to use SSE instead, on CPUs that have it ([compatibility.md](compatibility.md) R11). `printf` has `%f` from 0.34.
 
 **Screen (framebuffer, 0.28+):** `nos_fb_info(&info)`, `nos_fb_take(1)` / `nos_fb_take(0)`, `nos_fb_blit(&rect, pixels)`. See [graphics.md](graphics.md).
 
@@ -177,4 +177,14 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 plus the flags `-` (left-justify), `0` (zero-pad), `+` and space (sign), a field width (digits or `*`), a precision (`.N` or `.*`: minimum digits for numbers, maximum characters for `%s`), and the length modifiers `h`, `hh` and `l`.
 
-**Not supported:** floating point (`%f`, `%e`, `%g`), 64-bit integers (`%lld`), and the `#` flag. An unsupported conversion is printed literally instead of crashing. `snprintf` never writes more than `size` bytes (including the final NUL) and returns the length the full output would have had, as in C99. `sprintf` cannot know the size of your buffer; prefer `snprintf`. The library object is linked separately (the SDK Makefile does it for you), so a program that does not use `printf` does not pay for it.
+**Floating point:** `%f` from 0.34 (fixed notation, 6 decimals unless the precision says otherwise, 9 at most). **Not supported:** `%e`, `%g`, 64-bit integers (`%lld`), and the `#` flag. An unsupported conversion is printed literally instead of crashing. `snprintf` never writes more than `size` bytes (including the final NUL) and returns the length the full output would have had, as in C99. `sprintf` cannot know the size of your buffer; prefer `snprintf`. The library object is linked separately (the SDK Makefile does it for you), so a program that does not use `printf` does not pay for it.
+
+## The C library
+
+From 0.34 a program can be written against the usual headers: `<stdio.h>`, `<stdlib.h>`, `<string.h>`, `<strings.h>`, `<ctype.h>`, `<errno.h>`, `<math.h>` (`fabs` only), `<assert.h>` and `<sys/stat.h>` (`mkdir`). They live in `user/lib/include/`, the code in `user/lib/nos*.c` (MIT), built into `libnosc.a`; the SDK Makefile links it, and a program carries only the parts it uses. It has what porting the DOOM engine needs, not all of C.
+
+- **Memory.** `malloc` divides the program's one block of `SYS_MEM_RESERVE`, taken at the first call: 16 MB, or half of it again and again on a small machine. `nos_heap_size()` changes the size before that. A program that uses `malloc` must not call `nos_mem_reserve()` itself.
+- **Files.** `FILE` sits on the file system calls, with a 4 KB buffer per open file and at most 8 open. File names are what the FAT driver takes (8.3). Data still in the buffer is written by `fflush`, `fclose` and `exit`; `nos_exit()` and returning without them lose it.
+- **`rename`** copies the file and removes the old one, because there is no system call for it. A power loss in the middle can leave both, or only a partial new one.
+- **`sscanf`** takes `%d %i %u %x %o %c %s` and a width, nothing else.
+- **`system`** always returns -1.

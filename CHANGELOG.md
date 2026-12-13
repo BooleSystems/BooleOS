@@ -26,6 +26,7 @@ at the time.
 
 ### Added
 - System calls `SYS_MEM_RESERVE` (50): one block of zeroed memory per program, up to 64 MB, and `SYS_SLEEP` (51): stop the caller for at least N milliseconds. libnos `nos_mem_reserve()` and `nos_sleep()`; syscall ABI 0.34; selftest at 50 tests, `abicheck` calls both.
+- A C library for programs (Phase 34-A0, MIT): `<stdio.h>` with `FILE`, `<stdlib.h>` with `malloc` over the reserved block, `<string.h>`, `<ctype.h>`, `<errno.h>` and a few more, in `libnosc.a`; `printf` takes `%f`. Selftest at 51 tests (docs/sdk.md "The C library").
 
 ### Changed
 - `kernel/version.h` is `0.34.0-nightly`.

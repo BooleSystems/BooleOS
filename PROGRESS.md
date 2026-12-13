@@ -22,7 +22,9 @@ starting with 34-A0, the C library in libnos). `nightly` carries
 (`SYS_MEM_RESERVE` 50, `SYS_SLEEP` 51, ABI 0.34), before 34-A0 because
 `malloc` needs it. Choices: one reservation per program at a fixed address
 (no region list in the kernel), all pages taken at the call (no lazy
-allocation, so no new fault path), 64 MB at most.
+allocation, so no new fault path), 64 MB at most. 34-A0 is done too (the C
+library, `user/lib/include`, `user/lib/nos*.c`). `rename` is copy + remove in
+libnos, not a system call: 35-A decides whether 1.0 needs `SYS_RENAME`.
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
