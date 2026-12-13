@@ -228,6 +228,10 @@ class BochsVm(QemuVm):
             "cpu: count=1, ips=%d, reset_on_triple_fault=0" % BOCHS_IPS,
             "clock: sync=%s, time0=local" % BOCHS_CLOCK_SYNC,
             "speaker: enabled=0",
+            # Without this Bochs 2.7 starts its ALSA mixer thread even with
+            # the speaker off, and on a host with no sound card that thread
+            # can abort Bochs with "buffer overflow detected".
+            "sound: waveoutdrv=dummy, waveindrv=dummy, midioutdrv=dummy",
             # Same NIC and MAC as QEMU's default, with Bochs' user-mode
             # network (its slirp gives the same 10.0.2.x addresses).
             "e1000: enabled=1, mac=52:54:00:12:34:56, ethmod=slirp",
@@ -252,11 +256,7 @@ class BochsVm(QemuVm):
         self.t_start = time.monotonic()
         self._console = open(os.path.join(self.dir, "bochs.console"), "wb")
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, cwd=self.dir,
-                                     # Bochs 2.7 aborts with "buffer overflow detected" under a
-                                     # UTF-8 locale, and Python exports LC_CTYPE=C.UTF-8 to its
-                                     # children when the shell has no locale.
-                                     env=dict(os.environ, LC_ALL="C"))
+                                     stderr=subprocess.STDOUT, cwd=self.dir)
         threading.Thread(target=self._read_console, daemon=True).start()
         # This Bochs has its debugger built in: it stops before the first
         # instruction and waits for a command.

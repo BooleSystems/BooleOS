@@ -20,6 +20,7 @@
 
 import os
 import re
+import time
 import sys
 
 from qemu_driver import Vm, ROOT, boot_to_shell, grub_boot, TestFailure
@@ -126,6 +127,10 @@ def run(ctx):
 
         vm.type_line("crash fb")
         vm.wait_serial(r"Restarting into Safe Mode|Not restarting", 15)
+        # The line reaches the serial port before it is drawn: stop the VM
+        # only when it is on the screen, or a half-drawn cell is compared.
+        vm.wait_screen(r"Restarting into Safe Mode\.\.\.|Not restarting", 2)
+        time.sleep(0.3)   # the newline and the cursor after it
         vm._qmp_cmd("stop")   # the handler waits 3 s, then resets
         raw = check_pixels(vm, ctx, w, h, scale, "crash under a taken screen")
         if not any(raw[2 * i + 1] == 0x4F for i in range(2000)):
