@@ -28,7 +28,7 @@ MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
 Tooling: development moved from Claude Code to Claude Duet and the project is
 in transition to it. The process in CLAUDE.md is unchanged; read it first.
 
-`cd tools && make test` validates headless (docs/testing.md, 34 cases; `make test-bochs` runs them on Bochs, where 17 pass and 17 skip); it
+`cd tools && make test` validates headless (docs/testing.md, 34 cases; `make test-bochs` runs them on Bochs, where 17 pass and 17 skip, `prev_release` skipping while `tools/prev` predates 0.33.0); it
 builds into `build-test/` and never touches `build/`. CI runs it on every
 push to `nightly` and `current`; on `stable` it runs `make test-stable`, the
 release gate (the zip itself, UEFI boot, 300 boots, Safe Mode, previous
