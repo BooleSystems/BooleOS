@@ -72,7 +72,8 @@ BOCHS_IPS = int(os.environ.get("BOCHS_IPS", "50000000"))
 # speed while Bochs drew the screen far less often, so GRUB's 3 s countdown
 # ran out before the harness saw the menu (safemode failed on CI, and
 # locally on a loaded host). With "slowdown" the countdown and the screen
-# updates slow down together. Timeouts in the harness are wall time and
+# updates slow down together, but time already lost is still caught up, so
+# the harness also stops the countdown (qemu_driver._held_grub_titles). Timeouts in the harness are wall time and
 # stay as they are.
 BOCHS_CLOCK_SYNC = os.environ.get("BOCHS_CLOCK_SYNC", "slowdown")
 
