@@ -62,6 +62,10 @@ int launcher_may_read(process_t *p) {
     uint32_t flags = irq_save();
     pop_dead();
     int ok = (g_depth == 0) || (p && p->focus_group == g_group[g_depth - 1]);
+    /* A program that has the screen has the keyboard too: otherwise the
+       shell that started it with `run` reads the keys typed into it. */
+    int owner = vga_fb_owner();
+    if (owner != 0 && (!p || (int)p->pid != owner)) ok = 0;
     irq_restore(flags);
     return ok;
 }

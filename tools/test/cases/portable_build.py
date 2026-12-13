@@ -71,6 +71,21 @@ def run(ctx):
                            capture_output=True, text=True)
         if p.returncode != 0:
             failed.append("%s:\n%s" % (os.path.relpath(src, ROOT), p.stderr.strip()))
+    # DOOM (Phase 34): the machine layer with the same flags as every other
+    # program; the engine is third-party code, so it only has to compile.
+    engine = os.path.join(ROOT, "user", "doom", "engine")
+    loose = [f for f in CFLAGS if f not in ("-std=c99", "-Wall", "-Wextra", "-Werror", "-funsigned-char")
+             and not f.startswith("-Wcast") and "-cast" not in f] + ["-std=gnu99", "-w"]
+    doom = [(os.path.join(ROOT, "user", "doom", "dg_booleos.c"), CFLAGS)]
+    doom += [(src, loose) for src in sorted(glob.glob(os.path.join(engine, "*.c")))]
+    with tempfile.TemporaryDirectory() as tmp:
+        for src, flags in doom:
+            p = subprocess.run(["gcc", *flags, *inc, "-I" + engine, "-c",
+                                "-o", os.path.join(tmp, "doom.o"), src],
+                               capture_output=True, text=True)
+            if p.returncode != 0:
+                failed.append("%s:\n%s" % (os.path.relpath(src, ROOT), p.stderr.strip()))
+    ctx.note("%d files of the DOOM port build for x86_64" % len(doom))
     if failed:
         raise TestFailure("the 64-bit portability build fails (docs/compatibility.md):\n"
                           + "\n".join(failed))

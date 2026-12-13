@@ -107,6 +107,7 @@ otherwise show up in it when the console comes back (Phase 28).
 When the kernel takes a CPU exception, the crash handler takes the screen
 back before it prints (`console_reclaim_screen()`), so the crash text is
 seen even over a program's picture (test case `framebuffer`, `crash fb`).
+- The program that has the screen also has the keyboard (since 0.34): `read` on fd 0, `read_raw` and `input_event` of every other process wait, or return nothing for a non-blocking call, until the screen is given back. Before, a graphical program started with `run`, which the shell does not wait for, shared its keys with the shell.
 
 ## Raster
 

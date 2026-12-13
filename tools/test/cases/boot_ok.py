@@ -15,7 +15,11 @@ Phase 33: the shell's banner has to be on the screen too, not only on the
 serial port. On a VGA without VBE (Bochs' default here) GRUB's `vga`
 module used to set a 640x480 16-color mode for the framebuffer request,
 the kernel turned it down and wrote VGA text into a card that was not in
-text mode: the serial port looked fine and the screen was black."""
+text mode: the serial port looked fine and the screen was black.
+
+Phase 34: the ramfs module has to be above 4 MB, clear of the kernel's fixed
+structures at 2 and 3 MB (arch/x86/boot/linker.ld); loaded under them, a
+ramfs that grows past 2 MB is corrupted."""
 
 import re
 import time
@@ -32,6 +36,10 @@ def run(ctx):
         boot_to_shell(vm, require_disk=False)
         wall = time.monotonic() - t0
         log = vm.serial()
+        mod = re.search(r"\[BOOT\] ramfs module: (0x[0-9A-Fa-f]+)", log)
+        if not mod or int(mod.group(1), 16) < 0x400000:
+            raise TestFailure("the ramfs module is missing or below 4 MB: %s"
+                              % (mod.group(0) if mod else "no [BOOT] line"))
         m = re.search(r"Kernel ready in (\d+) ms", log)
         if not m:
             raise TestFailure("missing boot line: 'Kernel ready in N ms'")

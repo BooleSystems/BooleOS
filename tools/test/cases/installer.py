@@ -58,7 +58,7 @@ def run(ctx):
             raise TestFailure("a volume was mounted from the blank disk")
         start = vm.cursor
         vm.type_line("run install")
-        m = vm.wait_serial(r"BooleOS is installed\.|install: [^\n]*\n", 300)
+        m = vm.wait_serial(r"BooleOS is installed\.[^\n]*\n|install: [^\n]*\n", 300)
         out = vm.serial()[start:]
         if not m.group(0).startswith("BooleOS is installed"):
             raise TestFailure("install failed: %s\n%s" % (m.group(0), out[-1500:]))

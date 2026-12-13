@@ -27,10 +27,17 @@ at the time.
 ### Added
 - System calls `SYS_MEM_RESERVE` (50): one block of zeroed memory per program, up to 64 MB, and `SYS_SLEEP` (51): stop the caller for at least N milliseconds. libnos `nos_mem_reserve()` and `nos_sleep()`; syscall ABI 0.34; selftest at 50 tests, `abicheck` calls both.
 - A C library for programs (Phase 34-A0, MIT): `<stdio.h>` with `FILE`, `<stdlib.h>` with `malloc` over the reserved block, `<string.h>`, `<ctype.h>`, `<errno.h>` and a few more, in `libnosc.a`; `printf` takes `%f`. Selftest at 51 tests (docs/sdk.md "The C library").
+- DOOM (Phase 34, docs/doom.md): `run doom`, the doomgeneric engine (GPL-2.0-or-later) with a BooleOS machine layer on libnos; no game data included. New case `doom`.
 
 ### Changed
 - `kernel/version.h` is `0.34.0-nightly`.
 - `tools/prev/` holds the v0.33.0 snapshot (kernel and ramfs built from the `v0.33.0` tag's tree), so the "previous release" GRUB entry of the next version is v0.33.0.
+- While a program has the screen, only that program reads the keyboard; before, the shell that started a graphical program with `run` read its keys too.
+
+### Fixed
+- A ramfs of more than about 650 KB was corrupted at boot: GRUB loaded it right after the kernel, under the IDT and the page allocator's bitmap, which then overwrote its end. The kernel image now claims the memory up to 4 MB, so modules are loaded above it (found when `doom` took the ramfs to 1 MB: the installer wrote zeros for the boot sector).
+- The `safemode` and `prev_release` tests on Bochs gave GRUB's menu 30 s to appear, which a loaded CI runner sometimes exceeded; they now allow 90 s.
+- The `installer` test could type its next command while the last line of the installation was still being printed.
 
 ## [0.33.0] - 2026-12-13 - Phase 33: The test suite outside QEMU
 

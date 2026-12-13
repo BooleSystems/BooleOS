@@ -86,6 +86,7 @@ Detailed, per-system documentation lives under `docs/`:
 - [docs/shell.md](docs/shell.md) — interactive shell and commands
 - [docs/testing.md](docs/testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [docs/quickstart.md](docs/quickstart.md) — just run a release in QEMU, without compiling anything
+- [docs/doom.md](docs/doom.md) — the DOOM port: putting a WAD on the disk, keys, how it is built
 - [docs/sdk.md](docs/sdk.md) — Anode, the SDK: writing your own BooleOS program (template, build, run without rebuilding the ISO, libnos and printf)
 - [docs/setup.md](docs/setup.md) — building from source (developers): toolchain, Docker, make targets, debugging
 
@@ -196,6 +197,7 @@ tools/
   font/, gen_font.py  the 5x8 font as text, and the script that turns it into kernel/drivers/font_data.c
   test_elf_load.c     host-side test of kernel/elf.c (make test-elf) — see docs/testing.md
   test_input_queue.c  host-side test of kernel/input.c (make test-input) — see docs/testing.md
+user/doom/            DOOM: the doomgeneric engine and the BooleOS machine layer — see docs/doom.md
 sdk/                  SDK for writing programs from outside the kernel tree: hello.c template + Makefile — see docs/sdk.md
 build/                Build artifacts (git-ignored) — includes disk.img (persists across builds)
 docs/                 Per-system technical documentation (see "Documentation" above)

@@ -869,6 +869,11 @@ def grub_titles(vm, timeout=30):
     # text: the screen can be read in the middle of the drawing (an entry cut
     # at "(previous rel" was seen), so wait for the countdown. It is there
     # until the first key, and this is called before any key.
+    # Bochs reads the CD slowly on a loaded CI runner: the menu has taken
+    # more than 30 s to appear there. Waiting longer costs nothing when it is
+    # quick.
+    if vm.driver == "bochs":
+        timeout *= 3
     vm.wait_screen(r"BooleOS \(Safe Mode\)[\s\S]*executed automatically in", timeout)
     titles = []
     for line in vm.last_screen.splitlines():

@@ -45,6 +45,19 @@ SECTIONS
         *(.bss.*)
     }
 
+    /* The IDT (2 MB), the PMM's bitmap and counts and the kernel page tables
+       (3 MB) live at fixed addresses outside the image. This empty section
+       claims everything up to 4 MB, so GRUB loads the modules (the ramfs)
+       and the Multiboot2 information above it; without it they land right
+       after the kernel, and a ramfs of more than about 650 KB is overwritten
+       by those structures. */
+    _low_reserved = ALIGN(., 4K);
+    .low_reserved _low_reserved (NOLOAD) :
+    {
+        . = . + (0x400000 - _low_reserved);
+    }
+    ASSERT(_low_reserved <= 0x200000, "the kernel image reached the IDT at 2 MB")
+
     /* Discard unneeded sections */
     /DISCARD/ :
     {

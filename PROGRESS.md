@@ -25,6 +25,15 @@ starting with 34-A0, the C library in libnos). `nightly` carries
 allocation, so no new fault path), 64 MB at most. 34-A0 is done too (the C
 library, `user/lib/include`, `user/lib/nos*.c`). `rename` is copy + remove in
 libnos, not a system call: 35-A decides whether 1.0 needs `SYS_RENAME`.
+34-A/C/D are done: `user/doom/` plays Freedoom under QEMU (docs/doom.md),
+with the owner's test on real hardware still to come. Choices: engine
+vendored and unchanged but for config paths; `doom` in the ramfs; the screen
+owner has the keyboard. For 35-B: `rename`, a waiting `run` in the shell, and
+slow `fseek` on large files (the FAT chain is walked from the start on every
+read), which makes a 28 MB WAD take a minute to start.
+The kernel image claims 1-4 MB (linker.ld): before that the ramfs sat right
+after the kernel and anything over ~650 KB was overwritten by the IDT and the
+PMM bitmap (found when `doom` reached the ramfs).
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
