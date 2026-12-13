@@ -71,7 +71,7 @@ static const char *const g_msgs[] = {
     [MSG_IDT_USER] = "user",
     [MSG_IDT_1_ZEROING_IDT_AT_0X200000] = " [1] zeroing IDT at 0x200000\n",
     [MSG_IDT_2_EXCEPTION_GATES_0_31] = " [2] exception gates (0-31)\n",
-    [MSG_IDT_3_IRQ_GATES_32_33] = " [3] IRQ gates (32-33, 46-47)\n",
+    [MSG_IDT_3_IRQ_GATES_32_33] = " [3] IRQ gates (32-47)\n",
     [MSG_IDT_4_SYSCALL_GATE_0X80_DPL] = " [4] syscall gate (0x80, DPL=3)\n",
     [MSG_IDT_5_FLUSH] = " [5] flush\n",
     [MSG_IDT_6_OK] = " [6] ok!\n",

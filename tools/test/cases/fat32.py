@@ -2,7 +2,7 @@
 """Phase 32-A: FAT32. The same driver mounts FAT16 and FAT32, picked from the
 cluster count (docs/filesystem.md, "FAT32").
 
-1. A 64 MB FAT32 disk (512-byte clusters) on AHCI: the boot line says
+1. A 64 MB FAT32 disk (512-byte clusters) on AHCI (IDE on Bochs, Phase 33): the boot line says
    `[FAT32] Initializing... OK`, `ls` lists readme.txt, and `run selftest`
    passes every test on it, the disk-full test included (it checks the free
    count the driver keeps).
@@ -65,7 +65,7 @@ def run(ctx):
     with open(src, "w", newline="\n") as f:
         f.write(payload)
 
-    with booted_vm(ctx, subdir="small", ahci=True, disk="fat32",
+    with booted_vm(ctx, subdir="small", ahci="prefer", disk="fat32",
                    disk_files=[(full_marker_file(), "FULLTEST.OK"), (src, "COPYSRC.TXT")]) as vm:
         if FAT32_OK not in vm.serial():
             raise TestFailure("no %r line on serial" % FAT32_OK)
@@ -111,7 +111,7 @@ def run(ctx):
     old = os.environ.get("TEST_DISK")
     os.environ["TEST_DISK"] = keep
     try:
-        with booted_vm(ctx, subdir="again", ahci=True) as vm:
+        with booted_vm(ctx, subdir="again", ahci="prefer") as vm:
             if FAT32_OK not in vm.serial():
                 raise TestFailure("second boot: no %r line" % FAT32_OK)
             out = vm.command("ls sub").lower()
@@ -144,7 +144,7 @@ def run(ctx):
         _fsck(vm.disk_path, "3 GB FAT32")
     ctx.note("a 3 GB FAT32 volume mounts, takes a directory and a file, and fsck is clean")
 
-    with booted_vm(ctx, subdir="mbr", ahci=True, disk="fat32-mbr") as vm:
+    with booted_vm(ctx, subdir="mbr", ahci="prefer", disk="fat32-mbr") as vm:
         if FAT32_OK not in vm.serial():
             raise TestFailure("partitioned disk: no %r line" % FAT32_OK)
         out = vm.command("ls").lower()

@@ -130,7 +130,7 @@ GRUB_CFG     = $(BUILD)/grub.cfg
 # not installed). Fedora names the tool grub2-mkimage, Debian grub-mkimage.
 GRUB_MKIMAGE      ?= $(shell command -v grub2-mkimage 2>/dev/null || command -v grub-mkimage 2>/dev/null)
 GRUB_PC_DIR       ?= $(firstword $(wildcard /usr/lib/grub/i386-pc /usr/lib/grub2/i386-pc /usr/share/grub2/i386-pc))
-GRUB_CORE_MODULES  = biosdisk part_msdos fat normal multiboot2 all_video boot
+GRUB_CORE_MODULES  = biosdisk part_msdos fat normal multiboot2 vbe video_bochs video_cirrus boot
 INSTALL_BOOT_IMG   = $(BUILD)/install-boot.img
 INSTALL_CORE_IMG   = $(BUILD)/install-core.img
 INSTALL_GRUB_CFG   = $(BUILD)/install-grub.cfg
@@ -150,7 +150,7 @@ QEMU_FLAGS = -boot d \
 # `run-reboot-test` to test a real reboot.
 QEMU_FLAGS_RUN = $(QEMU_FLAGS) -no-reboot
 
-.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test-input test test-fast test-stable
+.PHONY: all clean run run-net run-reboot-test debug dirs user disk inject snapshot test-elf test-input test test-fast test-stable test-bochs
 
 all: dirs user $(KERNEL_ISO) $(DISK_IMG)
 	@echo ""
@@ -306,13 +306,22 @@ TEST_BUILD = $(abspath $(ROOT)/build-test)
 test:
 	rm -rf $(TEST_BUILD)
 	$(MAKE) BUILD=$(TEST_BUILD) all
-	BOOLEOS_TEST_BUILD=$(TEST_BUILD) python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD))
+	BOOLEOS_TEST_BUILD=$(TEST_BUILD) python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD)) $(if $(DRIVER),--driver $(DRIVER))
 
 test-fast:
 	rm -rf $(TEST_BUILD)
 	$(MAKE) BUILD=$(TEST_BUILD) all
 	BOOLEOS_TEST_BUILD=$(TEST_BUILD) BOOLEOS_TEST_FAST=1 QEMU_EXTRA="-icount shift=auto,sleep=off $(QEMU_EXTRA)" \
-	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD))
+	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD)) $(if $(DRIVER),--driver $(DRIVER))
+
+# make test-bochs [CASE=name] (Phase 33)
+# `make test` on Bochs instead of QEMU (DRIVER=bochs works on test and
+# test-stable too). Bochs' IDE, timer and VGA are not QEMU's, so a bug that
+# QEMU forgives can show here. Cases that need something only QEMU has
+# (AHCI, the USB devices, QMP, the gdb stub) report SKIP. docs/testing.md,
+# "Test drivers".
+test-bochs:
+	$(MAKE) test DRIVER=bochs
 
 # make test-stable
 # The release gate (docs/testing.md, "Release gate"): everything `make test`
@@ -333,7 +342,7 @@ test-stable:
 	    BOOLEOS_TEST_ZIP=$$(ls $(TEST_BUILD)/release/booleos-*.zip) \
 	    BOOLEOS_TEST_ISO=$(TEST_BUILD)/unzipped/booleos.iso \
 	    TEST_DISK=$(TEST_BUILD)/unzipped/disk.img \
-	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD))
+	    python3 $(ROOT)/tools/test/run.py $(CASE) $(if $(RUNS),--runs $(RUNS)) $(if $(SHARD),--shard $(SHARD)) $(if $(DRIVER),--driver $(DRIVER))
 
 # make snapshot
 # Records the CURRENT build as the "previous release" for the GRUB menu:

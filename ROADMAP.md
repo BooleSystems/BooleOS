@@ -78,7 +78,7 @@ restructuring after Phase 16) use a hyphen and an uppercase letter
 | **32** | FAT32 (FAT16 keeps working) + an installer that puts the system on a disk | ✅ Done | CHANGELOG `[0.32.0]`, `docs/filesystem.md`, `docs/install.md` |
 | **32-A** | FAT32 driver next to FAT16 (format detected at mount) | ✅ Done | CHANGELOG `[0.32.0]`, `docs/filesystem.md` |
 | **32-B** | Installer: copy the system to a disk and boot from it | ✅ Done | CHANGELOG `[0.32.0]`, `docs/install.md`, `docs/filesystem.md` |
-| **33** | Run the test suite outside QEMU (Bochs, VirtualBox), headless | 🔜 Planned | below |
+| **33** | Run the test suite outside QEMU (Bochs, VirtualBox), headless | 🚧 In progress (Bochs done, VirtualBox waits for a host with VT-x) | below |
 | **34** | DOOM engine port | 🔜 Planned | below |
 | **34-A0** | Minimal C library in libnos for the engine: stdio on files, string/ctype/stdlib, `malloc`, a sleep | 🔜 Planned | below |
 | **34-A** | Portability layer (`i_video`/`i_system`/`i_input`) | 🔜 Planned | below |
@@ -243,6 +243,7 @@ Done in 0.32.0. One part of the approach changed: block LBAs stay 32-bit inside 
 - **Tests:** the suite itself on each VM (boot, selftest, Safe Mode, AHCI where the VM has it, stability boots); a deliberately broken kernel in each driver's own test to prove a failure is reported as a failure.
 - **Main risk / note:** the three VMs differ on timing and on what they emulate (Bochs has no e1000 filter-dump, VirtualBox has no QMP); expect new real bugs in BooleOS, which is the point, and keep each as its own item.
 - **Depends on:** Phase 25 (AHCI, since VirtualBox's usual disk is SATA) and the stable-gate tooling of 0.25.0 (`make test-stable`).
+- **Status (0.33):** the Bochs driver runs the suite (`make test-bochs`, CI job `bochs` on every branch, `make test-stable DRIVER=bochs` on `stable`); `driver_check` proves on each driver that a failure is seen as one. Bochs found two real bugs, both fixed with a case each: a spurious IRQ 7 crashed the kernel, and a VGA without VBE gave a black screen. Bochs runs without VBE because its RFB display cannot draw the 32 bpp framebuffer (docs/testing.md "Test drivers"), so the GUI stays covered by QEMU. VirtualBox is not done: it needs VT-x or AMD-V, which the hosts that run the suite lack; `--driver virtualbox` reports SKIP and docs/TODO.md keeps the item.
 
 ### Phase 34 — DOOM engine port
 

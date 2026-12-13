@@ -7,17 +7,23 @@ showed in about 1 boot in 100, and the first-switch preemption race fixed in
 0.26.0 (a triple fault right after "Shell started!") in about 1 in 200; 300
 boots is where 0 failures starts to mean something. Up to 0.25 the boots
 stopped at the FAT16 line, before the scheduler starts, which is why the race
-was only seen once a USB case booted to the prompt under load."""
+was only seen once a USB case booted to the prompt under load.
+
+On Bochs (Phase 33, `make test-stable DRIVER=bochs`) a boot takes about
+twice as long and Bochs has no xHCI keyboard for the harness, so the run is
+100 boots, none with USB."""
 
 import os
 import shutil
 import threading
 
+import qemu_driver
 from qemu_driver import Vm, Timeout, TEST_DIR, TestFailure, PROMPT_RE, RASTER_AT_BOOT_RE
 
 ORDER = 52
 STAGE = "stable"
-DEFAULT_RUNS = 300
+DEFAULT_RUNS = 300 if qemu_driver.DRIVER == "qemu" else 100
+USB = qemu_driver.DRIVER == "qemu"
 WORKERS = 4
 
 
@@ -37,7 +43,7 @@ def run(ctx):
                 idx = done[0]
             log = ""
             try:
-                with Vm(ctx.name, subdir="w%d" % w, keep_dir=False, usb=(idx % 2 == 0)) as vm:
+                with Vm(ctx.name, subdir="w%d" % w, keep_dir=False, usb=USB and idx % 2 == 0) as vm:
                     try:
                         m = vm.wait_serial(r"\[FAT(?:16|32)\] Initializing\.\.\. (OK|.*no FAT16 or FAT32 disk)", 60)
                         ok, why = m.group(1) == "OK", "no disk"

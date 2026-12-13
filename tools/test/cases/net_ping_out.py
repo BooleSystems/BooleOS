@@ -7,7 +7,7 @@ ICMP checksums, our id, seq 1..4, the same payload both ways, TTL 64 on
 ours. Takes over the ARP checks of the former net_arp case: who-has from
 us, broadcast, and the gateway's reply to us."""
 
-from qemu_driver import booted_vm, TestFailure
+from qemu_driver import Skip, booted_vm, TestFailure
 import netpkt as n
 
 ORDER = 4
@@ -28,6 +28,10 @@ def run(ctx):
         raise TestFailure("summary line missing or not 4/4")
     if "Packets: 4 sent, 4 received" not in screen:
         raise TestFailure("summary line not on the screen")
+    if vm.pcap_path is None:
+        # Bochs: the ping and its screen output passed, but nothing records
+        # the frames, so the wire half cannot run. SKIP, not PASS.
+        raise Skip("the ping passed (4/4, on screen); the wire half needs QEMU's filter-dump")
 
     frames = [n.parse(f) for f in n.read_pcap(vm.pcap_path)]
     arp = [d for d in frames if d["kind"] == "arp"]
