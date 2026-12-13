@@ -433,7 +433,9 @@ class BochsVm(QemuVm):
 
     def _rfb_screen(self, timeout=10):
         """A fresh copy of the RFB display: asks for a full update and waits
-        until an update that started after the ask has arrived."""
+        until an update that started after the ask has arrived. Bochs sends
+        updates only when the screen changes: if none comes in time, what
+        was received so far is the screen."""
         with self._fb_cond:
             seen = self._fb_updates
         self._rfb.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, self._fb_w, self._fb_h))
@@ -443,7 +445,7 @@ class BochsVm(QemuVm):
                 left = deadline - time.monotonic()
                 if left <= 0:
                     self._alive_check()
-                    if self._fb_updates > seen:
+                    if self._fb_updates > 0:
                         break
                     raise Timeout("Bochs RFB: no display update within %ss" % timeout)
                 self._fb_cond.wait(min(left, POLL))

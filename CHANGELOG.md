@@ -36,7 +36,7 @@ at the time.
 
 ### Fixed
 - A ramfs of more than about 650 KB was corrupted at boot: GRUB loaded it right after the kernel, under the IDT and the page allocator's bitmap, which then overwrote its end. The kernel image now claims the memory up to 4 MB, so modules are loaded above it.
-- Test harness: the Bochs driver could fail to start Bochs ("buffer overflow detected") under the `LC_CTYPE=C.UTF-8` that Python exports, so Bochs now runs with `LC_ALL=C`; the `safemode` and `prev_release` tests on Bochs no longer miss GRUB's menu (Bochs can run its 3 s countdown out between two screen reads, so they stop it with a key, and they allow 90 s for the menu to appear); the `installer` test no longer types its next command while the installation is still printing.
+- Test harness: the Bochs driver could fail to start Bochs ("buffer overflow detected") under the `LC_CTYPE=C.UTF-8` that Python exports, so Bochs now runs with `LC_ALL=C`, and a screen that does not change no longer times out the driver; the `safemode` and `prev_release` tests on Bochs no longer miss GRUB's menu (Bochs can run its 3 s countdown out between two screen reads, so they stop it with a key, and they allow 90 s for the menu to appear); the `installer` test no longer types its next command while the installation is still printing.
 
 ## [0.33.0] - 2026-12-13 - Phase 33: The test suite outside QEMU
 
