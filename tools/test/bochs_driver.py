@@ -33,7 +33,6 @@ bound to a console (QMP), frame injection and capture (QEMU's dgram netdev and
 filter-dump), the gdb stub (a separate Bochs build), QMP itself, screendump.
 """
 
-import contextlib
 import os
 import re
 import shutil
@@ -156,6 +155,29 @@ def available():
     return True, ""
 
 
+def _held_iso(iso, directory):
+    """A copy of `iso` whose GRUB menu waits for a key instead of counting
+    down. On Bochs the 3 s countdown cannot be relied on: with clock sync
+    "slowdown", guest time that fell behind is caught up at full speed, so
+    the whole countdown can pass between two looks at the screen, and keys
+    sent early do not reach GRUB. Only the timeout line changes; QEMU's run
+    of the same cases uses the ISO as it is."""
+    # The bytes are changed in a copy, at the same length (one blank line
+    # goes): xorriso cannot rewrite this hybrid BIOS+UEFI image.
+    old = b"set timeout=3\nset default=0\n\n"
+    new = b"set timeout=-1\nset default=0\n"
+    with open(iso, "rb") as f:
+        data = f.read()
+    # The ISO also carries the installer's grub.cfg (in the ramfs) with the
+    # same lines; changing those too does not matter to the menu cases.
+    if old not in data:
+        raise TestFailure("no %r in %s" % (old, iso))
+    out = os.path.join(directory, "held.iso")
+    with open(out, "wb") as f:
+        f.write(data.replace(old, new))
+    return out
+
+
 class BochsVm(QemuVm):
     """A Vm on Bochs. Takes QemuVm's arguments; the ones Bochs cannot honour
     raise Skip at construction, before anything starts."""
@@ -164,7 +186,7 @@ class BochsVm(QemuVm):
 
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
                  disk_files=(), mem="256M", gdb=False, disk="fat16", cdrom=True,
-                 disk_image=None, iso=None, framebuffer=False):
+                 disk_image=None, iso=None, framebuffer=False, hold_menu=False):
         if framebuffer and BOCHS_VGA_EXT != "vbe":
             raise Skip("no framebuffer: Bochs runs without VBE, since its RFB display "
                        "cannot draw 32 bpp (BOCHS_VGA_EXT)")
@@ -180,13 +202,13 @@ class BochsVm(QemuVm):
             raise Skip("Bochs' gdb stub is a separate build of Bochs")
         super().__init__(case, subdir=subdir, keep_dir=keep_dir, disk_files=disk_files,
                          mem=mem, disk=disk, cdrom=cdrom, disk_image=disk_image, iso=iso)
+        self.hold_menu = hold_menu
         self.bochsrc_path = os.path.join(self.dir, "bochsrc")
         self.pcap_path = None            # no filter-dump: nothing records the wire
         self.log_path = os.path.join(self.dir, "bochs.log")
         self._out = bytearray()          # Bochs' stdout: the debugger's console
         self._out_lock = threading.Lock()
         self._rfb = None
-        self._send_lock = threading.Lock()
         self._running = False            # True between `c` and the next prompt
         self._resumed_at = 0             # console offset of the last `c`
 
@@ -249,6 +271,8 @@ class BochsVm(QemuVm):
         for p in (self.serial_path, self.log_path):
             if os.path.exists(p):
                 os.remove(p)
+        if self.hold_menu and self.cdrom:
+            self.iso = _held_iso(self.iso, self.dir)
         with open(self.bochsrc_path, "w") as f:
             f.write(self.bochsrc())
         args = [BOCHS, "-q", "-f", self.bochsrc_path]
@@ -264,7 +288,9 @@ class BochsVm(QemuVm):
         # instruction and waits for a command.
         self._wait_prompt(0, timeout)
         self._resume()
-        self._connect_rfb(timeout)
+        # With several Bochs starting at once on a CI runner, one has taken
+        # more than 30 s to open its display.
+        self._connect_rfb(max(timeout, 90))
 
     def _read_console(self):
         while True:
@@ -440,7 +466,7 @@ class BochsVm(QemuVm):
         was received so far is the screen."""
         with self._fb_cond:
             seen = self._fb_updates
-        self._rfb_send(struct.pack(">BBHHHH", 3, 0, 0, 0, self._fb_w, self._fb_h))
+        self._rfb.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, self._fb_w, self._fb_h))
         if self._fb_updates:        # there is a picture: do not wait long
             timeout = min(timeout, 2)
         deadline = time.monotonic() + timeout
@@ -645,37 +671,8 @@ class BochsVm(QemuVm):
 
     # ── keyboard ────────────────────────────────────────────────
 
-    def _rfb_send(self, data):
-        with self._send_lock:       # tapping() sends from its own thread
-            self._rfb.sendall(data)
-
     def _key(self, keysym, down):
-        self._rfb_send(struct.pack(">BBHI", 4, 1 if down else 0, 0, keysym))
-
-    @contextlib.contextmanager
-    def tapping(self, key, every=0.25):
-        """Taps `key` in the background while the block runs, whatever the
-        block is doing (a screen read can wait seconds for an update)."""
-        stop = threading.Event()
-
-        def run():
-            sym = _KEYSYMS[key]
-            while not stop.is_set():
-                try:
-                    self._key(sym, True)
-                    self._key(sym, False)
-                except (OSError, AttributeError):
-                    return          # Bochs is gone; the block will say so
-                stop.wait(every)
-
-        t = threading.Thread(target=run, daemon=True)
-        t.start()
-        try:
-            yield
-        finally:
-            stop.set()
-            t.join()
-            time.sleep(0.1)         # the last tap reaches the guest
+        self._rfb.sendall(struct.pack(">BBHI", 4, 1 if down else 0, 0, keysym))
 
     def press(self, *keys, hold_ms=20, device=None):
         if device is not None:
