@@ -87,7 +87,7 @@ static uint32_t exec_build_start_stack(uint8_t *top_page, uint32_t va_top,
 }
 
 /* App directories (docs/compatibility.md, "Apps with more than one
-   architecture"). The path is NAME.APP/ARCH_APP_ELF, a path like any other,
+   architecture"). The path is NAME.APP/ARCH_APP_FILE, a path like any other,
    so at most FAT16_PATH_MAX bytes and the 0. */
 #define EXEC_APP_PATH_MAX (FAT16_PATH_MAX + 1)
 
@@ -103,9 +103,9 @@ static int exec_is_app(const char *name) {
         && exec_lower(t[3]) == 'p' && t[-1] != '/';
 }
 
-/* NAME.APP -> NAME.APP/ARCH_APP_ELF in out; 0 if it does not fit. */
+/* NAME.APP -> NAME.APP/ARCH_APP_FILE in out; 0 if it does not fit. */
 static int exec_app_path(const char *name, char out[EXEC_APP_PATH_MAX]) {
-    const char *suffix = "/" ARCH_APP_ELF;
+    const char *suffix = "/" ARCH_APP_FILE;
     uint32_t i = 0, j = 0;
     while (name[i]) {
         if (i >= EXEC_APP_PATH_MAX - 1) return 0;
@@ -231,12 +231,12 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
     /* The program is found by the SAME lookup every file open uses,
        vfs_open(): the ramfs first (flat, read-only, system programs — a disk
        file can never shadow one), then FAT16 resolved against the caller's
-       cwd (so "run tools/hello.elf" works like "cat tools/x.txt"). There is
+       cwd (so "run tools/hello.bapp" works like "cat tools/x.txt"). There is
        no second lookup loop here on purpose: a duplicated dirent lookup is
        exactly how earlier FAT16 bugs happened. The vfs_fd_t is a local, never
        entered in any process's fd table. */
     /* An app directory (NAME.APP) holds one ELF per architecture; this
-       system loads the one named ARCH_APP_ELF inside it. The manifest next to
+       system loads the one named ARCH_APP_FILE inside it. The manifest next to
        it is for people and installers: the kernel reads no text format, and
        the ELF's own ABI note decides whether it may run (exec_abi_gate). */
     /* 256 bytes: from the heap, not the 4 KB kernel stack */

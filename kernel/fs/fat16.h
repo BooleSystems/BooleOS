@@ -160,6 +160,17 @@ int fat16_unlink(uint32_t dir_cluster, const char *path, fat16_busy_fn busy);
    deleted/free slots; otherwise same as fat16_unlink(). Returns 0 or -1. */
 int fat16_rmdir(uint32_t dir_cluster, const char *path, fat16_busy_fn busy);
 
+/* Renames or moves the entry at old_path to new_path (both resolved like
+   fat16_find, on the same volume), keeping its data where it is (0.35).
+   Returns 0, -NOS_ENOENT (old_path or new_path's directory missing),
+   -NOS_EEXIST (another entry already has the new name; nothing is
+   replaced), -NOS_EINVAL (a name FAT cannot hold, ".", "..", or a
+   directory into itself), -NOS_EBUSY (busy() says the file is open),
+   -NOS_ENOSPC, -NOS_ENODEV or -NOS_EIO. A directory that is someone's cwd
+   may move: a cwd is kept as a cluster, which does not change. */
+int fat16_rename(uint32_t dir_cluster, const char *old_path, const char *new_path,
+                 fat16_busy_fn busy);
+
 /* process_exit() calls this: a process killed in the middle of a file system
    call gives the lock back (Phase 30). */
 struct process;

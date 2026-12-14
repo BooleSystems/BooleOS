@@ -251,7 +251,7 @@ rebooting, and it also turns a guest reset into a shutdown).
 
 `make inject FILE=path/to/file [NAME=name.ext]` copies a file into the
 root of `build/disk.img` with `mcopy`, without rebuilding the ISO. It is
-host-side only. Since Phase 19 the kernel can `exec()` a program from FAT16 (`run name.elf`, see `docs/sdk.md`), so it is also how you try your own
+host-side only. Since Phase 19 the kernel can `exec()` a program from FAT16 (`run name.bapp`, see `docs/sdk.md`), so it is also how you try your own
 program without rebuilding the ISO. Don't run it while QEMU has the image open.
 
 `make run-reboot-test` is also the target for testing the **crash handler**

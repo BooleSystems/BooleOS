@@ -4,7 +4,7 @@ it, and does not keep growing under process load (Phase 27-A,
 docs/memory.md "Kernel heap").
 
 exec() reads a program file whole into one kmalloc() buffer, so running
-user/bigprog.c (a file of about 1 MB, copied to the disk as BIGPROG.ELF)
+user/bigprog.c (a file of about 1 MB, copied to the disk as BIGPROG.BAPP)
 makes the heap grow by about 1 MB and then frees that buffer. After that:
 
 - Heap free must be above 1 MB: the grown space came back as one free
@@ -51,7 +51,7 @@ def settled(vm, want=None):
 
 
 def bigprog(vm):
-    vm.type_line("run bigprog.elf")
+    vm.type_line("run bigprog.bapp")
     m = vm.wait_serial(RESULT_RE, 60)
     if m.group(1) != "OK":
         raise TestFailure(m.group(0))
@@ -60,11 +60,11 @@ def bigprog(vm):
 
 
 def run(ctx):
-    elf = os.path.join(BUILD, "user", "bigprog.elf")
+    elf = os.path.join(BUILD, "user", "bigprog.bapp")
     if not os.path.exists(elf):
         raise TestFailure("%s not built" % elf)
     loops = ctx.runs or LOOPS
-    with booted_vm(ctx, disk_files=[(elf, "BIGPROG.ELF")]) as vm:
+    with booted_vm(ctx, disk_files=[(elf, "BIGPROG.BAPP")]) as vm:
         before = settled(vm)
         bigprog(vm)
         vm.command("cat readme.txt")   # warm-up for the short program too

@@ -65,8 +65,8 @@ void _start(int argc, char **argv, char **envp) {
 
 ```
 cd sdk
-make                 # builds every *.c in this directory to build/<name>.elf
-make hello.elf       # or just one
+make                 # builds every *.c in this directory to build/<name>.bapp
+make hello.bapp      # or just one
 ```
 
 To write your own program, add `myprog.c` next to `hello.c` and run `make` again. The Makefile reuses the same compiler flags, linker script and library sources as the programs shipped with the system, so nothing needs to be copied or configured.
@@ -83,7 +83,7 @@ Put the program on the BooleOS disk (`build/disk.img` at the repository root) an
 
 ```
 cd sdk
-make inject PROG=hello          # copies build/hello.elf to the disk as hello.elf
+make inject PROG=hello          # copies build/hello.bapp to the disk as hello.bapp
 cd ../tools
 make run                        # boots BooleOS with that disk (the ISO is not rebuilt)
 ```
@@ -91,15 +91,15 @@ make run                        # boots BooleOS with that disk (the ISO is not r
 then, at the BooleOS prompt:
 
 ```
-> run hello.elf
+> run hello.bapp
 ```
 
 The edit-run loop is: change the `.c` file, `make inject PROG=...`, start QEMU, `run ...`. Notes:
 
 - **Close QEMU before injecting**: do not modify the disk image while QEMU has it open.
 - The disk keeps the file until you delete `build/disk.img` (`make clean` in `tools/` does), so you inject once per change, not once per run.
-- File names can be long since 0.35 (up to 255 characters, docs/filesystem.md "Long names"): `my_long_program.elf` is fine. Names are case-insensitive and keep the case they were made with. Before 0.35 only 8.3 names worked (8 characters, a dot, 3).
-- A program on the disk can be run from any directory with a path (`run docs/hello.elf`), relative to your current directory, like any file. Programs that ship inside the ISO (`shell`, `cat`, `edit`, ...) are looked up first and cannot be replaced by a file with the same name on the disk.
+- File names can be long since 0.35 (up to 255 characters, docs/filesystem.md "Long names"): `my_long_program.bapp` is fine. Names are case-insensitive and keep the case they were made with. Before 0.35 only 8.3 names worked (8 characters, a dot, 3).
+- A program on the disk can be run from any directory with a path (`run docs/hello.bapp`), relative to your current directory, like any file. Programs that ship inside the ISO (`shell`, `cat`, `edit`, ...) are looked up first and cannot be replaced by a file with the same name on the disk.
 - `run` starts the program and returns to the prompt immediately; the program's output appears on the same screen.
 - Programs launched with `run` get no arguments. (A program can start another one with an argument using `nos_exec(name, arg)` and read it with `nos_getarg()`.)
 - A program file can be at most 16 MB, and code, data and `.bss` together must fit below the user stack at 32 MB (programs are linked at 16 MB). The kernel reads the whole file into its heap before loading it.
@@ -108,15 +108,15 @@ If the shell says `[EXEC] not found: name`, the file is not on the disk (or the 
 
 ## Ship it as an app
 
-A single `.elf` file is enough for a program that runs on 32-bit x86 only. To
+A single `.bapp` file is enough for a program that runs on 32-bit x86 only. To
 ship one download that will also carry the builds of later ports, make an app
 directory:
 
 ```
-python3 tools/mkapp.py out hello 1.0 i686=sdk/build/hello.elf
+python3 tools/mkapp.py out hello 1.0 i686=sdk/build/hello.bapp
 ```
 
-writes `out/HELLO.APP/` with `I686.ELF` and a `MANIFEST`. Copy the directory to
+writes `out/HELLO.APP/` with `I686.BAPP` and a `MANIFEST`. Copy the directory to
 the disk (`mcopy -s -i build/disk.img out/HELLO.APP ::/`) and `run hello.app`
 loads the build for the machine it runs on. The layout is in
 `docs/compatibility.md`, "Apps with more than one architecture".

@@ -151,7 +151,8 @@ typedef enum {
     UMSG_SH_COPY_CANNOT_CREATE,
     UMSG_SH_COPY_WRITE_FAILED,
     UMSG_SH_COPY_SAME,
-    UMSG_SH_MV_KEPT_SOURCE,
+    UMSG_SH_MV_KEPT_SOURCE,      /* unused since 0.35: mv renames */
+    UMSG_SH_MV_FAILED,
 
     UMSG_COUNT
 } umsg_id_t;

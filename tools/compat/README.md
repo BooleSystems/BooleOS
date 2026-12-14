@@ -5,7 +5,7 @@ every program here on the kernel being tested and compares what it prints with
 the `.out` file next to it. A change that breaks a program built for an
 earlier release fails the test (docs/compatibility.md, "Before and after 1.0").
 
-Layout: one directory per release, `<major>.<minor>/`, holding `NAME.ELF`,
+Layout: one directory per release, `<major>.<minor>/`, holding `NAME.ELF` (`NAME.BAPP` from 0.35 on),
 built by that release with that release's libnos, and `NAME.out`, one Python
 regular expression per line that the program's output lines must match in
 order. Blank output lines are ignored.
@@ -15,11 +15,12 @@ order. Blank output lines are ignored.
   program still loads before 1.0. It reads the time with the obsolete
   `SYS_UPTIME`.
 - `0.28/HELLO.ELF`: the same, from the `v0.28.0` tree.
-- From 0.29 on, each release adds `<X.Y>/ABICHECK.ELF` and `ABICHECK.out`:
+- From 0.29 on, each release adds `<X.Y>/ABICHECK.ELF` (`ABICHECK.BAPP` from
+  0.35 on, when programs were renamed) and `ABICHECK.out`:
   `user/abicheck.c` as that release built it. `abicheck.out` in this
   directory is what the current build of `abicheck` must print; when a
-  release is closed, copy `build-test/user/abicheck.elf` to
-  `<X.Y>/ABICHECK.ELF` and `abicheck.out` to `<X.Y>/ABICHECK.out`, with the
+  release is closed, copy `build-test/user/abicheck.bapp` to
+  `<X.Y>/ABICHECK.BAPP` and `abicheck.out` to `<X.Y>/ABICHECK.out`, with the
   `\d+\.\d+` of its first line replaced by the release's ABI version
   (CLAUDE.md, release checklist; `release_checklist` fails without them).
   That is the program ABI of `kernel/abi_note.h`, not the release number:

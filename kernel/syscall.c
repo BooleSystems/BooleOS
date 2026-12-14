@@ -988,6 +988,24 @@ static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
     return r < 0 ? (uint32_t)r : 0;
 }
 
+/* rename(old, new) on the disk (0.35, fat16_rename()). The two paths come
+   from the heap: 2 x 256 bytes is too much for the 4 KB kernel stack. */
+static uint32_t sys_rename(const char *user_old, const char *user_new) {
+    if (!user_old || !user_new) return NOS_ERR(NOS_EFAULT);
+    process_t *cur = process_current();
+    if (!cur) return NOS_ERR(NOS_ESRCH);
+
+    char *kold = kmalloc(2 * USER_STR_MAX);
+    if (!kold) return NOS_ERR(NOS_ENOMEM);
+    char *knew = kold + USER_STR_MAX;
+    int r = copy_user_str(cur, (uaddr_t)user_old, kold, USER_STR_MAX);
+    if (!r) r = copy_user_str(cur, (uaddr_t)user_new, knew, USER_STR_MAX);
+    if (!r) r = fat16_available() ? fat16_rename(cur->cwd_cluster, kold, knew, fat16_entry_busy)
+                                  : -NOS_ENODEV;
+    kfree(kold);
+    return r < 0 ? (uint32_t)r : 0;
+}
+
 /* Only ever mutates cur->cwd_cluster on confirmed success (fat16_resolve_dir
    returning 1) — every failure path (path doesn't exist, names a file
    instead of a directory, or an I/O error) returns early without
@@ -1803,6 +1821,8 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_DIR_READ:     return sys_dir_read(arg1, arg2, arg3);
         case SYS_SPAWN:        return sys_spawn(arg1);
         case SYS_SYSINFO:      return sys_sysinfo(arg1);
+        case SYS_RENAME:       return sys_rename((const char *)(uintptr_t)arg1,
+                                                 (const char *)(uintptr_t)arg2);
         default:
             /* Serial only: a program must not be able to write to the
                screen through a bad call (docs/compatibility.md, R5). */

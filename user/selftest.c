@@ -981,7 +981,7 @@ void _start(int argc, char **argv, char **envp) {
 
     /* 19. exec() from FAT16 (Phase 19). Until now exec() only loaded programs
        from the ramfs baked into the ISO. Here the ramfs program "cat" is
-       COPIED to a FAT16 file (st_cat.elf) and then launched from there with
+       COPIED to a FAT16 file (st_cat.bapp) and then launched from there with
        SYS_EXEC_PIPE, stdin <- pipe 1, stdout -> pipe 2: the parent feeds a
        known string in and checks the same string comes back. That proves the
        whole path: exec()'s lookup finds a program that exists only on disk,
@@ -995,16 +995,16 @@ void _start(int argc, char **argv, char **envp) {
         const char *why = 0;
 
         int src = nos_open("cat");                   /* ramfs */
-        int dst = nos_create("st_cat.elf");          /* FAT16 */
+        int dst = nos_create("st_cat.bapp");          /* FAT16 */
         if (src < 0)      why = "could not open the ramfs program \"cat\"";
-        else if (dst < 0) why = "could not create st_cat.elf on FAT16 (no disk?)";
-        else if (nos_write_file(dst, "", 0) != 0) why = "could not truncate st_cat.elf";
+        else if (dst < 0) why = "could not create st_cat.bapp on FAT16 (no disk?)";
+        else if (nos_write_file(dst, "", 0) != 0) why = "could not truncate st_cat.bapp";
         else {
             for (;;) {
                 int r = nos_read(src, chunk, sizeof(chunk));
                 if (r < 0) { why = "reading the ramfs program failed"; break; }
                 if (r == 0) break;
-                if (nos_write(dst, chunk, (unsigned)r) != r) { why = "writing st_cat.elf failed"; break; }
+                if (nos_write(dst, chunk, (unsigned)r) != r) { why = "writing st_cat.bapp failed"; break; }
             }
         }
         if (src >= 0) nos_close(src);
@@ -1018,8 +1018,8 @@ void _start(int argc, char **argv, char **envp) {
                 why = "nos_pipe() #2 failed";
                 nos_close(p1[0]); nos_close(p1[1]);
             } else {
-                int pid = nos_exec_pipe("st_cat.elf", p1[0], p2[1]);
-                if (pid < 0) why = "exec of st_cat.elf (FAT16) failed";
+                int pid = nos_exec_pipe("st_cat.bapp", p1[0], p2[1]);
+                if (pid < 0) why = "exec of st_cat.bapp (FAT16) failed";
                 else if (nos_write(p1[1], msg, mlen) != (int)mlen) why = "writing to the program's stdin failed";
                 nos_close(p1[0]); nos_close(p1[1]); nos_close(p2[1]);
 
@@ -1067,19 +1067,19 @@ void _start(int argc, char **argv, char **envp) {
         /* (b) the first 100 bytes of a real ELF: valid header, program
            headers pointing past the end of the file */
         int src = nos_open("cat");
-        int tf  = nos_create("st_trunc.elf");
+        int tf  = nos_create("st_trunc.bapp");
         if (!why && (src < 0 || tf < 0 || nos_write_file(tf, "", 0) != 0))
-            why = "could not create st_trunc.elf";
+            why = "could not create st_trunc.bapp";
         if (!why) {
             int r = nos_read(src, hdr, 100);
-            if (r != 100 || nos_write(tf, hdr, 100) != 100) why = "could not write st_trunc.elf";
+            if (r != 100 || nos_write(tf, hdr, 100) != 100) why = "could not write st_trunc.bapp";
         }
         if (src >= 0) nos_close(src);
         if (tf >= 0)  nos_close(tf);
-        if (!why && nos_exec("st_trunc.elf", 0) >= 0) why = "a truncated ELF was accepted by exec()";
+        if (!why && nos_exec("st_trunc.bapp", 0) >= 0) why = "a truncated ELF was accepted by exec()";
 
         /* (c) a name that does not exist anywhere */
-        if (!why && nos_exec("st_nothere.elf", 0) >= 0) why = "a missing program was reported as launched";
+        if (!why && nos_exec("st_nothere.bapp", 0) >= 0) why = "a missing program was reported as launched";
 
         if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
@@ -1496,7 +1496,7 @@ void _start(int argc, char **argv, char **envp) {
     {
         const char *tname = "cleanup: every test file and directory deleted";
         static const char *files[] = {
-            "st_root.txt", "st_big.txt", "st_cat.elf", "st_bad.bin", "st_trunc.elf",
+            "st_root.txt", "st_big.txt", "st_cat.bapp", "st_bad.bin", "st_trunc.bapp",
             "selftest_dir/st_sub.txt", "selftest_dir/st_mark.txt",
             "st_d1/st_d2/st_d3/st_deep.txt",
             "st_unl.txt", "st_open.txt", "st_full/st_in.txt", "st_kind.txt",
@@ -1747,7 +1747,7 @@ void _start(int argc, char **argv, char **envp) {
     }
     {
         const char *tname = "exec() of a missing or empty program name fails";
-        if (nos_exec("nosuchprog", 0) >= 0 || nos_exec("", 0) >= 0 || nos_exec_pipe("nosuch.elf", -1, -1) >= 0)
+        if (nos_exec("nosuchprog", 0) >= 0 || nos_exec("", 0) >= 0 || nos_exec_pipe("nosuch.bapp", -1, -1) >= 0)
             st_fail(tname, "exec() returned a pid");
         else
             st_pass(tname);
@@ -1911,7 +1911,7 @@ void _start(int argc, char **argv, char **envp) {
         uint64_t a = 0, b = 0;
         nos_echo_t e;
         if (nos_open("st_none29.txt") != -NOS_ENOENT)            why = "open() of a missing file did not return -ENOENT";
-        else if (nos_exec("st_none29.elf", 0) != -NOS_ENOENT)     why = "exec() of a missing program did not return -ENOENT";
+        else if (nos_exec("st_none29.bapp", 0) != -NOS_ENOENT)     why = "exec() of a missing program did not return -ENOENT";
         else if (nos_close(77) != -NOS_EBADF)                     why = "close() of a bad fd did not return -EBADF";
         else if (nos_read(77, &c, 1) != -NOS_EBADF)               why = "read() of a bad fd did not return -EBADF";
         else if (nos_kill(99999u) != -NOS_ESRCH)                  why = "kill() of a missing pid did not return -ESRCH";
@@ -2036,7 +2036,7 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && nos_spawn(&rq) != -NOS_EINVAL) why = "spawn with a short size did not return -EINVAL";
             rq.size = sizeof rq; rq.name = 0;
             if (!why && nos_spawn(&rq) != -NOS_EFAULT) why = "spawn with no name did not return -EFAULT";
-            rq.name = (uint64_t)(uintptr_t)"st_none35.elf";
+            rq.name = (uint64_t)(uintptr_t)"st_none35.bapp";
             if (!why && nos_spawn(&rq) != -NOS_ENOENT) why = "spawn of a missing program did not return -ENOENT";
             rq.name = (uint64_t)(uintptr_t)"cat"; rq.stdin_fd = 77;
             if (!why && nos_spawn(&rq) != -NOS_EBADF) why = "spawn with a bad fd did not return -EBADF";
@@ -2555,6 +2555,78 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && nos_sleep(0) != 0) why = "sleep(0) failed";
         }
         if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 52. rename() (0.35, docs/syscalls.md SYS_RENAME): in place, a change of
+       case only, to a long name, into a subdirectory, and a whole directory
+       to another parent (its ".." must follow, so getcwd() from inside it
+       names the new place). Refused: a taken name (-EEXIST, nothing
+       replaced), a missing file, a directory into itself, an open file. */
+    {
+        const char *tname = "rename(): files, case, long names, directories, and refusals (35)";
+        const char *why = 0;
+        static char got[16];
+        int fd;
+
+        nos_unlink("st_ren.txt"); nos_unlink("st_ren2.txt"); nos_unlink("st_rx.txt");
+        nos_unlink("st_ry.txt"); nos_unlink("St-Rename-Long-Name.text");
+        nos_unlink("st_rd/moved.txt"); nos_unlink("st_rd2/inner/moved.txt");
+        nos_rmdir("st_rd2/inner"); nos_rmdir("st_rd2"); nos_rmdir("st_rd");
+
+        if (st_make_file("st_ren.txt", "ren\n") != 0)                       why = "could not create st_ren.txt (no disk?)";
+        else if (nos_rename("st_ren.txt", "st_ren2.txt") != 0)              why = "rename(st_ren.txt, st_ren2.txt) failed";
+        else if (st_file_exists("st_ren.txt"))                              why = "the old name still opens after rename()";
+        else if (!st_file_exists("st_ren2.txt"))                            why = "the new name does not open after rename()";
+        else if (nos_rename("st_ren2.txt", "ST_REN2.TXT") != 0)             why = "a rename that only changes case failed";
+        else if (nos_rename("ST_REN2.TXT", "St-Rename-Long-Name.text") != 0) why = "rename() to a long name failed";
+        else if (nos_mkdir("st_rd") != 0)                                   why = "mkdir(st_rd) failed";
+        else if (nos_rename("St-Rename-Long-Name.text", "st_rd/moved.txt") != 0) why = "rename() into a subdirectory failed";
+        else if (st_file_exists("St-Rename-Long-Name.text"))                why = "the long name still opens after the move";
+        if (!why) {
+            memset(got, 0, sizeof got);
+            fd = nos_open("st_rd/moved.txt");
+            if (fd < 0) why = "st_rd/moved.txt does not open";
+            else {
+                if (nos_read(fd, got, sizeof got - 1) != 4 || strcmp(got, "ren\n") != 0)
+                    why = "the moved file does not hold its data";
+                nos_close(fd);
+            }
+        }
+        if (!why) {
+            if (st_make_file("st_rx.txt", "x\n") != 0)                       why = "could not create st_rx.txt";
+            else if (nos_rename("st_rx.txt", "st_rd/moved.txt") != -NOS_EEXIST) why = "rename() onto a taken name did not return -EEXIST";
+            else if (!st_file_exists("st_rx.txt"))                          why = "a refused rename() deleted its source";
+            else if (nos_rename("st_nope.txt", "st_nope2.txt") != -NOS_ENOENT) why = "rename() of a missing file did not return -ENOENT";
+            else if (nos_rename("st_rd", "st_rd/sub") != -NOS_EINVAL)      why = "rename() of a directory into itself did not return -EINVAL";
+        }
+        if (!why) {
+            fd = nos_open("st_rx.txt");
+            if (fd < 0) why = "st_rx.txt does not open";
+            else {
+                if (nos_rename("st_rx.txt", "st_ry.txt") != -NOS_EBUSY) why = "rename() of an open file did not return -EBUSY";
+                nos_close(fd);
+            }
+        }
+        if (!why) {
+            if (nos_mkdir("st_rd2") != 0)                                   why = "mkdir(st_rd2) failed";
+            else if (nos_rename("st_rd", "st_rd2/inner") != 0)              why = "rename() of a directory to another parent failed";
+            else if (st_dir_exists("st_rd"))                                why = "the old directory name still exists";
+            else if (nos_chdir("st_rd2/inner") != 0)                        why = "cd into the moved directory failed";
+            else {
+                if (!st_cwd_is("/st_rd2/inner"))                             why = "getcwd() inside the moved directory is wrong (stale \"..\")";
+                else if (!st_file_exists("moved.txt"))                       why = "the moved directory lost its file";
+                nos_chdir("/");
+            }
+        }
+        nos_unlink("st_rx.txt"); nos_unlink("st_ry.txt"); nos_unlink("st_ren.txt"); nos_unlink("st_ren2.txt");
+        nos_unlink("St-Rename-Long-Name.text"); nos_unlink("st_rd/moved.txt");
+        if (nos_unlink("st_rd2/inner/moved.txt") != 0 && !why)               why = "cleanup: unlink(st_rd2/inner/moved.txt) failed";
+        if (nos_rmdir("st_rd2/inner") != 0 && !why)                          why = "cleanup: rmdir(st_rd2/inner) failed";
+        if (nos_rmdir("st_rd2") != 0 && !why)                                why = "cleanup: rmdir(st_rd2) failed";
+        nos_rmdir("st_rd");
+
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 

@@ -9,8 +9,9 @@
    lower-case 8.3 name lists it lower case; two names whose 8.3 aliases
    collide (longfilename-one.txt, longfilename-two.txt) are two files; a
    100-character name is made and read; mkdir of a long directory name, a file
-   copied into it, cd into it and pwd shows the long name; mv from one long
-   name to another; rm of a long name leaves nothing behind; a name with ':'
+   copied into it, cd into it and pwd shows the long name; mv of that
+   directory to another long name (0.35 rename), cd and cat inside it; mv from
+   one long name to another; rm of a long name leaves nothing behind; a name with ':'
    is refused. A 13-byte prefix of a long name does not open it (no silent
    truncation to 8.3 any more).
 3. On the host, after a clean power-off: fsck.vfat -n finds nothing wrong
@@ -73,6 +74,15 @@ def _steps(ctx, vm):
     out = vm.command("cat inner-long-file.txt")
     _check("long name line 059" in out, "cat inside the long directory", out)
     vm.command("cd /")
+    out = vm.command("mv A-Long-Directory-Name Moved-Long-Directory")
+    _check(not out.strip(), "mv of a long directory printed something", out)
+    out = vm.command("cd Moved-Long-Directory")
+    _check(not out.strip(), "cd into the moved directory printed something", out)
+    out = vm.command("pwd")
+    _check("/Moved-Long-Directory" in out, "pwd inside the moved directory", out)
+    out = vm.command("cat inner-long-file.txt")
+    _check("long name line 059" in out, "cat inside the moved directory", out)
+    vm.command("cd /")
 
     out = vm.command("mv longfilename-one.txt renamed-long-file.txt")
     _check(not out.strip(), "mv between long names printed something", out)
@@ -97,13 +107,13 @@ def _host(img, kind, what):
     listing = subprocess.run(["mdir", "-i", tgt, "::/"], stdout=subprocess.PIPE,
                              universal_newlines=True, check=True).stdout
     for name in ("HostMadeLongName.text", "My-Notes-For-Today.Text", "renamed-long-file.txt",
-                 "A-Long-Directory-Name", HUNDRED):
+                 "Moved-Long-Directory", HUNDRED):
         if name not in listing:
             raise TestFailure("%s: mtools does not list %s:\n%s" % (what, name, listing))
     for gone in ("longfilename-one.txt", "longfilename-two.txt"):
         if gone in listing:
             raise TestFailure("%s: mtools still lists %s:\n%s" % (what, gone, listing))
-    back = subprocess.run(["mtype", "-i", tgt, "::/A-Long-Directory-Name/inner-long-file.txt"],
+    back = subprocess.run(["mtype", "-i", tgt, "::/Moved-Long-Directory/inner-long-file.txt"],
                           stdout=subprocess.PIPE, check=True).stdout.decode("latin-1")
     if back != PAYLOAD:
         raise TestFailure("%s: the copy in the long directory read by mtools differs (%d vs %d bytes)"

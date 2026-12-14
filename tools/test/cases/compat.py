@@ -2,8 +2,8 @@
 """Programs built by earlier releases still run (Phase 29,
 docs/compatibility.md, tools/compat/README.md).
 
-Every tools/compat/<X.Y>/NAME.ELF goes on the test disk and is run from the
-shell, and so is the current build's user/abicheck.elf. What each prints on
+Every tools/compat/<X.Y>/NAME.ELF (NAME.BAPP from 0.35 on) goes on the test disk and is run from the
+shell, and so is the current build's user/abicheck.bapp. What each prints on
 the serial port must match its .out file: one regular expression per line,
 matched in order against the program's output lines (other lines, like the
 kernel's "spawned:" line, may come between them). A program built before
@@ -30,19 +30,22 @@ def programs():
     for v in versions:
         vdir = os.path.join(COMPAT, v)
         for f in sorted(os.listdir(vdir)):
-            if not f.endswith(".ELF"):
+            if f.endswith(".ELF"):          # up to 0.34
+                name, ext = f[:-4], ".ELF"
+            elif f.endswith(".BAPP"):       # from 0.35 on
+                name, ext = f[:-5], ".BAPP"
+            else:
                 continue
-            name = f[:-4]
             exp = os.path.join(vdir, name + ".out")
             if not os.path.exists(exp):
                 raise TestFailure("tools/compat/%s/%s has no %s.out" % (v, f, name))
             major, minor = key(v)
-            disk = "%s%d%02d.ELF" % (name[:5], major, minor)
+            disk = "%s%d%02d%s" % (name[:5], major, minor, ext)
             out.append((os.path.join(vdir, f), disk, read_expected(exp), "%s %s" % (v, name)))
-    cur = os.path.join(BUILD, "user", "abicheck.elf")
+    cur = os.path.join(BUILD, "user", "abicheck.bapp")
     if not os.path.exists(cur):
         raise TestFailure("%s not built" % cur)
-    out.append((cur, "ABICHECK.ELF", read_expected(os.path.join(COMPAT, "abicheck.out")),
+    out.append((cur, "ABICHECK.BAPP", read_expected(os.path.join(COMPAT, "abicheck.out")),
                 "current abicheck"))
     return out
 

@@ -49,7 +49,7 @@ AR = i686-elf-ar
 
 .PHONY: all clean
 
-all: $(BUILD)/init.elf $(BUILD)/spintest.elf $(BUILD)/shell.elf $(BUILD)/edit.elf $(BUILD)/forktest.elf $(BUILD)/selftest.elf $(BUILD)/cat.elf $(BUILD)/inputmon.elf $(BUILD)/raster.elf $(BUILD)/bigmem.elf $(BUILD)/bigprog.elf $(BUILD)/abicheck.elf $(BUILD)/install.elf $(BUILD)/doom.elf $(LIBSTDIO) $(LIBC)
+all: $(BUILD)/init.bapp $(BUILD)/spintest.bapp $(BUILD)/shell.bapp $(BUILD)/edit.bapp $(BUILD)/forktest.bapp $(BUILD)/selftest.bapp $(BUILD)/cat.bapp $(BUILD)/inputmon.bapp $(BUILD)/raster.bapp $(BUILD)/bigmem.bapp $(BUILD)/bigprog.bapp $(BUILD)/abicheck.bapp $(BUILD)/install.bapp $(BUILD)/doom.bapp $(LIBSTDIO) $(LIBC)
 
 $(LIBNOS): lib/booleos.c lib/booleos.h lib/arch/$(ARCH)/nos_arch.h ../kernel/abi_note.h
 	@mkdir -p $(BUILD)/lib
@@ -81,30 +81,30 @@ $(BUILD)/doom/dg_booleos.o: doom/dg_booleos.c lib/booleos.h
 	@mkdir -p $(BUILD)/doom
 	$(CC) $(CFLAGS) -Ilib -Idoom/engine -c -o $@ $<
 
-$(BUILD)/doom.elf: $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
+$(BUILD)/doom.bapp: $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
 	$(CC) $(CFLAGS) -T link.ld -o $@ $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 $(LIBMSG): lib/messages.c lib/messages.h
 	@mkdir -p $(BUILD)/lib
 	$(CC) $(CFLAGS) -c -o $@ lib/messages.c
 
-$(BUILD)/init.elf: init.c link.ld $(LIBNOS)
+$(BUILD)/init.bapp: init.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ init.c $(LIBNOS) $(LDLIBS)
 
-$(BUILD)/spintest.elf: spintest.c link.ld $(LIBNOS)
+$(BUILD)/spintest.bapp: spintest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ spintest.c $(LIBNOS) $(LDLIBS)
 
-$(BUILD)/shell.elf: shell.c link.ld lib/messages.h ../kernel/version.h $(LIBNOS) $(LIBMSG)
+$(BUILD)/shell.bapp: shell.c link.ld lib/messages.h ../kernel/version.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ shell.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
-$(BUILD)/edit.elf: edit.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
+$(BUILD)/edit.bapp: edit.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ edit.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
-$(BUILD)/inputmon.elf: inputmon.c link.ld lib/messages.h ../kernel/input_event.h $(LIBNOS) $(LIBMSG)
+$(BUILD)/inputmon.bapp: inputmon.c link.ld lib/messages.h ../kernel/input_event.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ inputmon.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
@@ -114,27 +114,27 @@ $(BUILD)/font_data.o: ../kernel/drivers/font_data.c ../kernel/drivers/font.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ ../kernel/drivers/font_data.c
 
-$(BUILD)/raster.elf: raster.c link.ld lib/messages.h ../kernel/fb_info.h ../kernel/version.h $(BUILD)/font_data.o $(LIBNOS) $(LIBMSG)
+$(BUILD)/raster.bapp: raster.c link.ld lib/messages.h ../kernel/fb_info.h ../kernel/version.h $(BUILD)/font_data.o $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ raster.c $(BUILD)/font_data.o $(LIBNOS) $(LIBMSG) $(LDLIBS)
 
 # bigmem (Phase 27): helper of the selftest, a 12 MB .bss (see bigmem.c).
-$(BUILD)/bigmem.elf: bigmem.c link.ld $(LIBNOS)
+$(BUILD)/bigmem.bapp: bigmem.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ bigmem.c $(LIBNOS) $(LDLIBS)
 
 # abicheck (Phase 29): not in the ramfs; the compat case puts it on the test
 # disk, and each release keeps its copy in tools/compat/<X.Y>/.
-$(BUILD)/abicheck.elf: abicheck.c link.ld ../kernel/abi_note.h $(LIBNOS) $(LIBSTDIO) $(LIBC)
+$(BUILD)/abicheck.bapp: abicheck.c link.ld ../kernel/abi_note.h $(LIBNOS) $(LIBSTDIO) $(LIBC)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ abicheck.c $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 # install (Phase 32-B): the installer, run from the install media.
-$(BUILD)/install.elf: install.c link.ld ../kernel/disk_api.h $(LIBNOS) $(LIBSTDIO)
+$(BUILD)/install.bapp: install.c link.ld ../kernel/disk_api.h $(LIBNOS) $(LIBSTDIO)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ install.c $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
-$(BUILD)/forktest.elf: forktest.c link.ld $(LIBNOS)
+$(BUILD)/forktest.bapp: forktest.c link.ld $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ forktest.c $(LIBNOS) $(LDLIBS)
 
@@ -148,15 +148,15 @@ $(BUILD)/bigprog_data.o: ../tools/gen_bigprog_data.py
 	    --rename-section .data=.data.bigprog,alloc,load,data,contents \
 	    bigprog_data.bin bigprog_data.o
 
-$(BUILD)/bigprog.elf: bigprog.c link.ld $(BUILD)/bigprog_data.o $(LIBNOS)
+$(BUILD)/bigprog.bapp: bigprog.c link.ld $(BUILD)/bigprog_data.o $(LIBNOS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ bigprog.c $(BUILD)/bigprog_data.o $(LIBNOS) $(LDLIBS)
 
-$(BUILD)/selftest.elf: selftest.c selftest_libc.c link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
+$(BUILD)/selftest.bapp: selftest.c selftest_libc.c link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ selftest.c selftest_libc.c $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
-$(BUILD)/cat.elf: cat.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
+$(BUILD)/cat.bapp: cat.c link.ld lib/messages.h $(LIBNOS) $(LIBMSG)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T link.ld -o $@ cat.c $(LIBNOS) $(LIBMSG) $(LDLIBS)
 

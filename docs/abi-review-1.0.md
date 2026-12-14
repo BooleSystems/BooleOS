@@ -117,7 +117,14 @@ sees, so they land before the ABI is frozen.
    The owner chose (14 Dec) to give the disk long names first, so a name like
    `notes-viewer.bapp` is possible. **Done in 0.35:** VFAT long names on FAT16
    and FAT32 (docs/filesystem.md, "Long names"); paths and the `exec`
-   argument go up to 255 bytes. The rename itself is next.
+   argument go up to 255 bytes. **Done in 0.35:** programs are `.bapp`: the
+   build, the SDK (`make inject PROG=hello`, `run hello.bapp`), app
+   directories (`NAME.APP/I686.BAPP`, `ARCH_APP_FILE`), the tests and the
+   docs. The kernel never looked at a program's name ending and still does
+   not, so a file named `.elf` still runs if its note allows it; since 1.0
+   refuses every program built before 1.0, an `.elf` program from an older
+   release is refused anyway. The kernel image stays `booleos.elf`: GRUB
+   loads it, it is not a BooleOS program. Balun and the site follow.
 3. **The ABI gets its own version number,** separate from the system's. ABI 1
    is the one frozen at 1.0. The major number changes only on a break (2);
    compatible additions, such as a new system call or note key, are 1.1, 1.2.

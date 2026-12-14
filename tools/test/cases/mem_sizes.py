@@ -25,11 +25,11 @@ SIZES = (("32M", 28 * 1024, 32 * 1024),
 
 
 def run(ctx):
-    elf = os.path.join(BUILD, "user", "bigprog.elf")
+    elf = os.path.join(BUILD, "user", "bigprog.bapp")
     if not os.path.exists(elf):
         raise TestFailure("%s not built" % elf)
     for mem, lo, hi in SIZES:
-        with booted_vm(ctx, subdir=mem, mem=mem, disk_files=[(elf, "BIGPROG.ELF")]) as vm:
+        with booted_vm(ctx, subdir=mem, mem=mem, disk_files=[(elf, "BIGPROG.BAPP")]) as vm:
             m = re.search(r"\[PMM\] Total: (\d+)KB", vm.serial())
             if not m:
                 raise TestFailure("-m %s: no [PMM] Total line" % mem)
@@ -37,7 +37,7 @@ def run(ctx):
             if not lo <= total <= hi:
                 raise TestFailure("-m %s: [PMM] Total %d KB, want %d..%d"
                                   % (mem, total, lo, hi))
-            vm.type_line("run bigprog.elf")
+            vm.type_line("run bigprog.bapp")
             r = vm.wait_serial(r"bigprog: (OK|FAIL)[^\n]*", 60)
             if r.group(1) != "OK":
                 raise TestFailure("-m %s: %s" % (mem, r.group(0)))

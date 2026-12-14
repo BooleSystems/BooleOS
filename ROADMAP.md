@@ -34,13 +34,6 @@ Asked by the owner on 2026-12-13, after playing DOOM with a Freedoom WAD. It all
 - Faster seeking in large files: today every seek walks the FAT chain from the start, and a 28 MB WAD takes about a minute to start.
 - DOOM checked playable on v86, the emulator the site uses.
 
-## Also before 1.0
-
-Left by the DOOM port:
-
-- `rename` as a system call.
-- A shell `run` that waits for the program.
-
 ## Not blocking
 
 - Safe Mode: an erase action, and a disk check with "verify only" and "verify and repair".

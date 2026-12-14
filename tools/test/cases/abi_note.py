@@ -3,14 +3,14 @@
 (Phase 28, kernel/abi_note.h, docs/compatibility.md R10).
 
 Patched copies of built programs go on the VM's disk:
-  NEWABI.ELF  forktest, its note says ABI 255.0, newer than this kernel.
+  NEWABI.BAPP  forktest, its note says ABI 255.0, newer than this kernel.
               `run` must print "this program needs a newer BooleOS (ABI
               255.0)" and the program must not start.
-  NONOTE.ELF  its note's owner name is changed, so the program has no
+  NONOTE.BAPP  its note's owner name is changed, so the program has no
               BooleOS note (what every program built before 0.28 looks like).
               Before 1.0 it must still run, with one warning on the serial
               log only.
-  NEEDX.ELF   Raster, its REQUIRES entry asks for a bit no kernel has yet:
+  NEEDX.BAPP   Raster, its REQUIRES entry asks for a bit no kernel has yet:
               refused as "needs something this BooleOS does not have".
 Then a second VM boots the "text mode" GRUB entry, where the `raster` command
 must be refused with "needs a graphical screen" (Raster asks for one with
@@ -55,17 +55,17 @@ def requires_offset(data, what):
 
 
 def run(ctx):
-    elf = os.path.join(BUILD, "user", "forktest.elf")
+    elf = os.path.join(BUILD, "user", "forktest.bapp")
     if not os.path.exists(elf):
         raise TestFailure("%s not built" % elf)
     with open(elf, "rb") as f:
         data = f.read()
-    off = note_offset(data, "forktest.elf")
+    off = note_offset(data, "forktest.bapp")
     major, minor = struct.unpack_from("<HH", data, off + 24)
-    with open(os.path.join(BUILD, "user", "raster.elf"), "rb") as f:
+    with open(os.path.join(BUILD, "user", "raster.bapp"), "rb") as f:
         raster = f.read()
     needx = bytearray(raster)
-    struct.pack_into("<I", needx, requires_offset(raster, "raster.elf"), 0x80000000)
+    struct.pack_into("<I", needx, requires_offset(raster, "raster.bapp"), 0x80000000)
 
     tmp = tempfile.mkdtemp(prefix="abi_note.")
     newer = bytearray(data)
@@ -73,23 +73,23 @@ def run(ctx):
     nonote = bytearray(data)
     nonote[off + 12] = ord("X")               # "XooleOS": not our note any more
     paths = []
-    for name, blob in (("newabi.elf", newer), ("nonote.elf", nonote), ("needx.elf", needx)):
+    for name, blob in (("newabi.bapp", newer), ("nonote.bapp", nonote), ("needx.bapp", needx)):
         p = os.path.join(tmp, name)
         with open(p, "wb") as f:
             f.write(blob)
         paths.append((p, name.upper()))
 
     with booted_vm(ctx, disk_files=paths) as vm:
-        out = vm.command("run newabi.elf")
-        if "this program needs a newer BooleOS (ABI 255.0): newabi.elf" not in out:
+        out = vm.command("run newabi.bapp")
+        if "this program needs a newer BooleOS (ABI 255.0): newabi.bapp" not in out:
             raise TestFailure("newer ABI not refused as expected: %r" % out)
-        if "spawned: newabi.elf" in out:
+        if "spawned: newabi.bapp" in out:
             raise TestFailure("a program built for a newer ABI was started")
         ctx.note("note %d.%d in the build; a copy marked 255.0 is refused" % (major, minor))
 
-        vm.type_line("run nonote.elf")
-        vm.wait_serial(r"warning: no BooleOS ABI note \(built before 0\.28\?\): nonote\.elf", 30)
-        vm.wait_serial(r"spawned: nonote\.elf", 30)
+        vm.type_line("run nonote.bapp")
+        vm.wait_serial(r"warning: no BooleOS ABI note \(built before 0\.28\?\): nonote\.bapp", 30)
+        vm.wait_serial(r"spawned: nonote\.bapp", 30)
         vm.wait_serial(r"forktest: I'm the parent", 60)
         vm.wait_serial(r"forktest: I'm the child", 60)
         time.sleep(1)   # forktest's last lines out before the next command is typed
@@ -98,10 +98,10 @@ def run(ctx):
             raise TestFailure("the no-note warning was drawn on the screen")
         ctx.note("a copy with no note still runs, warning on serial only")
 
-        out = vm.command("run needx.elf")
-        if "this program needs something this BooleOS does not have: needx.elf" not in out:
+        out = vm.command("run needx.bapp")
+        if "this program needs something this BooleOS does not have: needx.bapp" not in out:
             raise TestFailure("an unknown REQUIRES bit was not refused: %r" % out)
-        if "spawned: needx.elf" in out:
+        if "spawned: needx.bapp" in out:
             raise TestFailure("a program whose requirements are missing was started")
         ctx.note("an unknown REQUIRES bit is refused")
 

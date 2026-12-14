@@ -125,12 +125,13 @@ static const char *const g_umsgs[] = {
     [UMSG_SH_USAGE_RMDIR] = "usage: rmdir <dir>\n",
     [UMSG_SH_RMDIR_FAILED] = "rmdir: could not delete (no such directory, not empty, or someone's current directory): ",
     [UMSG_SH_USAGE_CP] = "usage: cp <file> <new file>\n",
-    [UMSG_SH_USAGE_MV] = "usage: mv <file> <new file>\n",
+    [UMSG_SH_USAGE_MV] = "usage: mv <file or directory> <new name>\n",
     [UMSG_SH_COPY_CANNOT_OPEN] = ": cannot open: ",
     [UMSG_SH_COPY_CANNOT_CREATE] = ": cannot create (no disk, path missing, or a directory): ",
     [UMSG_SH_COPY_WRITE_FAILED] = ": write failed (disk full?): ",
     [UMSG_SH_COPY_SAME] = ": the destination is the source itself or a file in use\n",
     [UMSG_SH_MV_KEPT_SOURCE] = "mv: copied, but could not delete the original: ",
+    [UMSG_SH_MV_FAILED] = ": cannot move (file in use, a directory, a directory into itself, or a name the disk cannot hold): ",
 };
 
 /* Compile-time check: the table must reach exactly UMSG_COUNT entries (its

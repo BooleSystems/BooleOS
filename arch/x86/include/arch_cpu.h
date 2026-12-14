@@ -8,9 +8,10 @@
 #include <stdint.h>
 
 /* The file exec() loads from an app directory (NAME.APP, docs/compatibility.md
-   "Apps with more than one architecture"): one ELF per architecture, named for
-   it, so a 32-bit x86 system reads I686.ELF and ignores the others. */
-#define ARCH_APP_ELF "I686.ELF"
+   "Apps with more than one architecture"): one program per architecture, named
+   for it, so a 32-bit x86 system reads I686.BAPP and ignores the others
+   (I686.ELF before 0.35, when programs were renamed to .bapp). */
+#define ARCH_APP_FILE "I686.BAPP"
 
 /* Saves EFLAGS and disables interrupts; irq_restore() puts the saved EFLAGS
    back. Nestable, unlike a bare cli/sti: a section entered with interrupts

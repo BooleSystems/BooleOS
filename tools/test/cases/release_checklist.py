@@ -110,7 +110,8 @@ def run(ctx):
     # this release keeps its abicheck for the compat case (tools/compat/README.md)
     if vkey >= (0, 29):
         cdir = os.path.join(ROOT, "tools", "compat", "%d.%d" % vkey)
-        for f in ("ABICHECK.ELF", "ABICHECK.out"):
+        # programs are .bapp from 0.35 on (pre-freeze decision 2)
+        for f in ("ABICHECK.BAPP" if vkey >= (0, 35) else "ABICHECK.ELF", "ABICHECK.out"):
             if not os.path.exists(os.path.join(cdir, f)):
                 bad.append("tools/compat/%d.%d/%s is missing (copy it from the closing build)" % (vkey + (f,)))
         outp = os.path.join(cdir, "ABICHECK.out")

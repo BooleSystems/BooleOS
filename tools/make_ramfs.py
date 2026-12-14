@@ -9,7 +9,7 @@ Image format:
   [file data]
 
 Usage:
-  make_ramfs.py out.img name1=file1.elf [name2=file2.elf ...]
+  make_ramfs.py out.img name1=file1.bapp [name2=file2.bapp ...]
 """
 
 import sys

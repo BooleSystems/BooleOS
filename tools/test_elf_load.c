@@ -93,7 +93,7 @@ static int try_load(const unsigned char *img, uint32_t size, uint32_t *entry) {
         uint32_t mj, mn;
         (void)elf_abi_check(g, size, &pol, &mj, &mn);
     }
-    g_pages_left = MAXMAP;   /* bigprog.elf needs ~1300 pages */
+    g_pages_left = MAXMAP;   /* bigprog.bapp needs ~1300 pages */
     return elf_load(1, g, size, entry);
 }
 
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
             }
         }
 
-        /* A big program (bigprog.elf, 1 MB file, 5 MB in memory; bigmem.elf,
+        /* A big program (bigprog.bapp, 1 MB file, 5 MB in memory; bigmem.bapp,
            a small file with 12 MB of .bss) gets a coarser truncation step and
            fewer fuzz rounds, or this takes minutes: each load maps every page
            it gets to, so what counts is the memory size, not the file size.

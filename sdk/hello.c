@@ -2,7 +2,7 @@
 /* booleos/sdk/hello.c — the smallest useful BooleOS program: a template.
  *
  * Build it with `make` in this directory, put it on the disk with
- * `make inject PROG=hello`, then in the BooleOS shell type:  run hello.elf
+ * `make inject PROG=hello`, then in the BooleOS shell type:  run hello.bapp
  *
  * The rules for a BooleOS program:
  *   - the entry point is `_start` (there is no main() and no C runtime);

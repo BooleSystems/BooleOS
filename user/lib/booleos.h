@@ -150,6 +150,14 @@ int nos_pageref(const void *addr);
 int nos_unlink(const char *path);
 int nos_rmdir(const char *path);
 
+/* SYS_RENAME (0.35) — renames or moves a file or directory on the disk
+   without copying its data (both paths relative to the caller's cwd, on the
+   same disk). Returns 0, or -NOS_ENOENT, -NOS_EEXIST (the new name is taken;
+   nothing is replaced), -NOS_EINVAL (a name the disk cannot hold, or a
+   directory into itself), -NOS_EBUSY (the file is open), -NOS_ENOSPC,
+   -NOS_ENODEV (no disk), -NOS_ENAMETOOLONG, -NOS_EFAULT. */
+int nos_rename(const char *old_path, const char *new_path);
+
 /* SYS_PING (Phase 24-C) — one ICMP echo request to ip (host order: 10.0.2.2
    is 0x0A000202) with sequence number seq; waits up to timeout_ticks for
    the reply (0 = 100 ticks, 1 s). Returns the round trip in ticks (10 ms

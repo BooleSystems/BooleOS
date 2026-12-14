@@ -88,8 +88,8 @@ All the items below, none skipped silently:
 - [ ] PROGRESS.md updated (current phase, technical debt, next phase).
 - [ ] `docs/syscalls.md` checked against `kernel/syscall.h` (see the syscall
   numbers section).
-- [ ] `tools/compat/<X.Y>/ABICHECK.ELF` and `ABICHECK.out` in the closing
-  commit (from 0.29, `tools/compat/README.md`): the `user/abicheck.elf` of the
+- [ ] `tools/compat/<X.Y>/ABICHECK.BAPP` (`.ELF` up to 0.34) and `ABICHECK.out` in the closing
+  commit (from 0.29, `tools/compat/README.md`): the `user/abicheck.bapp` of the
   closing build and a copy of `tools/compat/abicheck.out` whose first line
   names the release's ABI version. `release_checklist` fails without them,
   and the `compat` case runs every stored copy on each new kernel.

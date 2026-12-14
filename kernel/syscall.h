@@ -121,6 +121,10 @@
 #define SYS_SYSINFO       56  /* sysinfo(info) — memory in bytes (64 bits), page size, processes running and
                                   their limit, in a nos_sysinfo_t (kernel/sysinfo.h) → 0, or -EINVAL (short
                                   size), -EFAULT; replaces SYS_MEMINFO (0.35) */
+#define SYS_RENAME        57  /* rename(old, new) — renames or moves a file or directory on the disk,
+                                  keeping its data → 0, or -ENOENT, -EEXIST (never replaces), -EINVAL,
+                                  -EBUSY (the file is open), -ENOSPC, -ENODEV, -ENAMETOOLONG, -EFAULT,
+                                  -ENOMEM, -EIO (0.35) */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 

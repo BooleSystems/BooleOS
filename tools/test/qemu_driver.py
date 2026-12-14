@@ -228,7 +228,7 @@ class QemuVm:
         xHCI before the chipset's, 0.35).
         disk_files: (host path, 8.3 name) pairs copied with mcopy into the
         root of this VM's disk copy before boot (Phase 27: a program too big
-        for the ramfs). A name may hold directories ("HELLO.APP/I686.ELF"),
+        for the ramfs). A name may hold directories ("HELLO.APP/I686.BAPP"),
         made with mmd first. The template itself is never written.
         gdb: start the CPU stopped, with QEMU's gdb stub on a socket of its
         own; gdb_stub() then gives a GdbStub to stop the kernel at a symbol
@@ -384,7 +384,7 @@ class QemuVm:
         made = set()
         for host_path, name in self.disk_files:
             parts = name.split("/")
-            for k in range(1, len(parts)):     # "APP.APP/I686.ELF": make APP.APP first
+            for k in range(1, len(parts)):     # "APP.APP/I686.BAPP": make APP.APP first
                 d = "/".join(parts[:k])
                 if d not in made:
                     subprocess.run(["mmd", "-i", mtools_target(self.disk_path, self.disk_kind), "::/" + d],

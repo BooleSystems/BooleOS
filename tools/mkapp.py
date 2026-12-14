@@ -3,9 +3,9 @@
 """Makes an app directory (Phase 29, docs/compatibility.md "Apps with more
 than one architecture").
 
-    tools/mkapp.py OUT_DIR NAME VERSION ARCH=FILE.elf [ARCH=FILE.elf ...]
+    tools/mkapp.py OUT_DIR NAME VERSION ARCH=FILE.bapp [ARCH=FILE.bapp ...]
 
-writes OUT_DIR/NAME.APP/ with one <ARCH>.ELF per architecture (I686.ELF for
+writes OUT_DIR/NAME.APP/ with one <ARCH>.BAPP per architecture (I686.BAPP for
 32-bit x86, the only one today) and a MANIFEST:
 
     name=NAME
@@ -15,7 +15,7 @@ writes OUT_DIR/NAME.APP/ with one <ARCH>.ELF per architecture (I686.ELF for
 
 `abi` is the lowest ABI note of the ELF files in it, read from the files
 themselves (kernel/abi_note.h). The kernel reads none of the manifest; exec()
-loads <ARCH>.ELF for the machine it runs on and checks that file's own note.
+loads <ARCH>.BAPP for the machine it runs on and checks that file's own note.
 NAME is the 8.3 base name, up to 8 characters A-Z, 0-9, '_' or '-'."""
 
 import os
@@ -63,7 +63,7 @@ def main(argv):
     app = os.path.join(out, name + ".APP")
     os.makedirs(app, exist_ok=True)
     for arch, path, _ in builds:
-        with open(path, "rb") as src, open(os.path.join(app, arch.upper() + ".ELF"), "wb") as dst:
+        with open(path, "rb") as src, open(os.path.join(app, arch.upper() + ".BAPP"), "wb") as dst:
             dst.write(src.read())
     lowest = min(abi for _, _, abi in builds)
     with open(os.path.join(app, "MANIFEST"), "w", encoding="ascii", newline="\n") as f:

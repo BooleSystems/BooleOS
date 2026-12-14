@@ -438,7 +438,7 @@ almost nobody used it and it was still code to secure. So:
 
 Decided and built in 0.29. An app that ships for more than one architecture is
 a directory named `NAME.APP` (an 8.3 name until 0.35; the disk takes long names since) that
-holds one ELF per architecture and a manifest:
+holds one program (a `.bapp`, ELF inside) per architecture and a manifest:
 
 ```
 HELLO.APP/
@@ -446,14 +446,14 @@ HELLO.APP/
                 version=1.2
                 arches=i686
                 abi=0.29
-  I686.ELF      32-bit x86, the only build today
-  X86_64.ELF    later, when the x86-64 port exists (and AARCH64.ELF,
-  RISCV64.ELF   RISCV64.ELF, LOONG64.ELF, one per port)
+  I686.BAPP     32-bit x86, the only build today
+  X86_64.BAPP   later, when the x86-64 port exists (and AARCH64.BAPP,
+  RISCV64.BAPP  RISCV64.BAPP, LOONG64.BAPP, one per port)
 ```
 
-- `run hello.app` (and `exec()`) load `HELLO.APP/I686.ELF` on a 32-bit x86
+- `run hello.app` (and `exec()`) load `HELLO.APP/I686.BAPP` (`I686.ELF` before 0.35) on a 32-bit x86
   system. The file name comes from one constant per architecture,
-  `ARCH_APP_ELF` in `arch/x86/include/arch_cpu.h`. Files for other
+  `ARCH_APP_FILE` in `arch/x86/include/arch_cpu.h`. Files for other
   architectures are never opened.
 - An app with no file for this architecture fails with `-ENOEXEC` and the line
   "no build for this computer in app: NAME.APP"; a missing app fails with

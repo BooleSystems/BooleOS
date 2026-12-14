@@ -59,9 +59,9 @@ To add a new user program to the ramfs (the same steps used to add
 1. Write `user/<name>.c` (see `user/forktest.c` for a minimal example:
    `#include "lib/booleos.h"` for syscalls — no raw `int $0x80` needed —
    entry point `_start`).
-2. Add a build rule for it to `user/Makefile` (a `$(BUILD)/<name>.elf`
+2. Add a build rule for it to `user/Makefile` (a `$(BUILD)/<name>.bapp`
    target, and add that target to `all`'s dependency list).
-3. In `tools/Makefile`: add a `<NAME>_ELF = $(BUILD)/user/<name>.elf`
+3. In `tools/Makefile`: add a `<NAME>_ELF = $(BUILD)/user/<name>.bapp`
    variable, add it to `$(RAMFS_IMG)`'s prerequisite list, and add
    `<name>=$(<NAME>_ELF)` to the `make_ramfs.py` invocation's argument
    list.

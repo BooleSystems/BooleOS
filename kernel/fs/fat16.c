@@ -1744,6 +1744,93 @@ static int fat16_rmdir_l(uint32_t dir_cluster, const char *path, fat16_busy_fn b
     return delete_entry(parent, &f, 1, busy);
 }
 
+/* ── rename (0.35) ──────────────────────────────────────────────────────
+   Gives an entry a new name, in the same directory or another one on the
+   same volume, without copying its data. The new entries (long name and
+   short entry, every other field copied from the old short entry) are
+   written first and the old ones marked deleted after: a crash between the
+   two leaves the file under both names, never under none. A directory that
+   moves gets its ".." pointed at the new parent. */
+static found_t g_ren_old, g_ren_new;   /* under the fs lock, too big for the stack */
+
+static int fat16_rename_l(uint32_t dir_cluster, const char *old_path, const char *new_path,
+                          fat16_busy_fn busy) {
+    if (!g_ready) return -NOS_ENODEV;
+    if (!old_path || !new_path) return -NOS_EINVAL;
+
+    uint32_t oparent;
+    int r = find_entry(dir_cluster, old_path, &oparent, &g_ren_old);
+    if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
+    int is_dir = (g_ren_old.e.attr & ATTR_DIRECTORY) != 0;
+    uint32_t first = de_first(&g_ren_old.e);
+
+    uint32_t nparent;
+    const char *nname;
+    r = resolve_path(dir_cluster, new_path, &nparent, &nname);
+    if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
+    if (is_dot_name(nname)) return -NOS_EINVAL;
+    if (!long_name_ok(nname)) return -NOS_EINVAL;
+
+    r = dir_find(nparent, nname, &g_ren_new);
+    if (r < 0) return -NOS_EIO;
+    if (r == 1 && (g_ren_new.lba != g_ren_old.lba || g_ren_new.idx != g_ren_old.idx))
+        return -NOS_EEXIST;   /* another entry has that name: never replaced */
+
+    if (is_dir && nparent != oparent) {
+        /* not into itself or one of its own subdirectories */
+        uint32_t c = nparent;
+        for (int depth = 0; c != 0; depth++) {
+            if (c == first || depth > 64) return -NOS_EINVAL;
+            found_t *up = &g_ren_new;
+            r = dir_find(c, "..", up);
+            if (r != 1) return r < 0 ? -NOS_EIO : -NOS_EINVAL;
+            c = de_first(&up->e);
+        }
+    }
+
+    if (!is_dir && busy) {
+        /* an open file keeps its 8.3 name, which may change */
+        uint32_t flags = irq_save();
+        int in_use = busy(oparent, g_ren_old.n83, first, 0);
+        irq_restore(flags);
+        if (in_use) return -NOS_EBUSY;
+    }
+
+    fat16_dirent_t e;
+    int need_lfn;
+    r = new_short_entry(nparent, nname, g_ren_old.e.attr, &e, &need_lfn);
+    if (r < 0) return r;
+    uint8_t ntres = e.reserved[0];
+    uint8_t name[8], ext[3];
+    for (int j = 0; j < 8; j++) name[j] = e.name[j];
+    for (int j = 0; j < 3; j++) ext[j] = e.ext[j];
+    e = g_ren_old.e;                       /* size, first cluster, times, attributes */
+    for (int j = 0; j < 8; j++) e.name[j] = name[j];
+    for (int j = 0; j < 3; j++) e.ext[j] = ext[j];
+    e.reserved[0] = ntres;
+
+    r = dir_insert(nparent, g_new, build_entries(nname, need_lfn, &e));
+    if (r < 0) return r;
+
+    r = mark_deleted(g_ren_old.lba, g_ren_old.idx, 0, g_ren_old.n83);
+    if (r < 0) return r == -NOS_ENOENT ? -NOS_EIO : r;
+    for (uint32_t k = 0; k < g_ren_old.nlfn; k++) {
+        r = mark_deleted(g_ren_old.lfn_lba[k], g_ren_old.lfn_idx[k], 1, g_ren_old.n83);
+        if (r == -NOS_EIO) return r;
+    }
+
+    if (is_dir && nparent != oparent && first >= 2) {
+        uint32_t lba = fat16_cluster_to_lba(first);
+        if (block_read_sector(lba, dir_buf) < 0) return -NOS_EIO;
+        fat16_dirent_t *dd = &((fat16_dirent_t *)dir_buf)[1];
+        if (dd->name[0] == '.' && dd->name[1] == '.') {
+            de_set_first(dd, nparent);     /* 0 when the new parent is the root */
+            if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
+        }
+    }
+    return 0;
+}
+
 /* ── One file system operation at a time (Phase 30) ─────────────────────
    Each public call below runs whole under one lock, so two processes can no
    longer interleave inside it: before 0.30 only each disk sector was
@@ -1831,4 +1918,8 @@ int fat16_unlink(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
 }
 int fat16_rmdir(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
     FS_LOCKED(fat16_rmdir_l(dir_cluster, path, busy));
+}
+int fat16_rename(uint32_t dir_cluster, const char *old_path, const char *new_path,
+                 fat16_busy_fn busy) {
+    FS_LOCKED(fat16_rename_l(dir_cluster, old_path, new_path, busy));
 }

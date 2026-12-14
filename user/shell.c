@@ -290,11 +290,10 @@ static void sh_cmd_err(const char *cmd, umsg_id_t id, const char *what) {
     if (what) { sh_puts(what); sh_puts("\n"); }
 }
 
-/* cp / mv (Phase 31). Files only; the destination is a file path, not a
-   directory to copy into. The copy streams 512 bytes at a time through the
-   shell, so there is no size limit beyond the disk. mv is a copy followed
-   by deleting the original: FAT16 has no rename call yet, and the original
-   is deleted only once every byte is written. Returns 0 on success. */
+/* cp / mv (Phase 31). The destination is a file path, not a directory to
+   copy into. The copy streams 512 bytes at a time through the shell, so
+   there is no size limit beyond the disk. Since 0.35 mv is nos_rename(): no
+   data is copied, and directories move too. Returns 0 on success. */
 static int sh_copy(const char *cmd, const char *src, const char *dst) {
     static char buf[512];
     if (strcmp(src, dst) == 0) { sh_cmd_err(cmd, UMSG_SH_COPY_SAME, 0); return -1; }
@@ -337,12 +336,19 @@ static void cmd_cp(char *args) {
 static void cmd_mv(char *args) {
     char *src, *dst;
     if (!sh_two_words(args, &src, &dst)) { sh_puts(msg(UMSG_SH_USAGE_MV)); return; }
-    if (sh_copy("mv", src, dst) != 0) return;
-    if (nos_unlink(src) < 0) {
-        sh_puts(msg(UMSG_SH_MV_KEPT_SOURCE));
-        sh_puts(src);
-        sh_puts("\n");
+    if (strcmp(src, dst) == 0) { sh_cmd_err("mv", UMSG_SH_COPY_SAME, 0); return; }
+    int r = nos_rename(src, dst);
+    if (r == -NOS_EEXIST) {
+        /* as with cp, an existing file is replaced; a directory is not (the
+           unlink refuses it). -EBUSY: the destination is open, or it is the
+           source under another spelling. */
+        int u = nos_unlink(dst);
+        if (u == -NOS_EBUSY) { sh_cmd_err("mv", UMSG_SH_COPY_SAME, 0); return; }
+        if (u == 0) r = nos_rename(src, dst);
     }
+    if (r == 0) return;
+    if (r == -NOS_ENOENT) sh_cmd_err("mv", UMSG_SH_COPY_CANNOT_OPEN, src);
+    else                  sh_cmd_err("mv", UMSG_SH_MV_FAILED, dst);
 }
 
 static void cmd_mkdir(const char *arg) {
@@ -362,7 +368,7 @@ static void cmd_cd(const char *arg) {
 }
 
 static void cmd_pwd(void) {
-    char path[128];
+    static char path[256];   /* long names (0.35): up to 255 bytes */
     int n = nos_getcwd(path, sizeof(path));
     if (n < 0) {
         sh_puts(msg(UMSG_SH_PWD_CANNOT_DETERMINE));

@@ -262,6 +262,10 @@ int nos_rmdir(const char *path) {
     return ret;
 }
 
+int nos_rename(const char *old_path, const char *new_path) {
+    return (int)nos_arch_syscall(SYS_RENAME, (uintptr_t)old_path, (uintptr_t)new_path, 0);
+}
+
 int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_PING, (uintptr_t)(ip), (uintptr_t)(seq), (uintptr_t)(timeout_ticks));

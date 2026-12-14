@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/user/bigprog.c - test program for large executables (Phase 27).
  *
- * It is NOT in the ramfs: the test harness copies build/user/bigprog.elf to
- * the test disk as BIGPROG.ELF (tools/test/cases/bigprog.py) and starts it
- * with "run bigprog.elf", so exec() reads it from FAT16 into the kernel heap.
+ * It is NOT in the ramfs: the test harness copies build/user/bigprog.bapp to
+ * the test disk as BIGPROG.BAPP (tools/test/cases/bigprog.py) and starts it
+ * with "run bigprog.bapp", so exec() reads it from FAT16 into the kernel heap.
  *
  * The file carries BIGPROG_DATA_SIZE bytes of initialized data
  * (bigprog_data.bin, made by tools/gen_bigprog_data.py and turned into an
