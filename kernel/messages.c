@@ -366,6 +366,8 @@ static const char *const g_msgs[] = {
     [MSG_TAG_MOUSE] = "[MOUSE]",
     [MSG_BOOT_MOUSE_INIT] = "PS/2 mouse... ",
     [MSG_BOOT_MOUSE_NONE] = "none\n",
+    [MSG_BOOT_RAMFS_MOVED] = "ramfs module moved above 8 MB, to ",
+    [MSG_BOOT_RAMFS_STAYS_LOW] = "no room above 8 MB for the ramfs module: it stays in low memory (drivers may lack DMA memory)\n",
 };
 
 // Compile-time check: the table must reach exactly MSG_COUNT entries (its

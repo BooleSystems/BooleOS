@@ -20,7 +20,7 @@ It is a hobby project. All of the code is written by AI (Claude), under the dire
 
 **Work with files.** The shell lists and enters folders, copies, moves and deletes files, joins programs with pipes, redirects their input and output, and takes several commands on one line. `edit` is a small text editor. Files live on a real disk (FAT16 or FAT32), so they are still there after a reboot.
 
-**Play DOOM.** Put your own `doom1.wad` or Freedoom on the disk and type `run doom`. Saving and loading work. There is no sound and no mouse in the game.
+**Play DOOM.** Type `run doom`, or pick DOOM in Raster: BooleOS comes with the first level of Freedoom (censored). For the whole game, put your own `doom1.wad` or Freedoom on the disk. Saving and loading work. There is no sound and no mouse in the game.
 
 **Look around the machine.** `ps` shows what is running, `mem` how much memory is free, `lspci` the hardware it found, and `ping` checks whether another machine on the network answers.
 

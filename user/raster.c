@@ -512,16 +512,17 @@ static int ends_with(const char *name, const char *ext) {
     return 1;
 }
 
-/* The files of the disk's top directory whose names end in ext become the
-   tiles (label: the name without ext, description: the whole name), with
-   "back" last. Returns how many files were found. */
+/* The files of the top directory whose names end in ext become the tiles
+   (label: the name without ext, description: the whole name), with "back"
+   last: the boot image's files first (the Freedoom WAD BooleOS ships), then
+   the disk's. Returns how many files were found. */
 static int file_tiles(const tile_t *owner, const char *ext) {
     ntiles = 0;
     nos_dirent_t ent;
     for (uint32_t idx = 0; ntiles < MAX_TILES - 1; idx++) {
         ent.size = sizeof ent;
         if (nos_dir_read("/", idx, &ent) != 1) break;
-        if (ent.type != NOS_FILE_REGULAR || (ent.flags & NOS_FILE_BOOT)) continue;
+        if (ent.type != NOS_FILE_REGULAR) continue;
         if (!ends_with(ent.name, ext) || strlen(ent.name) > ARGS_MAX) continue;
         tile_t *t = &tiles[ntiles++];
         copy_field(t->prog, PROG_MAX, owner->prog, owner->prog + strlen(owner->prog));

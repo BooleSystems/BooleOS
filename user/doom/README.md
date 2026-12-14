@@ -8,4 +8,4 @@ Only the files the engine is built from were copied (the `SRC_DOOM` list of its 
 - `m_config.c`: the default configuration directory is `""` (the current one), so the files are `default.cfg`, `bdoom.cfg` and `doomsav0.dsg` and no `.savegame/` directory is made;
 - `config.h`: `PROGRAM_PREFIX` is `"b"`, so the second configuration file is `bdoom.cfg` (8.3 names).
 
-`dg_booleos.c` is the BooleOS part. No game data is in the repository: put your own `doom1.wad` (the shareware one) or a Freedoom WAD on the disk.
+`dg_booleos.c` is the BooleOS part. The game data in the repository is one censored, cut-down Freedoom Phase 1 level (`tools/freedoom/`, shipped in the boot image as `freedoom1.wad`); for the whole game put your own `doom1.wad` (the shareware one) or a Freedoom WAD on the disk.

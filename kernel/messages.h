@@ -395,6 +395,10 @@ typedef enum {
     MSG_EXEC_NEEDS_SCREEN,
     MSG_EXEC_NEEDS_SSE2,
     MSG_EXEC_NEEDS_UNKNOWN,
+
+    // rc.1: the ramfs module moved out of the low 8 MB
+    MSG_BOOT_RAMFS_MOVED,
+    MSG_BOOT_RAMFS_STAYS_LOW,
     MSG_COUNT
 } msg_id_t;
 

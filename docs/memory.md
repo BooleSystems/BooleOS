@@ -44,6 +44,8 @@ The image claims the memory from 1 MB to 4 MB (an empty section at the end of `a
 
 GRUB is free to load the module anywhere above that. Under UEFI the low memory is mostly the firmware's, and a large ramfs (30 MB, a test build with a WAD inside) landed at 23 MB under OVMF, outside the 0-8 MB identity map, so mounting it page-faulted. Since 0.35.0 `kmain` reads the module through the direct map (`phys_to_virt()`, all the RAM the PMM manages) and, if it lies past that, maps it in the device window (`vmm_map_mmio()`); if neither works the boot says so and goes on without a ramfs.
 
+Under BIOS GRUB still puts the module right after the kernel, at about 4 MB. Since 1.0.0-rc.1 the ramfs carries a game file for DOOM and is near 7 MB, so it filled the low 8 MB that `pmm_alloc_page_low()` hands to the drivers, and the e1000 failed with "out of memory for the descriptor rings" (the xHCI driver takes the same frames). Now `kmain`, right after the PMM starts and before paging, copies a module that starts below 8 MB into the first free run of frames above 8 MB (`pmm_alloc_run()`), frees the whole pages it left from 4 MB up and prints `ramfs module moved above 8 MB, to 0x...`. If there is no such run (a machine with very little RAM), the module stays where it is and the boot says the drivers may lack DMA memory. `boot_ok` checks the move and the e1000 line.
+
 ## Physical memory (PMM)
 
 - Bitmap of 4 KB frames at `0x202000` (16 KB, enough for 512 MB) and a

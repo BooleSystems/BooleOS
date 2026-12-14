@@ -110,6 +110,10 @@ BIGMEM_ELF   = $(BUILD)/user/bigmem.bapp
 INSTALL_ELF  = $(BUILD)/user/install.bapp
 DOOM_ELF     = $(BUILD)/user/doom.bapp
 RAMFS_IMG    = $(BUILD)/ramfs.img
+# The game file DOOM starts with: Freedoom Phase 1, censored and cut down to
+# one level (tools/freedoom/README.md), with Freedoom's licence beside it.
+FREEDOOM_WAD = $(ROOT)/tools/freedoom/freedoom1.wad
+FREEDOOM_TXT = $(ROOT)/tools/freedoom/freedoom-license.txt
 DISK_IMG     = $(BUILD)/disk.img
 GRUB_CFG_IN  = $(ROOT)/tools/grub.cfg.in
 
@@ -201,9 +205,9 @@ USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF)
 $(USER_ELFS): | user
 	@true
 
-$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(DOOM_ELF) $(KERNEL_ELF) $(INSTALL_BOOT_IMG) $(INSTALL_CORE_IMG) $(INSTALL_GRUB_CFG) $(ROOT)/user/raster.apps
+$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(DOOM_ELF) $(KERNEL_ELF) $(INSTALL_BOOT_IMG) $(INSTALL_CORE_IMG) $(INSTALL_GRUB_CFG) $(ROOT)/user/raster.apps $(FREEDOOM_WAD) $(FREEDOOM_TXT)
 	@echo "  RAMFS $@"
-	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps install=$(INSTALL_ELF) doom=$(DOOM_ELF) install-kernel=$(KERNEL_ELF) install-boot.img=$(INSTALL_BOOT_IMG) install-core.img=$(INSTALL_CORE_IMG) install-grub.cfg=$(INSTALL_GRUB_CFG)
+	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps install=$(INSTALL_ELF) doom=$(DOOM_ELF) install-kernel=$(KERNEL_ELF) install-boot.img=$(INSTALL_BOOT_IMG) install-core.img=$(INSTALL_CORE_IMG) install-grub.cfg=$(INSTALL_GRUB_CFG) freedoom1.wad=$(FREEDOOM_WAD) freedoom-license.txt=$(FREEDOOM_TXT)
 
 $(INSTALL_BOOT_IMG):
 	@echo "  GRUB $@"

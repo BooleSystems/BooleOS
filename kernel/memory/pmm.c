@@ -130,6 +130,27 @@ uint32_t pmm_alloc_page_low(void) {
     return addr;
 }
 
+// npages free frames in a row, the lowest run above 8 MB (see pmm.h).
+uint32_t pmm_alloc_run(uint32_t npages) {
+    if (!npages) return 0;
+    uint32_t flags = irq_save();
+    uint32_t addr = 0, run = 0;
+    for (uint32_t page = PMM_LOW_LIMIT / PAGE_SIZE; page < pmm_total; page++) {
+        if (bitmap_test(page)) { run = 0; continue; }
+        if (++run == npages) {
+            uint32_t first = page + 1 - npages;
+            for (uint32_t p = first; p <= page; p++) {
+                bitmap_set(p); pmm_used++;
+                pmm_refcount[p] = 1;
+            }
+            addr = first * PAGE_SIZE;
+            break;
+        }
+    }
+    irq_restore(flags);
+    return addr;
+}
+
 uint32_t pmm_alloc_page_at(uint32_t addr) {
     if (addr & (PAGE_SIZE - 1)) return 0;
     uint32_t page = addr / PAGE_SIZE;

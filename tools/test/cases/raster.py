@@ -13,15 +13,17 @@ colors and layout of user/raster.c, and on the serial lines Raster prints.
    click runs it, a mouse button brings Raster back.
 4. Esc leaves Raster ("raster: done"), the console is back, and none of the
    keys Raster read leak into the shell.
-5. The DOOM tile asks for a .wad file of the disk; on the default disk there
-   is none, and Raster says so on the console and comes back.
+5. The DOOM tile asks for a .wad file; on the default disk the only one is
+   the Freedoom WAD BooleOS ships (freedoom1.wad, in the boot image), so
+   Raster starts `doom -iwad freedoom1.wad` at once; the game reaches its
+   screen, F10 and Y leave it, and a key gives the screen back to Raster.
 6. Many entries, in a second VM: an /apps.txt on the disk adds 20 programs
    (and one that does not exist) to the 6 of raster.apps, so 28 tiles go on
    pages of 3x3. Down past the last row, PgDn, End, Up and the < button move
    across pages (serial "raster: page N of 3" and the pixels agree), a tile
    from apps.txt runs its program, and the missing one says it cannot run.
 7. Picking a file, in a third VM with two .wad files on the disk: the DOOM
-   tile shows them as tiles with "back" last, Esc returns to the programs,
+   tile shows them and the shipped one as tiles with "back" last, Esc returns to the programs,
    and picking the second runs `doom -iwad <that file>` (the files are not
    real WADs, so DOOM stops at once and Raster comes back)."""
 
@@ -171,12 +173,17 @@ def run(ctx):
             vm.press("right")
         scr.wait_selected(DOOM)
         vm.press("ret")
-        vm.wait_serial(r"raster: files to pick: 0 \.wad", 10)
-        vm.wait_serial(r"raster: no file of this kind on the disk: \.wad", 10)
-        vm.wait_serial(r"raster: press a key to go back", 10)
+        vm.wait_serial(r"raster: files to pick: 1 \.wad", 10)
+        vm.wait_serial(r"raster: running doom -iwad freedoom1\.wad", 10)
+        vm.wait_serial(r"I_InitGraphics: Auto-scaling", 180)
+        time.sleep(2)
+        vm.press("f10")
+        time.sleep(1)
+        vm.press("y")
+        vm.wait_serial(r"raster: press a key to go back", 30)
         vm.press("spc")
         scr.wait_selected(DOOM)
-        ctx.note("the DOOM tile with no .wad on the disk says so and comes back")
+        ctx.note("the DOOM tile started the shipped freedoom1.wad at once; quitting came back")
 
         vm.press("esc")
         vm.wait_serial(r"raster: done", 10)
@@ -290,25 +297,27 @@ def pick_file(ctx):
             m = re.search(FB_RE, vm.serial())
             w, h = int(m.group(1)), int(m.group(2))
             grid = Screen(vm, w, h)
-            picks = Screen(vm, w, h, 3)          # the two files and "back"
+            picks = Screen(vm, w, h, 4)   # freedoom1.wad, the two files, "back"
             vm.type_line("raster")
             grid.wait_selected(0)
             for _ in range(DOOM):
                 vm.press("right")
             grid.wait_selected(DOOM)
             vm.press("ret")
-            vm.wait_serial(r"raster: files to pick: 2 \.wad", 10)
+            vm.wait_serial(r"raster: files to pick: 3 \.wad", 10)
             picks.wait_selected(0)
             vm.press("esc")
             grid.wait_selected(DOOM)
-            ctx.note("the DOOM tile shows the two .wad files; Esc goes back to the programs")
+            ctx.note("the DOOM tile shows the shipped WAD and the two .wad files; Esc goes back")
 
             start = vm.cursor
             vm.press("ret")
-            vm.wait_serial(r"raster: files to pick: 2 \.wad", 10)
+            vm.wait_serial(r"raster: files to pick: 3 \.wad", 10)
             picks.wait_selected(0)
             vm.press("right")
             picks.wait_selected(1)
+            vm.press("right")
+            picks.wait_selected(2)
             vm.press("ret")
             m = vm.wait_serial(r"raster: running doom -iwad (\S+)", 10)
             if m.group(1).upper() not in ("ONE.WAD", "TWO.WAD"):
@@ -318,7 +327,7 @@ def pick_file(ctx):
                 raise TestFailure("DOOM faulted on a file that is not a WAD")
             vm.press("spc")
             grid.wait_selected(DOOM)
-            ctx.note("picking the second file ran doom -iwad %s; Raster came back" % m.group(1))
+            ctx.note("picking a disk file ran doom -iwad %s; Raster came back" % m.group(1))
 
             vm.press("esc")
             vm.wait_serial(r"raster: done", 10)

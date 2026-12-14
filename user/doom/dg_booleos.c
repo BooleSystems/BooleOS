@@ -216,6 +216,9 @@ static void loading_screen(void) {
     nos_fb_blit(&all, line);
 
     loading_up = 1;
+    /* For the log, and for the doom test: a small WAD from the boot image
+       can load before a screenshot catches this screen. */
+    printf("doom: loading screen up\n");
     load_text(-1, y, "DOOM", big, LOAD_TITLE);
     y += FONT_H * big + 2 * lh;
     load_text(-1, y, "Loading the game file...", small, LOAD_TEXT);

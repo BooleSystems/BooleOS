@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 """Phase 34: the DOOM port (user/doom, docs/doom.md).
 
-No game data is in the repository, so without a WAD this checks what it can:
-`run doom` loads the program, the engine starts, says it found no game file,
-and the shell comes back with the console.
+BooleOS ships a censored, cut-down Freedoom Phase 1 (freedoom1.wad in the
+boot image, tools/freedoom/README.md), so `run doom` must show the loading
+screen, reach the title screen, start a new game from the menu, walk, fire,
+react to the arrow keys and leave from the menu, with no fault. A WAD that
+is not there (`doom -iwad none.wad`) makes the engine say so, and the shell
+comes back with the console.
 
 With DOOM_WAD=/path/to/a.wad in the environment (the shareware doom1.wad or a
 Freedoom WAD; several WADs separated by ":", like Freedoom's Phase 1 and
-Phase 2) each file is put on a disk of its own, and the game must show its
-loading screen, reach its title
-screen, start a new game from the menu, react to the arrow keys and leave
-from the menu, with no fault."""
+Phase 2) each file is put on a disk of its own and played the same way."""
 
 import os
 import time
@@ -20,17 +20,16 @@ from qemu_driver import booted_vm, TestFailure
 # QEMU only: the game needs the framebuffer, and Bochs boots without one.
 DRIVERS = ("qemu",)
 ORDER = 10
-COST = 10   # seconds on CI, for run.py --shard
+COST = 60   # seconds on CI, for run.py --shard
 
 
 def no_wad(ctx):
     with booted_vm(ctx, subdir="nowad") as vm:
-        vm.type_line("run doom")
-        vm.wait_serial(r"IWAD file not found|Game mode indeterminate", 30)
-        vm.wait_serial(r"command line parameter\.[^\n]*\n", 30)
+        vm.type_line("run doom -iwad none.wad")
+        vm.wait_serial(r"IWAD file 'none\.wad' not found", 30)
         vm.type_line("echo back")
-        vm.wait_serial(r"(?m)^back", 10)
-        ctx.note("without a WAD: DOOM says so and the shell comes back")
+        vm.wait_serial(r"(?m)^back", 30)
+        ctx.note("a WAD that is not there: DOOM says so and the shell comes back")
 
 
 def shot(vm, name):
@@ -40,7 +39,7 @@ def shot(vm, name):
         return f.read()
 
 
-def wait_picture(vm, name, ready, timeout, what):
+def wait_picture(vm, name, ready, timeout, what, every=1.0):
     """Takes screenshots until ready(picture) holds; returns that picture."""
     deadline = time.monotonic() + timeout
     while True:
@@ -49,7 +48,7 @@ def wait_picture(vm, name, ready, timeout, what):
             return picture
         if time.monotonic() > deadline:
             raise TestFailure(what)
-        time.sleep(1)
+        time.sleep(every)
 
 
 def has_colour(picture, rgb):
@@ -104,20 +103,41 @@ def is_doom2(wad):
 
 
 def play(ctx, wad):
-    disk = "fat32" if os.path.getsize(wad) > 16 << 20 else "fat16"
-    doom2 = is_doom2(wad)
-    # The engine knows the game from the file's name: doom2.wad is Doom II.
-    name = "DOOM2.WAD" if doom2 else "DOOM1.WAD"
-    subdir = "play-" + os.path.splitext(os.path.basename(wad))[0].lower()
-    with booted_vm(ctx, subdir=subdir, disk=disk, disk_files=[(wad, name)]) as vm:
+    """Plays wad from a disk of its own, or, with wad None, the WAD that
+    BooleOS ships (Freedoom Phase 1, one level)."""
+    if wad is None:
+        doom2, subdir, opts = False, "play-shipped", {}
+        label = "the shipped freedoom1.wad"
+    else:
+        disk = "fat32" if os.path.getsize(wad) > 16 << 20 else "fat16"
+        doom2 = is_doom2(wad)
+        # The engine knows the game from the file's name: doom2.wad is Doom II.
+        name = "DOOM2.WAD" if doom2 else "DOOM1.WAD"
+        subdir = "play-" + os.path.splitext(os.path.basename(wad))[0].lower()
+        opts = {"disk": disk, "disk_files": [(wad, name)]}
+        label = os.path.basename(wad)
+    with booted_vm(ctx, subdir=subdir, **opts) as vm:
         start = time.monotonic()
         vm.type_line("run doom")
         # While the WAD is read, the loading screen (the name and the keys)
         # is up instead of a black screen.
-        wait_picture(vm, "loading",
-                     lambda p: has_colour(p, LOAD_BG) and has_colour(p, LOAD_TITLE),
-                     15, "no loading screen while the WAD was read")
-        ctx.note("the loading screen showed while the WAD was read")
+        # The shipped WAD comes from the boot image and can be read in about
+        # a second, before a screenshot catches the screen: then the log line
+        # dg_booleos.c prints when it draws the screen has to be there, and
+        # the game's screen must have followed. A WAD on a disk takes longer
+        # and has to be seen.
+        try:
+            wait_picture(vm, "loading",
+                         lambda p: has_colour(p, LOAD_BG) and has_colour(p, LOAD_TITLE),
+                         15, "no loading screen while the WAD was read", every=0.2)
+            ctx.note("the loading screen showed while the WAD was read")
+        except TestFailure:
+            log = vm.serial()
+            if (wad is not None or "doom: loading screen up" not in log
+                    or "I_InitGraphics: Auto-scaling" not in log):
+                raise
+            ctx.note("the WAD was read before a screenshot caught the loading screen; "
+                     "the log shows it was drawn")
         vm.wait_serial(r"I_InitGraphics: Auto-scaling", 180)
         ctx.note("the WAD loaded in %.1f s (from run doom to the game's screen)"
                  % (time.monotonic() - start))
@@ -144,7 +164,13 @@ def play(ctx, wad):
         level = wait_picture(vm, "level", still, 180, "no level appeared after starting a new game")
         for _ in range(10):
             vm.press("left")
-        wait_picture(vm, "turned", lambda p: p != level, 30, "the screen did not change after turning")
+        turned = wait_picture(vm, "turned", lambda p: p != level, 30,
+                              "the screen did not change after turning")
+        # Walk and fire a little: the game runs, not only its first frame.
+        for key in ("up",) * 10 + ("ctrl",) * 3 + ("right",) * 5:
+            vm.press(key)
+        wait_picture(vm, "played", lambda p: p != turned, 30,
+                     "the screen did not change after walking and firing")
         if "[FAULT]" in vm.serial():
             raise TestFailure("DOOM faulted: see the serial log")
         vm.press("f10")
@@ -153,11 +179,12 @@ def play(ctx, wad):
         time.sleep(2)
         vm.type_line("echo back")   # the shell has the console again
         vm.wait_serial(r"(?m)^back", 30)
-        ctx.note("title screen, new game, turning and quitting work with %s" % os.path.basename(wad))
+        ctx.note("title screen, new game, turning, walking, firing and quitting work with %s" % label)
 
 
 def run(ctx):
     no_wad(ctx)
+    play(ctx, None)
     # DOOM_WAD may name several WADs, separated like PATH (for Freedoom,
     # Phase 1 and Phase 2: one Doom and one Doom II game).
     for wad in filter(None, os.environ.get("DOOM_WAD", "").split(os.pathsep)):
