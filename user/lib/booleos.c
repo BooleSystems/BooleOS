@@ -145,6 +145,39 @@ int nos_wait(int pid) {
     return ret;
 }
 
+int nos_wait_status(int pid, nos_wait_status_t *st, uint32_t flags) {
+    return (int)nos_arch_syscall(SYS_WAIT_STATUS, (uintptr_t)pid, (uintptr_t)st, (uintptr_t)flags);
+}
+
+int nos_stat(const char *path, nos_stat_t *st) {
+    return (int)nos_arch_syscall(SYS_STAT, (uintptr_t)path, (uintptr_t)st, 0);
+}
+
+int nos_dir_read(const char *path, uint32_t index, nos_dirent_t *ent) {
+    return (int)nos_arch_syscall(SYS_DIR_READ, (uintptr_t)path, (uintptr_t)index, (uintptr_t)ent);
+}
+
+int nos_sysinfo(nos_sysinfo_t *info) {
+    return (int)nos_arch_syscall(SYS_SYSINFO, (uintptr_t)info, 0, 0);
+}
+
+int nos_spawn(const nos_spawn_t *req) {
+    return (int)nos_arch_syscall(SYS_SPAWN, (uintptr_t)req, 0, 0);
+}
+
+int nos_spawn_simple(const char *name, const char *arg, int in_fd, int out_fd) {
+    nos_spawn_t r;
+    r.size = sizeof r;
+    r.flags = 0;
+    r.name = (uint64_t)(uintptr_t)name;
+    r.arg = (uint64_t)(uintptr_t)arg;
+    r.stdin_fd = in_fd;
+    r.stdout_fd = out_fd;
+    r.stderr_fd = out_fd;
+    r.reserved = 0;
+    return nos_spawn(&r);
+}
+
 int nos_readdir(const char *path) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_READDIR, (uintptr_t)(path), 0, 0);

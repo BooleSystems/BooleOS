@@ -368,14 +368,28 @@ and the total is 48. The harness always gives it a marked test disk.
     `-EINVAL`. Since 0.35 it also checks that names and arguments are not
     cut (`-ENAMETOOLONG`, `-E2BIG`), that a write to a pipe with no reader
     is `-EPIPE` and the wrong end of a pipe is `-EBADF`, and that `getarg()`
-    into 0 bytes is `-ERANGE` and into a null buffer `-EFAULT`. Then it reads the monotonic clock across three ticks: it must
+    into 0 bytes is `-ERANGE` and into a null buffer `-EFAULT`. It also
+    checks `wait_status()`: a child's `exit(42)` arrives as `NOS_END_EXIT`
+    and 42, a killed child as `NOS_END_KILLED`, `NOS_WAIT_NOHANG` on a
+    running child returns 0, a pid that never ran is `-ESRCH`, and an
+    unknown flag, the caller's own pid, a short size and a null pointer are
+    refused. Then `stat()` and `dir_read()`: `/` lists a file of the boot
+    image that `stat()` reports the same, a missing name is `-ENOENT`, a
+    short size `-EINVAL` and a null pointer `-EFAULT`; on a disk, a
+    1234-byte file and a new directory show with the right type and size,
+    both by `stat()` and in the listing, and `dir_read()` of a file is
+    `-ENOTDIR`. `spawn()` starts a second copy of the selftest with an
+    argument (it ends with 7 when its argv is right) and `cat` between two
+    pipes, and refuses a bad size, flag, name or fd; `sysinfo()` must agree
+    with `meminfo()`. Then it reads the monotonic clock across three ticks: it must
     move forward and, divided down to ticks, agree with `nos_uptime()` within
     one. That division is a 64-bit one, so the test also fails to link if
     libgcc is not linked into programs.
 44. **A fault in a program ends only that program** (Phase 30,
     [scheduler.md](scheduler.md) "Faults in programs"): three forked children
     raise a divide error, a page fault on an unmapped address and a
-    protection fault in ring 3. Each must end, `kill()` of its pid must then
+    protection fault in ring 3. Each must end, `wait_status()` must report
+    `NOS_END_FAULT` (since 0.35), `kill()` of its pid must then
     return `-ESRCH`, and the selftest must keep running. The `selftest` case
     also counts the three `[FAULT] stopped selftest` lines on the serial port
     and fails if the crash path (the kernel exception banner, "Restarting into

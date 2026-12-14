@@ -39,6 +39,10 @@
 #include "file_seek.h"
 #include "disk_api.h"
 #include "mem_reserve.h"
+#include "wait_status.h"
+#include "file_info.h"
+#include "spawn.h"
+#include "sysinfo.h"
 #include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */
@@ -73,6 +77,28 @@ int      nos_kbd_flush(void);
 int      nos_setcolor(unsigned fg, unsigned bg);
 int      nos_set_raw_mode(unsigned enable);
 int      nos_wait(int pid);
+/* Waits for pid to end and fills st (set st->size = sizeof *st first):
+   1 when it has ended, 0 with NOS_WAIT_NOHANG while it still runs,
+   -ESRCH for a pid that never ran or ended more than 64 exits ago,
+   -EINVAL for pid 0, the caller's own pid, a short size or unknown flags,
+   -EFAULT for a bad st. */
+int      nos_wait_status(int pid, nos_wait_status_t *st, uint32_t flags);
+/* What path names (set st->size = sizeof *st first): 0, or -ENOENT,
+   -EIO, -EINVAL (short size), -EFAULT, -ENAMETOOLONG. */
+int      nos_stat(const char *path, nos_stat_t *st);
+/* Entry number index of the directory path (NULL or "" = the current one),
+   set ent->size = sizeof *ent first: 1 filled, 0 past the last entry, or
+   -ENOENT, -ENOTDIR, -EIO, -EINVAL, -EFAULT. "/" lists the boot image's
+   files (NOS_FILE_BOOT) before the disk's. */
+int      nos_dir_read(const char *path, uint32_t index, nos_dirent_t *ent);
+/* Starts a program as req says (kernel/spawn.h): its pid, or an error. */
+int      nos_spawn(const nos_spawn_t *req);
+/* nos_spawn() filled in: name with arg (NULL for none), reading in_fd and
+   writing out_fd (-1 for the keyboard and the screen). */
+int      nos_spawn_simple(const char *name, const char *arg, int in_fd, int out_fd);
+/* Memory and processes (set info->size = sizeof *info first): 0, or
+   -EINVAL for a short size, -EFAULT for a bad info. */
+int      nos_sysinfo(nos_sysinfo_t *info);
 
 /* SYS_READDIR — path may be NULL/empty for the caller's cwd. */
 int  nos_readdir(const char *path);

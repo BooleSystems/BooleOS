@@ -106,6 +106,21 @@
                                   maximum), -EEXIST (already reserved), -ENOMEM (Phase 34-B) */
 #define SYS_SLEEP         51  /* sleep(ms) — stops the caller for at least ms milliseconds → 0
                                   (Phase 34-B) */
+#define SYS_WAIT_STATUS   52  /* wait_status(pid, st, flags) — waits for pid and fills a nos_wait_status_t
+                                  (kernel/wait_status.h) with how it ended → 1, 0 (NOS_WAIT_NOHANG and
+                                  still running), or -ESRCH (no such pid), -EINVAL, -EFAULT (0.35) */
+#define SYS_STAT          53  /* stat(path, st) — fills a nos_stat_t (kernel/file_info.h): file or directory,
+                                  size in bytes, whether it is in the boot image → 0, or -ENOENT, -EIO,
+                                  -EINVAL (short size), -EFAULT, -ENAMETOOLONG (0.35) */
+#define SYS_DIR_READ      54  /* dir_read(path, index, ent) — entry number index of a directory (null or ""
+                                  = the current one) into a nos_dirent_t → 1, 0 past the last entry, or
+                                  -ENOENT, -ENOTDIR, -EIO, -EINVAL, -EFAULT (0.35) */
+#define SYS_SPAWN         55  /* spawn(req) — starts a program with an argument and the standard fds given
+                                  in a nos_spawn_t (kernel/spawn.h) → its pid, or the errors of exec() and
+                                  exec_pipe(), -EINVAL (short size, flags, reserved, stderr_fd) (0.35) */
+#define SYS_SYSINFO       56  /* sysinfo(info) — memory in bytes (64 bits), page size, processes running and
+                                  their limit, in a nos_sysinfo_t (kernel/sysinfo.h) → 0, or -EINVAL (short
+                                  size), -EFAULT; replaces SYS_MEMINFO (0.35) */
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 

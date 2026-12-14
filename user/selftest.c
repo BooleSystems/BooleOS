@@ -348,7 +348,7 @@ void _start(int argc, char **argv, char **envp) {
         if (fd >= 0) nos_close(fd);
         fd = nos_open("st_argv.txt");
         if (fd >= 0) { nos_write_file(fd, note, 1); nos_close(fd); }
-        nos_exit(0);
+        nos_exit(note[0] == 'y' ? 7 : 8);   /* test 43 reads the code through spawn() and wait_status() */
     }
 
     st_puts("=== BooleOS selftest ===\n");
@@ -1961,6 +1961,163 @@ void _start(int argc, char **argv, char **envp) {
             else if (!why && nos_getarg((char *)0, 4) != -NOS_EFAULT) why = "getarg into a null buffer did not return -EFAULT";
             else if (!why && (nos_getarg(gb, 1) != 0 || gb[0] != 0)) why = "getarg of an empty argument into 1 byte failed";
         }
+        /* wait_status (0.35, ABI review A3/A4): the exit code reaches the
+           waiter, a kill is told apart, NOHANG does not block, a pid that
+           never ran is -ESRCH and bad arguments are refused. */
+        if (!why) {
+            nos_wait_status_t ws;
+            int c = nos_fork();
+            if (c == 0) nos_exit(42);
+            if (c < 0) why = "fork() failed for the wait_status check";
+            ws.size = sizeof ws;
+            if (!why && nos_wait_status(c, &ws, 0) != 1)          why = "wait_status of an ended child did not return 1";
+            else if (!why && (ws.pid != (uint32_t)c || ws.how != NOS_END_EXIT || ws.code != 42))
+                why = "wait_status did not report exit(42)";
+            if (!why) {
+                int k = nos_fork();
+                if (k == 0) { for (;;) nos_sleep(10); }
+                if (k < 0) why = "fork() failed for the kill check";
+                ws.size = sizeof ws;
+                if (!why && nos_wait_status(k, &ws, NOS_WAIT_NOHANG) != 0) why = "wait_status with NOHANG on a running child did not return 0";
+                if (k > 0) nos_kill((uint32_t)k);
+                ws.size = sizeof ws;
+                if (!why && (nos_wait_status(k, &ws, 0) != 1 || ws.how != NOS_END_KILLED || ws.code != 0))
+                    why = "wait_status did not report a killed child";
+            }
+            ws.size = sizeof ws;
+            if (!why && nos_wait_status(0x7fffff00, &ws, 0) != -NOS_ESRCH)  why = "wait_status of a pid that never ran did not return -ESRCH";
+            else if (!why && nos_wait_status(c, &ws, 2) != -NOS_EINVAL)     why = "wait_status with an unknown flag did not return -EINVAL";
+            else if (!why && nos_wait_status(nos_getpid(), &ws, 0) != -NOS_EINVAL) why = "wait_status of itself did not return -EINVAL";
+            else if (!why && nos_wait_status(c, (nos_wait_status_t *)0, 0) != -NOS_EFAULT) why = "wait_status into a null pointer did not return -EFAULT";
+            if (!why) { ws.size = 8; if (nos_wait_status(c, &ws, 0) != -NOS_EINVAL) why = "wait_status with a short size did not return -EINVAL"; }
+        }
+        /* spawn (0.35, ABI review A6): a second copy of this program gets
+           its argument (it ends with 7 when its argv is right), and cat runs
+           between two pipes given as its fd 0 and fd 1. */
+        if (!why) {
+            nos_wait_status_t ws;
+            int pid = nos_spawn_simple(argv[0], "argcheck a  b", -1, -1);
+            ws.size = sizeof ws;
+            if (pid <= 0) why = "spawn of a second copy failed";
+            else if (nos_wait_status(pid, &ws, 0) != 1 || ws.how != NOS_END_EXIT || ws.code != 7)
+                why = "the copy started by spawn did not get its argument";
+            nos_unlink("st_argv.txt");
+        }
+        if (!why) {
+            int in[2], out[2];
+            char got[16];
+            int n = 0, r;
+            if (nos_pipe(in) != 0 || nos_pipe(out) != 0) why = "pipe() failed for the spawn check";
+            else {
+                int pid = nos_spawn_simple("cat", 0, in[0], out[1]);
+                nos_close(in[0]); nos_close(out[1]);
+                if (pid <= 0) why = "spawn of cat between two pipes failed";
+                else {
+                    nos_write(in[1], "hello", 5);
+                    nos_close(in[1]);
+                    while (n < (int)sizeof got - 1 && (r = nos_read(out[0], got + n, sizeof got - 1 - n)) > 0) n += r;
+                    got[n] = 0;
+                    nos_wait(pid);
+                    if (n != 5 || strcmp(got, "hello") != 0) why = "cat started by spawn did not copy its stdin to its stdout";
+                }
+                if (pid <= 0) nos_close(in[1]);
+                nos_close(out[0]);
+            }
+        }
+        if (!why) {
+            nos_spawn_t rq;
+            rq.size = sizeof rq; rq.flags = 0; rq.name = (uint64_t)(uintptr_t)"cat"; rq.arg = 0;
+            rq.stdin_fd = -1; rq.stdout_fd = -1; rq.stderr_fd = -1; rq.reserved = 0;
+            rq.flags = 1;
+            if (nos_spawn(&rq) != -NOS_EINVAL) why = "spawn with an unknown flag did not return -EINVAL";
+            rq.flags = 0; rq.size = 8;
+            if (!why && nos_spawn(&rq) != -NOS_EINVAL) why = "spawn with a short size did not return -EINVAL";
+            rq.size = sizeof rq; rq.name = 0;
+            if (!why && nos_spawn(&rq) != -NOS_EFAULT) why = "spawn with no name did not return -EFAULT";
+            rq.name = (uint64_t)(uintptr_t)"st_none35.elf";
+            if (!why && nos_spawn(&rq) != -NOS_ENOENT) why = "spawn of a missing program did not return -ENOENT";
+            rq.name = (uint64_t)(uintptr_t)"cat"; rq.stdin_fd = 77;
+            if (!why && nos_spawn(&rq) != -NOS_EBADF) why = "spawn with a bad fd did not return -EBADF";
+            if (!why && nos_spawn((const nos_spawn_t *)0) != -NOS_EFAULT) why = "spawn from a null pointer did not return -EFAULT";
+        }
+        /* sysinfo (0.35, ABI review A7): the same counts as meminfo, in bytes. */
+        if (!why) {
+            nos_sysinfo_t si;
+            uint32_t pages = 0, heap = 0, procs = 0;
+            si.size = sizeof si;
+            if (nos_sysinfo(&si) != 0) why = "sysinfo failed";
+            else if (nos_meminfo(&pages, &heap, &procs) != 0) why = "meminfo failed";
+            else if (si.page_size != 4096 || si.procs == 0 || si.procs > si.procs_max || si.mem_total == 0 ||
+                     si.mem_free > si.mem_total || si.mem_free / si.page_size + 64 < pages || si.mem_free / si.page_size > pages + 64)
+                why = "sysinfo does not agree with meminfo";
+            si.size = 4;
+            if (!why && nos_sysinfo(&si) != -NOS_EINVAL) why = "sysinfo with a short size did not return -EINVAL";
+            if (!why && nos_sysinfo((nos_sysinfo_t *)0) != -NOS_EFAULT) why = "sysinfo into a null pointer did not return -EFAULT";
+        }
+        /* stat and dir_read (0.35, ABI review A5): a file's size and type
+           as data. "/" lists the boot image's programs first; one of them
+           must stat the same. On a disk, a 1234-byte file and a directory
+           must show as such, both by stat and in the listing. */
+        if (!why) {
+            static nos_dirent_t de;
+            nos_stat_t sb;
+            uint32_t i = 0;
+            int r, boot = 0;
+            de.size = sizeof de;
+            while ((r = nos_dir_read("/", i, &de)) == 1 && !boot) {
+                if (de.flags & NOS_FILE_BOOT) boot = 1; else i++;
+                de.size = sizeof de;
+            }
+            if (r < 0)  why = "dir_read of / failed";
+            else if (!boot) why = "dir_read of / listed no file of the boot image";
+            if (!why) {
+                sb.size = sizeof sb;
+                if (nos_stat(de.name, &sb) != 0 || sb.type != NOS_FILE_REGULAR || !(sb.flags & NOS_FILE_BOOT) || sb.bytes != de.bytes || sb.bytes == 0)
+                    why = "stat of a boot image file did not match its dir_read entry";
+            }
+            sb.size = sizeof sb;
+            if (!why && nos_stat("st_nothere35.txt", &sb) != -NOS_ENOENT)   why = "stat of a missing file did not return -ENOENT";
+            else if (!why && nos_stat(de.name, (nos_stat_t *)0) != -NOS_EFAULT) why = "stat into a null pointer did not return -EFAULT";
+            else if (!why) { sb.size = 4; if (nos_stat(de.name, &sb) != -NOS_EINVAL) why = "stat with a short size did not return -EINVAL"; }
+            de.size = sizeof de;
+            if (!why && nos_dir_read("/", 0x7fffffff, &de) != 0)          why = "dir_read past the last entry did not return 0";
+            else if (!why && nos_dir_read("/st_nothere35", 0, &de) != -NOS_ENOENT && g_have_disk)
+                why = "dir_read of a missing directory did not return -ENOENT";
+            if (!why && g_have_disk) {
+                static char buf[1234];
+                int fd = nos_create("st_a5.txt");
+                if (fd < 0) why = "could not create st_a5.txt";
+                else {
+                    int wr = nos_write_file(fd, buf, sizeof buf);
+                    if (wr != 0) { static char wm[48]; snprintf(wm, sizeof wm, "could not write st_a5.txt (%d)", wr); why = wm; }
+                    nos_close(fd);
+                }
+                nos_rmdir("st_a5d");
+                if (!why && nos_mkdir("st_a5d") != 0) why = "could not make st_a5d";
+                sb.size = sizeof sb;
+                if (!why && (nos_stat("st_a5.txt", &sb) != 0 || sb.type != NOS_FILE_REGULAR || sb.bytes != 1234 || sb.flags != 0))
+                    why = "stat of a 1234-byte file was wrong";
+                sb.size = sizeof sb;
+                if (!why && (nos_stat("st_a5d", &sb) != 0 || sb.type != NOS_FILE_DIR || sb.bytes != 0))
+                    why = "stat of a directory was wrong";
+                de.size = sizeof de;
+                if (!why && nos_dir_read("st_a5.txt", 0, &de) != -NOS_ENOTDIR) why = "dir_read of a file did not return -ENOTDIR";
+                if (!why) {
+                    int seen_f = 0, seen_d = 0;
+                    for (i = 0; ; i++) {
+                        de.size = sizeof de;
+                        r = nos_dir_read("", i, &de);
+                        if (r != 1) break;
+                        if (!strcmp(de.name, "ST_A5.TXT") && de.type == NOS_FILE_REGULAR && de.bytes == 1234) seen_f = 1;
+                        if (!strcmp(de.name, "ST_A5D") && de.type == NOS_FILE_DIR) seen_d = 1;
+                    }
+                    if (r < 0) why = "dir_read of the current directory failed";
+                    else if (!seen_f || !seen_d) why = "dir_read did not list the new file and directory";
+                }
+                nos_unlink("st_a5.txt");
+                nos_rmdir("st_a5d");
+            }
+        }
         if (!why) {
             uint32_t t0 = nos_uptime(), spins = 0;
             if (nos_clock(NOS_CLOCK_MONOTONIC, &a) != 0) why = "the monotonic clock failed";
@@ -1998,8 +2155,10 @@ void _start(int argc, char **argv, char **envp) {
                 nos_exit(0);   /* not reached: the fault ends this child */
             }
             if (pid < 0) { why = "fork() failed"; break; }
-            nos_wait(pid);
-            if (nos_kill((uint32_t)pid) != -NOS_ESRCH) why = "the faulting child is still in the process table";
+            nos_wait_status_t ws;
+            ws.size = sizeof ws;
+            if (nos_wait_status(pid, &ws, 0) != 1 || ws.how != NOS_END_FAULT) why = "wait_status did not report the fault";
+            else if (nos_kill((uint32_t)pid) != -NOS_ESRCH) why = "the faulting child is still in the process table";
         }
         if (why) st_fail(tname, why);
         else     st_pass(tname);
