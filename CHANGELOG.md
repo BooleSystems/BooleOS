@@ -29,6 +29,7 @@ at the time.
 - `tools/prev/` holds the v0.34.0 snapshot (kernel and ramfs built from the `v0.34.0` tag's tree), so the "previous release" GRUB entry of the next version is v0.34.0.
 - `README.md` is rewritten for people new to the project; the documentation index and the source layout moved to `docs/README.md`.
 - `ROADMAP.md` holds only what is left to do. `CLAUDE.md` and `release_checklist` follow.
+- `docs/abi-review-1.0.md`: first pass of the ABI review before the freeze (Phase 35-A), over every system call handler; findings recorded, none fixed yet.
 - `ROADMAP.md`: what v1.0.0-rc.1 also carries for DOOM (a small censored Freedoom WAD, a demo ISO for the site, a loading screen, faster seeking).
 
 ### Fixed

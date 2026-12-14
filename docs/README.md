@@ -16,6 +16,7 @@ To build it, see [setup.md](setup.md). To only run it, see [quickstart.md](quick
 - [hal.md](hal.md) — hardware abstraction layer (console, input, block I/O, power, boot memory map)
 - [arch.md](arch.md) — what is specific to x86 (`arch/x86/`), the neutral interfaces in `include/arch/`, and how a port is added
 - [compatibility.md](compatibility.md) — long-term compatibility plan: what the ABI promises from 1.0, the rules that apply now, the ports, and what other systems ran into
+- [abi-review-1.0.md](abi-review-1.0.md) — the review of the ABI before the 1.0 freeze
 - [safemode.md](safemode.md) — Safe Mode: boot failure counter, config sector, text UI, restricted shell, previous-release entry, and the crash handler
 - [security.md](security.md) — userland pointer validation, Phase 14 bug history
 - [pci.md](pci.md) — PCI bus enumeration

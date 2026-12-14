@@ -1,0 +1,70 @@
+# ABI review before the 1.0 freeze (Phase 35-A)
+
+The interface is checked against [compatibility.md](compatibility.md) (R1 to
+R13) before it is frozen. Each finding says what was found, what is proposed
+and where it stands. Every finding is fixed, or kept with a reason, before the
+freeze (35-C).
+
+*Status*: **open** (not done yet), **fixed**, **kept** (with the reason).
+
+## What was reviewed
+
+| pass | scope | state |
+|------|-------|-------|
+| 1 | the dispatcher and every handler in `kernel/syscall.c` | done |
+| 2 | error paths below the dispatcher (`fs/`, `pipe`, `exec`, `elf`, `net`) | to do |
+| 3 | shared headers, structure by structure, and the libnos API | to do |
+| 4 | `docs/syscalls.md` against the code (R11, R12) | to do |
+
+## Findings
+
+### Would be frozen as a limit: fix before 1.0
+
+| # | finding | proposal | status |
+|---|---------|----------|--------|
+| A1 | Path and program names longer than 63 bytes are cut without an error (`copy_user_str`), so `open`, `create`, `unlink`, `rmdir`, `mkdir`, `chdir`, `readdir` and `exec` can act on a different name than the one asked for (R5). | Fail with `ENAMETOOLONG` (36). | open |
+| A2 | The argument of `exec` is cut at 63 bytes without an error, and a bad argument pointer is ignored: the program starts with a part of the argument. | `E2BIG` or `EFAULT`, and do not start the program. | open |
+| A3 | `exit(code)` drops the code, and `wait(pid)` has nowhere to put it. A program cannot know whether its child worked. | A new wait call that returns the exit status and takes flags; keep `SYS_WAIT`. | open |
+| A4 | `wait` of a pid that does not exist returns 0, the same as a child that ended. | Decide together with A3 (`ESRCH` or `ECHILD`). | open |
+| A5 | There is no way to list a directory or the processes from a program: `readdir`, `ps`, `pci_list` and `usb_list` only print. There is no call for a file's size or type either. | At least a `readdir` that fills a structure (size field, 64-bit size, a name field that holds more than 8.3) and a `stat`. The printing calls stay. | open |
+| A6 | `exec` takes one argument string and `exec_pipe` takes none, because the three registers are used up. | A spawn call that takes a structure with a size field: name, arguments, the three standard fds. | open |
+| A7 | `meminfo` returns 32-bit counts in pages of a size it does not say, and heap bytes, through three pointers. It cannot grow (R2, R4, R5). | A new call with a sized structure and bytes in 64 bits; `meminfo` becomes obsolete. | open |
+| A8 | `read_raw` returns PS/2 scancodes, a property of one machine (R8). | Document which codes it returns on every keyboard, or mark it obsolete in favor of `input_event`; the shell and the editor must move first. | open |
+| A9 | `fb_info_t` and `input_event_t` have no size field and no reserved room. | Keep if they are complete; otherwise add the successor now. Decide in pass 3. | open |
+
+### Errors and unknown values (R5, R6)
+
+| # | finding | proposal | status |
+|---|---------|----------|--------|
+| B1 | `reboot` and `shutdown` fail with a bare -1, which now reads as `EPERM`. | `ENODEV` or `EIO`. | open |
+| B2 | `gotoxy` accepts any value and keeps the low 8 bits. | `EINVAL` outside the screen. | open |
+| B3 | `pci_find` keeps the low 16 bits of the vendor and device ids. | `EINVAL` above `0xFFFF`. | open |
+| B4 | `read` of 0 bytes is `EINVAL` and `write` of 0 bytes is 0; a null buffer is `EINVAL` in `read` and `EFAULT` in `write`. | 0 bytes returns 0 in both; null is `EFAULT`. | open |
+| B5 | `getarg` cuts the argument without saying so, and returns success when only the final NUL could not be written. | `ERANGE` for a small buffer, `EFAULT` for a bad one. | open |
+| B6 | `write_file` of length 0 returns the file system's result as it is, unlike the other paths. | Check in pass 2 and map it the same way. | open |
+| B7 | The comments in `kernel/syscall.h` still say "-1" for calls that return error codes. The header is part of the interface. | Rewrite them from `docs/syscalls.md`. | open |
+
+### Behavior to write down or decide (R11)
+
+| # | finding | proposal | status |
+|---|---------|----------|--------|
+| C1 | Any process can `kill` any other, the shell included. There is no user or permission model. | Keep for 1.0 and document it; a later check can only refuse, so `EPERM` is reserved for it now. | open |
+| C2 | Raw mode belongs to one process at a time: a second caller takes it over. | Document it. | open |
+| C3 | Ctrl+C in a keyboard `read` returns one byte `0x03` and drops what was typed on the line. | Document it. | open |
+| C4 | `pageref` exists for the selftest. Freezing it promises it forever. | Keep it out of the promise: stays `testing`, documented as a test call. | open |
+| C5 | `uptime` and `ping` are obsolete and leave at 1.0 (already decided). | Remove them; their numbers stay unused. | open |
+
+### Looked at and kept
+
+- `boot_image` takes a 32-bit offset: it reads the ramfs image in memory,
+  which cannot pass 4 GB on any machine that loads it.
+- Process ids are not reused, so a stale pid in `wait`, `kill` or the raw
+  mode owner cannot reach another process.
+- `clock`, `icmp_echo`, `seek`, `disk_info`, `disk_io`, `disk_format`,
+  `mem_reserve`, `sleep`, `fb_take`, `set_color` and `set_raw_mode` reject
+  what they do not know and return named errors.
+
+### Not part of the ABI, noted for a port
+
+The handlers take user addresses as `uint32_t` (and `fb_blit` computes with
+them), which a 64-bit kernel must widen. Nothing a program sees changes.
