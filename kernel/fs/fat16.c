@@ -106,7 +106,12 @@ static void fat_mark_dirty(uint32_t c) {
         g_fat_dirty[sector / 8] |= (uint8_t)(1u << (sector % 8));
 }
 
+/* Bumped on every FAT change and every mount: a remembered position in a
+   cluster chain (fat16_read_at_l()) is only used while it is unchanged. */
+static uint32_t g_fat_gen = 1;
+
 static void fat_set(uint32_t c, uint32_t v) {
+    g_fat_gen++;
     if (g_fat_type == 32) {
         uint32_t *e = &((uint32_t *)g_fat)[c];
         *e = (*e & 0xF0000000u) | (v & 0x0FFFFFFFu);
@@ -319,6 +324,7 @@ int fat16_init(void) {
     for (uint32_t c = 2; c < g_total_clusters; c++)
         if (fat_get(c) == 0) g_free_count++;
 
+    g_fat_gen++;
     g_ready = 1;
     return 1;
 }
@@ -1562,6 +1568,52 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     return stop_err ? stop_err : -NOS_EIO;
 }
 
+/* Where the last reads of a few chains stopped: chain, cluster index, and
+   that cluster. Four, so DOOM's WAD and a few other open files each keep
+   their place; the least recently used one is replaced. Each also keeps
+   every READ_POS_STRIDE-th cluster of the chain as it is walked, so a seek
+   back (a WAD is read out of order) walks at most that many links. */
+#define READ_POS_STRIDE 128u
+#define READ_POS_MARKS  256u   /* 32768 clusters: 128 MB at 4 KB a cluster */
+typedef struct {
+    uint32_t first, idx, cluster, gen, used;
+    uint32_t nmarks;                    /* marks[0 .. nmarks-1] are known */
+    uint32_t marks[READ_POS_MARKS];     /* cluster number k * STRIDE */
+} read_pos_t;
+static read_pos_t g_read_pos[4];
+static uint32_t   g_read_tick;
+
+static read_pos_t *read_pos_find(uint32_t first) {
+    for (int i = 0; i < 4; i++) {
+        read_pos_t *r = &g_read_pos[i];
+        if (r->first == first && r->gen == g_fat_gen && first >= 2) {
+            r->used = ++g_read_tick;
+            return r;
+        }
+    }
+    return 0;
+}
+
+static void read_pos_keep(uint32_t first, uint32_t idx, uint32_t cluster) {
+    if (first < 2) return;
+    read_pos_t *r = 0;
+    for (int i = 0; i < 4 && !r; i++)
+        if (g_read_pos[i].first == first) r = &g_read_pos[i];
+    for (int i = 0; i < 4 && !r; i++)
+        if (g_read_pos[i].gen != g_fat_gen) r = &g_read_pos[i];
+    if (!r) {
+        r = &g_read_pos[0];
+        for (int i = 1; i < 4; i++)
+            if (g_read_pos[i].used < r->used) r = &g_read_pos[i];
+    }
+    if (r->first != first || r->gen != g_fat_gen) r->nmarks = 0;
+    r->first = first;
+    r->idx = idx;
+    r->cluster = cluster;
+    r->gen = g_fat_gen;
+    r->used = ++g_read_tick;
+}
+
 static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
                   char *buf, uint32_t len, uint32_t file_size) {
     if (!g_ready || !buf || len == 0) return -1;
@@ -1571,16 +1623,40 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
     uint32_t bpc = fat16_bytes_per_cluster();
     uint32_t read = 0;
 
-    /* finds the cluster corresponding to byte pos */
+    /* finds the cluster corresponding to byte pos. Walking the chain from
+       its start on every call made reading a big file in small pieces
+       quadratic (a 28 MB WAD took over a minute to open), so where the last
+       reads of this chain stopped is remembered and the walk starts there
+       when it is not past pos. The FAT generation drops a stale memory. */
     uint32_t cluster     = first_cluster;
     uint32_t cluster_idx = 0;
     uint32_t target_idx  = pos / bpc;
 
+    read_pos_t *rp = read_pos_find(first_cluster);
+    if (!rp) {
+        read_pos_keep(first_cluster, 0, first_cluster);
+        rp = read_pos_find(first_cluster);
+    }
+    if (rp) {
+        if (rp->nmarks == 0) { rp->marks[0] = first_cluster; rp->nmarks = 1; }
+        uint32_t k = target_idx / READ_POS_STRIDE;
+        if (k >= rp->nmarks) k = rp->nmarks - 1;
+        cluster     = rp->marks[k];
+        cluster_idx = k * READ_POS_STRIDE;
+        if (rp->idx <= target_idx && rp->idx > cluster_idx) {
+            cluster     = rp->cluster;
+            cluster_idx = rp->idx;
+        }
+    }
     while (cluster_idx < target_idx) {
         uint32_t next = fat16_next_cluster(cluster);
         if (fat_is_end(next)) return (int)read;  /* premature end */
         cluster = next;
         cluster_idx++;
+        if (rp && cluster_idx % READ_POS_STRIDE == 0) {
+            uint32_t m = cluster_idx / READ_POS_STRIDE;
+            if (m == rp->nmarks && m < READ_POS_MARKS) rp->marks[rp->nmarks++] = cluster;
+        }
     }
 
     /* offset within the current cluster */
@@ -1615,10 +1691,17 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
 
         if (read < len) {
             cluster = fat16_next_cluster(cluster);
+            cluster_idx++;
             cluster_off = 0;
+            if (rp && cluster_idx % READ_POS_STRIDE == 0 && !fat_is_end(cluster)) {
+                uint32_t m = cluster_idx / READ_POS_STRIDE;
+                if (m == rp->nmarks && m < READ_POS_MARKS) rp->marks[rp->nmarks++] = cluster;
+            }
         }
     }
 
+    if (cluster >= 2 && cluster < g_total_clusters && !fat_is_end(cluster))
+        read_pos_keep(first_cluster, cluster_idx, cluster);
     return (int)read;
 }
 

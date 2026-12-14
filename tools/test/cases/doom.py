@@ -53,8 +53,11 @@ def wait_picture(vm, name, ready, timeout, what):
 def play(ctx, wad):
     disk = "fat32" if os.path.getsize(wad) > 16 << 20 else "fat16"
     with booted_vm(ctx, subdir="play", disk=disk, disk_files=[(wad, "DOOM1.WAD")]) as vm:
+        start = time.monotonic()
         vm.type_line("run doom")
         vm.wait_serial(r"I_InitGraphics: Auto-scaling", 180)
+        ctx.note("the WAD loaded in %.1f s (from run doom to the game's screen)"
+                 % (time.monotonic() - start))
         time.sleep(2)
         title = shot(vm, "title")
         for key in ("esc", "ret", "ret", "ret"):   # menu, New Game, episode, skill

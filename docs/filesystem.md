@@ -238,6 +238,20 @@ The FAT driver reads and writes VFAT long names (LFN), the same entries Windows,
 
 **Open files.** A `vfs_fd_t` keeps the 8.3 name (or alias) of its file, not the long name: writes find the entry by it, and the "in use" check of `unlink`/`rmdir` compares it exactly. The `tools/test/cases/lfn.py` case checks all of this on FAT16 and FAT32, and checks the disk afterwards with `fsck.vfat` and mtools.
 
+## Reading a big file out of order (1.0.0-rc.1)
+
+`fat16_read_at_l()` finds the cluster that holds a position by following
+the chain. Until rc.1 it followed it from the file's first cluster on every
+read, so reading a big file in small pieces cost the square of its size (a
+28 MB WAD: 85 s to start DOOM under QEMU). It now keeps, for the last four
+chains read (`g_read_pos[]`, least recently used replaced), where the last
+read stopped and every 128th cluster of the chain as it is walked; a read
+starts from the nearest of those at or before its position, so a seek back
+walks at most 127 links. Everything is tied to `g_fat_gen`, bumped by every
+`fat_set()` and every mount, so a chain that grew, shrank or was freed and
+reused is walked again from its start. Selftest 53 reads a 320 KB file
+backwards, at scattered offsets and after it grew.
+
 ## Relevant files
 
 ```

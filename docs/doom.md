@@ -35,7 +35,7 @@ It builds for x86-64 too (`portable_build`), with no assembly and nothing x86 in
 - No sound and no music (there is no audio driver).
 - No mouse.
 - Needs a framebuffer: in VGA text mode it says so and exits.
-- A large WAD takes long to start (about a minute for Freedoom under QEMU): every seek walks the FAT chain from the start of the file.
+- A large WAD takes a while to start under QEMU: about 18 s for Freedoom's 28 MB (85 s before 1.0.0-rc.1, when every seek walked the FAT chain from the start of the file). What is left is reading the disk one sector at a time; on a real laptop it started almost at once.
 
 ## Tests
 

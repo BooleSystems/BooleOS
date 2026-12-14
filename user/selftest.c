@@ -2630,6 +2630,82 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
+    /* 53. Reading a big file out of order (rc.1): the FAT driver remembers
+       where the last reads of a chain stopped and every 128th cluster of it,
+       so a seek no longer walks the chain from its start. A file of 320 KB
+       (more than 128 clusters on the test disk) is read backwards in 4 KB
+       steps, then at scattered offsets, then again after the file grew and
+       after another file took clusters: every byte must be the one written
+       there, so a stale remembered position shows as wrong data. */
+    {
+        const char *tname = "reading a big file out of order and after it changes";
+        const char *why = 0;
+        static unsigned char blk[4096];
+        const uint32_t nblk = 80;              /* 320 KB */
+        nos_unlink("st_big.bin");
+        nos_unlink("st_big2.bin");
+        int fd = nos_create("st_big.bin");
+        for (uint32_t b = 0; !why && fd >= 0 && b < nblk; b++) {
+            for (uint32_t j = 0; j < sizeof blk; j++)
+                blk[j] = (unsigned char)((b * 4096u + j) * 7u + b);
+            if (nos_write(fd, (const char *)blk, sizeof blk) != (int)sizeof blk)
+                why = "writing the 320 KB file failed";
+        }
+        if (fd < 0) why = "could not create st_big.bin";
+        else nos_close(fd);
+
+        /* reads len bytes at off and checks them against the pattern */
+        #define ST_BIG_CHECK(fd_, off_, len_, msg_) do {                         \
+            int64_t o_ = (int64_t)(off_);                                        \
+            uint32_t l_ = (len_);                                                \
+            if (nos_seek((fd_), &o_, NOS_SEEK_SET) != 0) { why = msg_; break; }  \
+            if (nos_read((fd_), (char *)blk, l_) != (int)l_) { why = msg_; break; } \
+            for (uint32_t j_ = 0; j_ < l_; j_++) {                               \
+                uint32_t p_ = (uint32_t)(off_) + j_;                             \
+                uint32_t b_ = p_ / 4096u;                                        \
+                if (blk[j_] != (unsigned char)(p_ * 7u + b_)) { why = msg_; break; } \
+            }                                                                    \
+        } while (0)
+
+        if (!why) {
+            fd = nos_open("st_big.bin");
+            if (fd < 0) why = "could not open st_big.bin";
+            for (int b = (int)nblk - 1; !why && b >= 0; b--)
+                ST_BIG_CHECK(fd, (uint32_t)b * 4096u + 100u, 3000u, "reading backwards gave wrong data");
+            static const uint32_t offs[] = { 300000u, 5u, 200000u, 70000u, 326900u, 4095u, 131072u, 0u };
+            for (unsigned k = 0; !why && k < sizeof offs / sizeof offs[0]; k++)
+                ST_BIG_CHECK(fd, offs[k], 700u, "reading at scattered offsets gave wrong data");
+            if (fd >= 0) nos_close(fd);
+        }
+        /* another file takes clusters, then the big one grows: the chain
+           changes, and what was remembered about it must not be used */
+        if (!why) {
+            int fd2 = nos_create("st_big2.bin");
+            if (fd2 < 0 || nos_write(fd2, "x", 1) != 1) why = "could not write st_big2.bin";
+            if (fd2 >= 0) nos_close(fd2);
+        }
+        if (!why) {
+            fd = nos_open("st_big.bin");
+            int64_t end = 0;
+            if (fd < 0 || nos_seek(fd, &end, NOS_SEEK_END) != 0) why = "could not reopen st_big.bin";
+            for (uint32_t b = nblk; !why && b < nblk + 4; b++) {
+                for (uint32_t j = 0; j < sizeof blk; j++)
+                    blk[j] = (unsigned char)((b * 4096u + j) * 7u + b);
+                if (nos_write(fd, (const char *)blk, sizeof blk) != (int)sizeof blk)
+                    why = "growing st_big.bin failed";
+            }
+            for (int b = (int)nblk + 3; !why && b >= 0; b -= 7)
+                ST_BIG_CHECK(fd, (uint32_t)b * 4096u, 4096u, "reading after the file grew gave wrong data");
+            if (fd >= 0) nos_close(fd);
+        }
+        #undef ST_BIG_CHECK
+        if (nos_unlink("st_big.bin") != 0 && !why) why = "cleanup: unlink(st_big.bin) failed";
+        nos_unlink("st_big2.bin");
+
+        if (why) st_fail_disk(tname, why);
+        else     st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));

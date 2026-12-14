@@ -97,10 +97,10 @@ hardware (CPUID has no hypervisor bit), where there is no 440FX to find. Case
 
 ## What each test checks
 
-**52 tests in total**; the cleanup (31) is a counted test too. Test 41
+**53 tests in total**; the cleanup (31) is a counted test too. Test 41
 (disk full) runs only on a disk that carries the marker file `FULLTEST.OK`
 (below); on any other disk it prints `[SKIP] disk full: ... (not counted)`
-and the total is 48. The harness always gives it a marked test disk.
+and the total is 52. The harness always gives it a marked test disk.
 
 1. **Memory** — calls `SYS_MEMINFO` and checks it returns a plausible
    process count. There is no userland-facing syscall that allocates a
@@ -438,6 +438,15 @@ and the total is 48. The harness always gives it a marked test disk.
     and more than the maximum, gives a zeroed 4 MB block that holds what is
     written, refuses a second call, and a child's write does not reach the
     parent; `sleep(50)` lasts between 50 ms and 2 s.
+52. **rename** (0.35, `SYS_RENAME`): a file renamed in place, by case only,
+    to a long name and into a subdirectory keeps its data, and a directory
+    moved to another parent is found there by `getcwd`; a taken name
+    (`EEXIST`), a missing file, a directory into itself and an open file are
+    refused.
+53. **Reading a big file out of order** (1.0.0-rc.1): a 320 KB file is read
+    backwards in 4 KB steps, at scattered offsets, and again after another
+    file took clusters and the file grew; every byte must be the one
+    written there (docs/filesystem.md, "Reading a big file out of order").
 
 The disk-full test only runs when the root of the disk has a file
 `FULLTEST.OK` whose first line is `BooleOS selftest may fill this disk`,

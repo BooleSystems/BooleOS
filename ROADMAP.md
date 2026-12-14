@@ -21,7 +21,7 @@ Asked by the owner on 2026-12-13, after playing DOOM with a Freedoom WAD. It all
 - **A demo ISO for the site's "Try It"**, separate from the release ISO, with the whole (censored) Freedoom. If it is easy, the site downloads it in parts as they are needed (v86 reads a disk image that way), so the page does not wait for the whole file.
 - If it can be done, Raster offers DOOM and lets the user choose the WAD.
 - A loading screen while the WAD is read, with progress if possible, instead of a black screen. It shows the "Keys" table of [docs/doom.md](docs/doom.md), so the player knows the controls before the game starts.
-- Faster seeking in large files: today every seek walks the FAT chain from the start, and a 28 MB WAD takes about a minute to start.
+- Faster seeking in large files: done (a read starts from a remembered place in the FAT chain; Freedoom under QEMU 85 s to 18 s). Reading several sectors per disk command would cut the rest; not needed for rc.1, since on a real laptop it already starts almost at once.
 - DOOM checked playable on v86, the emulator the site uses.
 
 ## Not blocking
