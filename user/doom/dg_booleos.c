@@ -24,6 +24,8 @@ enum {
 #include "doomgeneric.h"
 #include "doomkeys.h"
 
+NOS_APP_INFO("DOOM", "1.10", NOS_REQ_SCREEN);
+
 #include <stdio.h>
 #include <string.h>
 

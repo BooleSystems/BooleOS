@@ -22,8 +22,12 @@
 #define CR4_OSXMMEXCPT (1u << 10)
 #define CPUID_FXSR (1u << 24)
 #define CPUID_SSE  (1u << 25)
+#define CPUID_SSE2 (1u << 26)
 
 static int g_fxsr;
+static uint32_t g_features;   /* ARCH_CPU_* */
+
+uint32_t arch_cpu_features(void) { return g_features; }
 static uint8_t g_fresh[ARCH_FPU_STATE_SIZE] __attribute__((aligned(ARCH_FPU_STATE_ALIGN)));
 
 void arch_fpu_save(void *area) {
@@ -58,6 +62,8 @@ void arch_fpu_init(void) {
         cr4 |= CR4_OSFXSR;
         if (d & CPUID_SSE) cr4 |= CR4_OSXMMEXCPT;   /* SSE errors as #XM */
         __asm__ volatile ("mov %0, %%cr4" : : "r"(cr4) : "memory");
+        /* SSE2 is usable only with FXSAVE turned on, which saves its registers */
+        if ((d & CPUID_SSE) && (d & CPUID_SSE2)) g_features |= ARCH_CPU_SSE2;
     }
 
     /* The start state: FNINIT (control word 0x037F, every x87 exception

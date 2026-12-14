@@ -290,47 +290,69 @@ joins it when one is in the CI image.
 
 ### R10. Executables say which ABI they need
 
-**Done in 0.28.** Every program built with libnos or the SDK carries a small
-ELF note with the ABI version it was built for. libnos defines it
-(`user/lib/booleos.c`), so a program gets it by linking libnos and does nothing
-itself; the linker scripts keep it as a `PT_NOTE` segment.
+**Done in 0.28, key/value since 0.35.** Every program built with libnos or the
+SDK carries a small ELF note with the lowest ABI version it needs. libnos
+defines it (`user/lib/booleos.c`), so a program gets it by linking libnos and
+does nothing itself; the linker scripts keep it as a `PT_NOTE` segment.
 
-The note is 28 bytes, little-endian, laid out like every ELF note
+A note is laid out like every ELF note, little-endian, owner `"BooleOS"`, type
+2 (`NT_BOOLEOS_APP`), and its description is a list of entries
 (`kernel/abi_note.h`, sizes checked with `ABI_SIZE`/`ABI_OFFSET`):
 
 | Offset | Size | Field | Value |
 |---|---|---|---|
 | 0 | 4 | `namesz` | 8 |
-| 4 | 4 | `descsz` | 8 |
-| 8 | 4 | `type` | 1 (`NT_BOOLEOS_ABI`) |
+| 4 | 4 | `descsz` | bytes of entries |
+| 8 | 4 | `type` | 2 (`NT_BOOLEOS_APP`) |
 | 12 | 8 | `name` | `"BooleOS\0"` |
-| 20 | 4 | `abi_major` | 0 |
-| 24 | 4 | `abi_minor` | 28 |
+| 20 | ... | entries | each: key (2 bytes), length (2 bytes), the value, zeros up to a multiple of 4 |
 
-The ABI version is not the release version: it moves only when the syscall
-interface changes, and then takes the number of the release that changes it.
-A release that adds nothing to the interface keeps the last one.
+| Key | Name | Value |
+|---|---|---|
+| 1 | `NOS_NOTE_ABI` | 4 bytes: major and minor, 16 bits each. Required. |
+| 2 | `NOS_NOTE_NAME` | the program's name, text, at most 64 bytes |
+| 3 | `NOS_NOTE_VERSION` | the program's own version, text, at most 32 bytes |
+| 4 | `NOS_NOTE_REQUIRES` | 4 bytes of `NOS_REQ_*` bits: 1 a graphical screen, 2 SSE2 |
 
-`exec()` reads the note before it loads anything (`elf_abi_check()` in
+libnos adds a note with only the ABI entry. A program adds its name, version
+and needs with one line, `NOS_APP_INFO("DOOM", "1.10", NOS_REQ_SCREEN);`, which
+puts a second note in the same segment. The kernel reads the entries of every
+BooleOS note in the file. It skips a key it does not know, so a later key never
+breaks an older kernel. A key given twice, an entry that runs past its note, a
+known key with the wrong length, or BooleOS notes without an ABI entry make the
+note damaged. Programs built from 0.28 to 0.34 carry the older note, type 1
+(`NT_BOOLEOS_ABI`, two 32-bit numbers); the kernel still reads it.
+
+The ABI version is its own number, not the release's (decided 2026-12-14).
+Before the freeze it is 0.<the release that last changed the interface>. The
+freeze sets it to 1.0. After that a compatible addition (a system call, a note
+key, a `REQUIRES` bit) moves the minor number, and only a break moves the
+major one.
+
+`exec()` reads the notes before it loads anything (`elf_abi_check_req()` in
 `kernel/elf.c`, with every offset checked against the file size):
 
 | Program | Before 1.0 | From 1.0 |
 |---|---|---|
-| Note equal to the kernel's ABI | runs | runs |
-| Note older than the kernel's | runs, one line on the serial log | runs if 1.0 or later, else refused: "this program is from an old version of BooleOS, recompile it" |
+| ABI equal to the kernel's | runs | runs |
+| ABI older than the kernel's | runs, one line on the serial log | runs if 1.0 or later, else refused: "this program is from an old version of BooleOS, recompile it" |
 | No note (built before 0.28) | runs, one line on the serial log | refused with the same "recompile it" message |
-| Note newer than the kernel's | refused: "this program needs BooleOS X.Y or later" | the same |
+| ABI newer than the kernel's | refused: "this program needs a newer BooleOS (ABI X.Y)" | the same |
+| Needs what the machine lacks | refused: "needs a graphical screen", "needs a processor with SSE2", or for a bit this kernel does not know, "needs something this BooleOS does not have" | the same |
 | Damaged note | refused | refused |
 
-The warnings go to the serial log only, so a program's screen is never written
-over. From 1.0 the policy constants in `kernel/abi_note.h` change
+A refused program makes `exec` and `spawn` return `-ENOEXEC`. The warnings go
+to the serial log only, so a program's screen is never written over. At the
+freeze the policy constants in `kernel/abi_note.h` change
 (`BOOLEOS_ABI_NOTE_REQUIRED` 1, oldest accepted 1.0): BooleOS keeps no
 compatibility with programs built before 1.0.
 
 Tests: `elf_load` checks that every built program carries the current note and
-runs the policy on hand-built notes (newer, older, missing, damaged); the
-`abi_note` case boots and checks that a copy marked 255.0 is refused and a copy
-with no note still runs.
+runs the policy on hand-built notes (newer, older, missing, damaged) of both
+types, with unknown keys, repeated keys and `REQUIRES`; the `abi_note` case
+boots and checks that a copy marked 255.0 is refused, a copy with no note still
+runs, Raster is refused on a text screen and an unknown `REQUIRES` bit is
+refused.
 
 The loader already checks `ELFCLASS32`, little-endian, `ET_EXEC` and `EM_386`;
 a port adds its own machine type, and a 64-bit kernel that also runs 32-bit
@@ -560,7 +582,7 @@ entry of that phase points back to this file.
 | R7 assembly in `arch/` | enforced (`source_rules`) | `crt0`, when there is one |
 | R8 machine assumptions | done in 0.30 for the kernel: page size constant, barriers, `uaddr_t`, checked casts (`portable_build`) | a port replaces the low-memory 1:1 helpers in the drivers |
 | R9 second architecture | x86-64 build of libnos and programs, and every kernel C file checked for x86-64 (0.30, `portable_build`) | an `arch/x86_64` directory so the kernel links; later ARM64 or RISC-V |
-| R10 ABI note in programs | done in 0.28: every program carries it, the loader reads it and refuses a newer ABI | from 1.0: note required, older than 1.0 refused with "recompile it" |
+| R10 ABI note in programs | done in 0.28, key/value in 0.35: every program carries it, the loader reads it and refuses a newer ABI or a missing need | from 1.0: note required, older than 1.0 refused with "recompile it" |
 | R11 documented behavior | printing calls documented as for people only (0.29); zeroed start registers and EFLAGS 0x202, `argc`/`argv`, FPU state saved per process (0.31) | frozen at 1.0 |
 | R12 ABI change record | done in 0.29: *since* and *status* in `docs/syscalls.md`, checked by `release_checklist` | at 1.0, `testing` becomes `stable` |
 | R13 compat code is attack surface | no compatibility path exists | when one is added (after 1.0) |

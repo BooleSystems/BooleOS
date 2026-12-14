@@ -99,6 +99,11 @@ typedef struct {
 #define ELF_ABI_MISSING     -3  /* no note, and the policy requires one: refused */
 #define ELF_ABI_BAD         -4  /* malformed header or note: refused */
 
+/* elf_abi_check() that also gives the NOS_NOTE_REQUIRES bits (0 without
+   one). Notes are read from every PT_NOTE segment; a key given twice is
+   ELF_ABI_BAD. */
+int elf_abi_check_req(const void *elf_data, uint32_t size, const elf_abi_policy_t *pol,
+                      uint32_t *major, uint32_t *minor, uint32_t *requires);
 int elf_abi_check(const void *elf_data, uint32_t size, const elf_abi_policy_t *pol,
                   uint32_t *major, uint32_t *minor);
 

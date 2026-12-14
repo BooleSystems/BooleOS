@@ -20,6 +20,8 @@
 #include "drivers/font.h"
 #include "version.h"
 
+NOS_APP_INFO("Raster", BOOLEOS_VERSION, NOS_REQ_SCREEN);
+
 #define MAX_W 1280
 #define MAX_H 1024
 

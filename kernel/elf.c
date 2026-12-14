@@ -137,41 +137,100 @@ static int abi_less(uint32_t amaj, uint32_t amin, uint32_t bmaj, uint32_t bmin) 
     return amaj < bmaj || (amaj == bmaj && amin < bmin);
 }
 
-/* Looks for the BooleOS note in the notes of one PT_NOTE segment:
-   1 found (out filled), 0 not there, -1 malformed. */
-static int find_note(const uint8_t *seg, uint32_t len, uint32_t *maj, uint32_t *min) {
+static uint16_t rd16(const uint8_t *p) {
+    return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+/* What the BooleOS notes of a program say, gathered across every note. */
+typedef struct {
+    int      have_abi;
+    uint32_t maj, min;
+    int      have_requires;
+    uint32_t requires;
+    uint32_t seen;      /* bit k: key k already given (duplicates are damage) */
+} note_state_t;
+
+/* The entries of one NT_BOOLEOS_APP note: 0, or -1 when damaged. */
+static int read_entries(const uint8_t *d, uint32_t len, note_state_t *st) {
     uint32_t off = 0;
+    while (len - off >= 4) {
+        uint32_t key = rd16(d + off), vlen = rd16(d + off + 2);
+        uint64_t end = (uint64_t)off + 4 + ((vlen + 3u) & ~3u);
+        if ((uint64_t)off + 4 + vlen > len || end > len) return -1;
+        const uint8_t *v = d + off + 4;
+        if (key < 32) {
+            if (st->seen & (1u << key)) return -1;
+            st->seen |= 1u << key;
+        }
+        switch (key) {
+        case NOS_NOTE_ABI:
+            if (vlen != 4) return -1;
+            st->have_abi = 1; st->maj = rd16(v); st->min = rd16(v + 2);
+            break;
+        case NOS_NOTE_REQUIRES:
+            if (vlen != 4) return -1;
+            st->have_requires = 1; st->requires = rd32(v);
+            break;
+        case NOS_NOTE_NAME:
+            if (vlen > 64) return -1;
+            break;
+        case NOS_NOTE_VERSION:
+            if (vlen > 32) return -1;
+            break;
+        default:
+            break;   /* a key from a later ABI: skipped */
+        }
+        off = (uint32_t)end;
+    }
+    return off == len ? 0 : -1;
+}
+
+/* The BooleOS notes among the notes of one PT_NOTE segment: 1 if there was
+   at least one, 0 if none, -1 malformed. */
+static int find_note(const uint8_t *seg, uint32_t len, note_state_t *st) {
+    uint32_t off = 0;
+    int any = 0;
     while (len - off >= 12) {
         uint32_t namesz = rd32(seg + off), descsz = rd32(seg + off + 4), type = rd32(seg + off + 8);
         uint64_t name_end = (uint64_t)off + 12 + ((namesz + 3u) & ~3u);
         uint64_t desc_end = name_end + ((descsz + 3u) & ~3u);
         if (namesz > len || descsz > len || desc_end > len) return -1;
         const uint8_t *name = seg + off + 12;
-        if (type == NT_BOOLEOS_ABI && namesz == sizeof(BOOLEOS_NOTE_NAME)) {
-            int same = 1;
-            for (uint32_t i = 0; i < namesz; i++)
-                if (name[i] != (uint8_t)BOOLEOS_NOTE_NAME[i]) same = 0;
-            if (same) {
-                if (descsz < 8) return -1;
-                *maj = rd32(seg + name_end);
-                *min = rd32(seg + name_end + 4);
-                return 1;
-            }
+        int ours = namesz == sizeof(BOOLEOS_NOTE_NAME);
+        for (uint32_t i = 0; ours && i < namesz; i++)
+            if (name[i] != (uint8_t)BOOLEOS_NOTE_NAME[i]) ours = 0;
+        if (ours && type == NT_BOOLEOS_ABI) {
+            if (descsz < 8 || (st->seen & (1u << NOS_NOTE_ABI))) return -1;
+            st->seen |= 1u << NOS_NOTE_ABI;
+            st->have_abi = 1;
+            st->maj = rd32(seg + name_end);
+            st->min = rd32(seg + name_end + 4);
+            any = 1;
+        } else if (ours && type == NT_BOOLEOS_APP) {
+            if (read_entries(seg + name_end, descsz, st) < 0) return -1;
+            any = 1;
         }
         off = (uint32_t)desc_end;
     }
-    return 0;
+    return any;
 }
 
 int elf_abi_check(const void *elf_data, uint32_t size, const elf_abi_policy_t *pol,
                   uint32_t *major, uint32_t *minor) {
+    return elf_abi_check_req(elf_data, size, pol, major, minor, 0);
+}
+
+int elf_abi_check_req(const void *elf_data, uint32_t size, const elf_abi_policy_t *pol,
+                      uint32_t *major, uint32_t *minor, uint32_t *requires) {
     const uint8_t      *base = (const uint8_t *)elf_data;
     const elf32_ehdr_t *ehdr = (const elf32_ehdr_t *)base;
+    note_state_t st = { 0, 0, 0, 0, 0, 0 };
     uint32_t maj = 0, min = 0;
     int found = 0;
 
     if (major) *major = 0;
     if (minor) *minor = 0;
+    if (requires) *requires = 0;
     if (!elf_data || !pol || size < sizeof(elf32_ehdr_t)) return ELF_ABI_BAD;
     if (ehdr->e_ident[0] != ELF_MAGIC0 || ehdr->e_ident[1] != ELF_MAGIC1 ||
         ehdr->e_ident[2] != ELF_MAGIC2 || ehdr->e_ident[3] != ELF_MAGIC3)
@@ -183,18 +242,24 @@ int elf_abi_check(const void *elf_data, uint32_t size, const elf_abi_policy_t *p
             return ELF_ABI_BAD;
     }
 
-    for (uint16_t i = 0; i < ehdr->e_phnum && !found; i++) {
+    for (uint16_t i = 0; i < ehdr->e_phnum; i++) {
         const elf32_phdr_t *ph = (const elf32_phdr_t *)
             (base + ehdr->e_phoff + (uint32_t)i * ehdr->e_phentsize);
         if (ph->p_type != PT_NOTE) continue;
         if ((uint64_t)ph->p_offset + ph->p_filesz > size) return ELF_ABI_BAD;
-        int r = find_note(base + ph->p_offset, ph->p_filesz, &maj, &min);
+        int r = find_note(base + ph->p_offset, ph->p_filesz, &st);
         if (r < 0) return ELF_ABI_BAD;
-        found = r;
+        if (r) found = 1;
     }
+    /* A BooleOS note with no ABI entry says nothing about the calls the
+       program makes: damaged, like a short one. */
+    if (found && !st.have_abi) return ELF_ABI_BAD;
+    maj = st.maj;
+    min = st.min;
 
     if (major) *major = maj;
     if (minor) *minor = min;
+    if (requires) *requires = st.requires;
     if (!found) return pol->note_required ? ELF_ABI_MISSING : ELF_ABI_NO_NOTE;
     if (abi_less(pol->kernel_major, pol->kernel_minor, maj, min)) return ELF_ABI_TOO_NEW;
     if (abi_less(maj, min, pol->oldest_major, pol->oldest_minor)) return ELF_ABI_TOO_OLD;

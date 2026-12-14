@@ -25,6 +25,7 @@ at the time.
 ## [Unreleased]
 
 ### Changed
+- **The program note is key/value entries, and the ABI has its own number** (pre-freeze decisions 1 and 3, docs/compatibility.md R10): libnos now adds note type 2 with an ABI entry, and a program can add its name, version and needs with `NOS_APP_INFO()`. The kernel skips keys it does not know and refuses a program that needs a graphical screen or SSE2 the machine lacks, each with its own message; Raster and DOOM ask for a screen. A newer ABI is refused with "this program needs a newer BooleOS (ABI X.Y)". Programs built from 0.28 to 0.34 still load. The ABI is 0.35 until the freeze sets it to 1.0 (it had stayed 0.34 when calls 52 to 56 were added). `tools/mkapp.py` reads both note types.
 - `kernel/version.h` is `0.35.0-nightly`.
 - `tools/prev/` holds the v0.34.1 snapshot (kernel and ramfs built from the `v0.34.1` tag's tree), so the "previous release" GRUB entry of the next version is v0.34.1.
 - `README.md` is rewritten for people new to the project; the documentation index and the source layout moved to `docs/README.md`.

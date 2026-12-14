@@ -82,16 +82,16 @@ freeze (35-C).
   its own code (`ENOENT`, `ENOEXEC`, `ENOMEM`, `EAGAIN`, `EMFILE`), and so
   do FAT16's create, mkdir, unlink and rmdir and the network calls. A disk
   read error is `EIO`, which is what it is.
-- The program ABI number stays 0.34 in `kernel/abi_note.h` for now: the
-  error code changes of 0.35 land before the ABI gets its own number
-  (decision 3 below), which replaces it.
+- The program ABI number is 0.35 in `kernel/abi_note.h` until the freeze,
+  which sets it to 1.0 (decision 3 below). It had stayed at 0.34 when the
+  calls 52 to 56 were added; that is fixed in the same change as decision 1.
 
 ### Not part of the ABI, noted for a port
 
 The handlers take user addresses as `uint32_t` (and `fb_blit` computes with
 them), which a 64-bit kernel must widen. Nothing a program sees changes.
 
-## Decided before the freeze, not implemented yet
+## Decided before the freeze
 
 Approved by the owner on 2026-12-14. All three change what a program or a user
 sees, so they land before the ABI is frozen.
@@ -102,6 +102,13 @@ sees, so they land before the ABI is frozen.
    refusal when one is missing. The rule that refuses pre-1.0 programs stays.
    The SDK, the toolchain, Balun's loader (if it reads the note) and the
    documentation follow.
+   **Done in 0.35:** note type 2 (`NT_BOOLEOS_APP`) with keys ABI, NAME,
+   VERSION and REQUIRES (`kernel/abi_note.h`, docs/compatibility.md R10). A
+   program adds its name, version and needs with `NOS_APP_INFO()`; Raster and
+   DOOM ask for a graphical screen. A missing need is refused with its own
+   message ("needs a graphical screen", "needs a processor with SSE2", "needs
+   something this BooleOS does not have"). Old type 1 notes are still read.
+   Balun's loader is a follow-up.
 2. **Programs are renamed from `.elf` to `.bapp`** (still ELF inside): build
    and SDK output, the installer, Raster (launcher, file associations, the DOOM
    entry), the shell's `run`, Balun's loader, the tests, CI, the documentation
@@ -113,3 +120,7 @@ sees, so they land before the ABI is frozen.
    A program declares in the note the lowest ABI version it needs. Versions
    before 1.0 keep their old names in the history. Balun's compatibility table
    shows "ABI 1" from 1.0 on.
+   **Done in 0.35:** the ABI number is its own (`BOOLEOS_ABI_MAJOR`/`MINOR`,
+   carried as two 16-bit numbers in the note). It is 0.35 until the freeze
+   commit sets it to 1.0 together with the 1.0 policy, so a program built
+   before the freeze is refused by 1.0 as decided in 0.28.

@@ -263,11 +263,14 @@ These hold for every commit; `make test` fails when one is broken.
   the call return -1. A new call that takes flags does the same from day one
   and gets a selftest for it.
 - Every program carries the BooleOS ABI note (`kernel/abi_note.h`, defined
-  once in libnos) and `exec()` checks it before loading. When a change adds,
-  removes or changes a system call, a flag or a shared structure, set
-  `BOOLEOS_ABI_MAJOR`/`BOOLEOS_ABI_MINOR` to the release that makes the
-  change, in the same commit. At 1.0 set `BOOLEOS_ABI_NOTE_REQUIRED` to 1 and
-  the oldest accepted ABI to 1.0 (no pre-1.0 programs after 1.0).
+  once in libnos) and `exec()` checks it before loading. The ABI has its own
+  version number. When a change adds, removes or changes a system call, a
+  flag, a note key or a shared structure, move `BOOLEOS_ABI_MAJOR`/
+  `BOOLEOS_ABI_MINOR` in the same commit: before the freeze to 0.<the release
+  that makes the change>; after it, the minor number for a compatible
+  addition and the major number only for a break. The freeze sets the ABI to
+  1.0, `BOOLEOS_ABI_NOTE_REQUIRED` to 1 and the oldest accepted ABI to 1.0
+  (no pre-1.0 programs after 1.0).
 - Integer code only, kernel and programs (`-mno-sse -mno-mmx -mno-80387` in
   every Makefile), until the kernel saves the FPU/SSE registers on a context
   switch. Do not remove those flags before that change.

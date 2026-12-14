@@ -15,6 +15,8 @@
 #include "fs/fat16.h"
 #include "syscall.h"
 #include <arch/cpu.h>
+#include <arch/fpu.h>
+#include "drivers/vga.h"
 
 #define USER_STACK_VIRT  0x02000000U   /* virtual base of user stack */
 #define USER_STACK_PAGES 2             /* 8 KB user stack */
@@ -149,10 +151,25 @@ static void serial_put_dec_e(uint32_t v) {
     while (n) serial_putchar(b[--n]);
 }
 
-/* Applies the ABI policy: 0 = load it, -1 = refused (already reported). */
+/* What the machine lacks of a program's NOS_NOTE_REQUIRES: 0 if nothing,
+   else the message saying the first thing missing. */
+static int exec_missing(uint32_t req, msg_id_t *why) {
+    if (req & ~NOS_REQ_KNOWN) { *why = MSG_EXEC_NEEDS_UNKNOWN; return 1; }
+    if ((req & NOS_REQ_SCREEN) && !vga_framebuffer_mode()) { *why = MSG_EXEC_NEEDS_SCREEN; return 1; }
+    if ((req & NOS_REQ_SSE2) && !(arch_cpu_features() & ARCH_CPU_SSE2)) { *why = MSG_EXEC_NEEDS_SSE2; return 1; }
+    return 0;
+}
+
+/* Applies the ABI policy and the program's requirements: 0 = load it, -1 =
+   refused (already reported). */
 static int exec_abi_gate(const uint8_t *data, uint32_t size, const char *name) {
-    uint32_t maj = 0, min = 0;
-    int r = elf_abi_check(data, size, &exec_abi_policy, &maj, &min);
+    uint32_t maj = 0, min = 0, req = 0;
+    int r = elf_abi_check_req(data, size, &exec_abi_policy, &maj, &min, &req);
+    msg_id_t why;
+    if (r >= 0 && exec_missing(req, &why)) {
+        exec_fail(why, name);
+        return -1;
+    }
     switch (r) {
     case ELF_ABI_OK:
         return 0;
@@ -173,11 +190,11 @@ static int exec_abi_gate(const uint8_t *data, uint32_t size, const char *name) {
         return 0;
     case ELF_ABI_TOO_NEW:
         console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
-        console_puts(msg(MSG_EXEC_ABI_TOO_NEW));
+        console_puts(msg(MSG_EXEC_ABI_NEEDS));
         console_put_dec(maj);
         console_putc('.');
         console_put_dec(min);
-        console_puts(msg(MSG_EXEC_ABI_TOO_NEW_2));
+        console_puts(msg(MSG_EXEC_ABI_NEEDS_2));
         console_puts(name);
         console_puts("\n");
         console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);

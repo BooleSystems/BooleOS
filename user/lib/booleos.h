@@ -43,6 +43,7 @@
 #include "file_info.h"
 #include "spawn.h"
 #include "sysinfo.h"
+#include "abi_note.h"   /* NOS_APP_INFO() */
 #include "nos_errno.h"
 
 /* SYS_EXIT — never returns. */

@@ -24,7 +24,11 @@ import struct
 import sys
 
 ARCHES = ("i686",)          # the architectures BooleOS builds for today
-NOTE = struct.pack("<III", 8, 8, 1) + b"BooleOS\x00"
+# The ABI note libnos adds (kernel/abi_note.h): owner "BooleOS", type 2,
+# one entry: key 1 (ABI), length 4, then major and minor as 16-bit numbers.
+NOTE = struct.pack("<III", 8, 8, 2) + b"BooleOS\x00" + struct.pack("<HH", 1, 4)
+# Programs built from 0.28 to 0.34: type 1, major and minor as 32-bit numbers.
+OLD_NOTE = struct.pack("<III", 8, 8, 1) + b"BooleOS\x00"
 
 
 def abi_of(path):
@@ -32,9 +36,12 @@ def abi_of(path):
     if data[:4] != b"\x7fELF":
         sys.exit("%s: not an ELF file" % path)
     i = data.find(NOTE)
-    if i < 0:
-        sys.exit("%s: has no BooleOS ABI note (built before 0.28?)" % path)
-    return struct.unpack_from("<II", data, i + len(NOTE))
+    if i >= 0:
+        return struct.unpack_from("<HH", data, i + len(NOTE))
+    i = data.find(OLD_NOTE)
+    if i >= 0:
+        return struct.unpack_from("<II", data, i + len(OLD_NOTE))
+    sys.exit("%s: has no BooleOS ABI note (built before 0.28?)" % path)
 
 
 def main(argv):

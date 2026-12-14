@@ -388,6 +388,13 @@ typedef enum {
     MSG_USB_XHCI_AT,
     MSG_USB_XHCI_SEP,
     MSG_USB_XHCI_NONE_NEXT,
+
+    // 0.35: the key/value program note (kernel/abi_note.h)
+    MSG_EXEC_ABI_NEEDS,
+    MSG_EXEC_ABI_NEEDS_2,
+    MSG_EXEC_NEEDS_SCREEN,
+    MSG_EXEC_NEEDS_SSE2,
+    MSG_EXEC_NEEDS_UNKNOWN,
     MSG_COUNT
 } msg_id_t;
 

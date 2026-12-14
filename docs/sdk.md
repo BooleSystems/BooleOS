@@ -30,7 +30,8 @@ The rules:
 - The program **must end with `nos_exit()`**: `_start` has nowhere to return to.
 - No dynamic memory: there is no `malloc()`. Use fixed-size arrays (globals or locals). The stack is small (8 KB), so keep big buffers `static`.
 - Programs are 32-bit x86 ELF executables linked at `0x01000000`; the `sdk/Makefile` produces exactly that, so you never deal with the format yourself.
-- Every program built with libnos carries a small note with the BooleOS ABI version it was built for (since 0.28, `kernel/abi_note.h`). You do nothing for it: linking libnos adds it. A program built for a newer BooleOS is refused with "needs BooleOS X.Y or later"; from 1.0, a program built before 1.0 is refused with "recompile it" (docs/compatibility.md R10).
+- Every program built with libnos carries a small note with the BooleOS ABI version it was built for (since 0.28, `kernel/abi_note.h`). You do nothing for it: linking libnos adds it. A program built for a newer BooleOS is refused with "needs a newer BooleOS (ABI X.Y)"; from 1.0, a program built before 1.0 is refused with "recompile it" (docs/compatibility.md R10).
+- A program that needs a graphical screen or SSE2 says so with one line in one of its source files, `NOS_APP_INFO("Name", "1.0", NOS_REQ_SCREEN);` (name up to 31 characters, version up to 15). It also gives the program's name and version. Without it a program on a text screen starts and its `fb_info` call fails; with it, `run` refuses it with "this program needs a graphical screen".
 
 ## Starting a program
 

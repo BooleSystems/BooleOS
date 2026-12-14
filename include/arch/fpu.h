@@ -20,11 +20,18 @@
 #ifndef BOOLEOS_ARCH_FPU_H
 #define BOOLEOS_ARCH_FPU_H
 
+#include <stdint.h>
 #include "arch_fpu.h"
 
 void arch_fpu_init(void);
 void arch_fpu_save(void *area);
 void arch_fpu_restore(const void *area);
 void arch_fpu_fresh(void *area);
+
+/* Vector instructions a program may use, as the kernel set them up
+   (ARCH_CPU_*): exec() checks a program's NOS_REQ_SSE2 against it. Valid
+   after arch_fpu_init(). */
+#define ARCH_CPU_SSE2 (1u << 0)
+uint32_t arch_cpu_features(void);
 
 #endif // BOOLEOS_ARCH_FPU_H

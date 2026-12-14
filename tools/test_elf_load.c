@@ -283,7 +283,7 @@ int main(int argc, char **argv) {
         ABI_CASE("no PT_NOTE, required", P[1].p_type = 0, ELF_ABI_MISSING, v1);
         ABI_CASE("other owner only", N->name[0] = 'X', ELF_ABI_NO_NOTE, pre);
         ABI_CASE("other owner, required", N->name[0] = 'X', ELF_ABI_MISSING, v1);
-        ABI_CASE("other note type", N->type = 2, ELF_ABI_NO_NOTE, pre);
+        ABI_CASE("other note type", N->type = 3, ELF_ABI_NO_NOTE, pre);
         ABI_CASE("desc too short", N->descsz = 4; P[1].p_filesz -= 4, ELF_ABI_BAD, pre);
         ABI_CASE("namesz past segment", N->namesz = 0x1000, ELF_ABI_BAD, pre);
         ABI_CASE("descsz wraps", N->descsz = 0xFFFFFFFEu, ELF_ABI_BAD, pre);
@@ -297,6 +297,70 @@ int main(int argc, char **argv) {
         EXPECT(elf_abi_check(f, 10, &pre, &mj, &mn) == ELF_ABI_BAD, "a 10-byte image was not refused");
         EXPECT(elf_abi_check(0, 0, &pre, &mj, &mn) == ELF_ABI_BAD, "a null image was not refused");
         printf("hand-built: ABI note policy (newer, older, missing, damaged) -> %s\n",
+               fails == before ? "as expected" : "see above");
+    }
+
+    /* Key/value notes (NT_BOOLEOS_APP, 0.35 on): the ABI note libnos adds,
+       then the one NOS_APP_INFO() adds, in one PT_NOTE segment. */
+    {
+        int before = fails;
+        unsigned char f[0x200];
+        memset(f, 0, sizeof(f));
+        elf32_ehdr_t *e = (void *)f;
+        e->e_ident[0] = 0x7F; e->e_ident[1] = 'E'; e->e_ident[2] = 'L'; e->e_ident[3] = 'F';
+        e->e_ident[4] = 1; e->e_ident[5] = 1; e->e_type = 2; e->e_machine = 3;
+        e->e_entry = 0x01000000; e->e_phoff = 52; e->e_phentsize = 32; e->e_phnum = 2;
+        elf32_phdr_t *p = (void *)(f + 52);
+        p[0].p_type = 1; p[0].p_offset = 0x1C0; p[0].p_vaddr = 0x01000000; p[0].p_filesz = 16; p[0].p_memsz = 16;
+        booleos_note_abi_t *na = (void *)(f + 0x80);
+        na->namesz = sizeof(BOOLEOS_NOTE_NAME); na->descsz = 8; na->type = NT_BOOLEOS_APP;
+        memcpy(na->name, BOOLEOS_NOTE_NAME, sizeof(BOOLEOS_NOTE_NAME));
+        na->key = NOS_NOTE_ABI; na->len = 4; na->abi_major = 1; na->abi_minor = 0;
+        booleos_note_app_t *ap = (void *)(f + 0x80 + sizeof(*na));
+        ap->namesz = sizeof(BOOLEOS_NOTE_NAME); ap->descsz = 64; ap->type = NT_BOOLEOS_APP;
+        memcpy(ap->name, BOOLEOS_NOTE_NAME, sizeof(BOOLEOS_NOTE_NAME));
+        ap->name_key = NOS_NOTE_NAME; ap->name_len = 32; strcpy(ap->app_name, "Test");
+        ap->version_key = NOS_NOTE_VERSION; ap->version_len = 16; strcpy(ap->app_version, "1.0");
+        ap->requires_key = NOS_NOTE_REQUIRES; ap->requires_len = 4; ap->requires = NOS_REQ_SCREEN;
+        p[1].p_type = PT_NOTE; p[1].p_offset = 0x80; p[1].p_filesz = sizeof(*na) + sizeof(*ap);
+
+        const elf_abi_policy_t v1 = { 1, 0, 1, 0, 1 };
+        const elf_abi_policy_t pre = { 0, 34, 0, 0, 0 };
+        uint32_t mj, mn, rq;
+        int r = elf_abi_check_req(f, sizeof(f), &v1, &mj, &mn, &rq);
+        EXPECT(r == ELF_ABI_OK && mj == 1 && mn == 0 && rq == NOS_REQ_SCREEN,
+               "key/value notes under 1.0: got %d (%u.%u, requires %#x)", r, mj, mn, rq);
+        r = elf_abi_check(f, sizeof(f), &pre, &mj, &mn);
+        EXPECT(r == ELF_ABI_TOO_NEW, "ABI 1.0 under a 0.34 kernel should be too new, got %d", r);
+        na->abi_minor = 2;
+        EXPECT(elf_abi_check(f, sizeof(f), &v1, &mj, &mn) == ELF_ABI_TOO_NEW, "ABI 1.2 under 1.0 should be too new");
+        na->abi_minor = 0;
+
+#define KV_CASE(desc, stmt, want) do { unsigned char g[sizeof(f)]; memcpy(g, f, sizeof(f)); \
+            elf32_phdr_t *P = (void *)(g + 52); booleos_note_abi_t *A = (void *)(g + 0x80); \
+            booleos_note_app_t *B = (void *)(g + 0x80 + sizeof(*A)); (void)P; (void)A; (void)B; stmt; \
+            uint32_t q = 0; int got = elf_abi_check_req(g, sizeof(g), &v1, &mj, &mn, &q); \
+            EXPECT(got == (want), "key/value note, %s: got %d, want %d", desc, got, want); } while (0)
+        KV_CASE("unknown key skipped", B->version_key = 0x7777, ELF_ABI_OK);
+        KV_CASE("unknown key above 31 skipped", B->version_key = 0x0040, ELF_ABI_OK);
+        KV_CASE("ABI given twice", B->name_key = NOS_NOTE_ABI; B->name_len = 4, ELF_ABI_BAD);
+        KV_CASE("key repeated across notes", A->key = NOS_NOTE_REQUIRES, ELF_ABI_BAD);
+        KV_CASE("no ABI entry", A->key = 0x7000, ELF_ABI_BAD);
+        KV_CASE("ABI entry of the wrong length", A->len = 2, ELF_ABI_BAD);
+        KV_CASE("REQUIRES of the wrong length", B->requires_len = 8, ELF_ABI_BAD);
+        KV_CASE("NAME too long", B->name_len = 0xFFFF, ELF_ABI_BAD);
+        KV_CASE("entry past the note", B->requires_len = 0xFFF0, ELF_ABI_BAD);
+        KV_CASE("entries do not fill the note", A->descsz = 10; P[1].p_filesz += 0, ELF_ABI_BAD);
+        KV_CASE("app note alone, no ABI", A->type = 9, ELF_ABI_BAD);
+        KV_CASE("ABI note alone", P[1].p_filesz = sizeof(*A), ELF_ABI_OK);
+        {   /* requires comes back as given, unknown bits included (exec() refuses those) */
+            unsigned char g[sizeof(f)]; memcpy(g, f, sizeof(f));
+            booleos_note_app_t *B = (void *)(g + 0x80 + sizeof(booleos_note_abi_t));
+            B->requires = NOS_REQ_SSE2 | 0x80000000u;
+            r = elf_abi_check_req(g, sizeof(g), &v1, &mj, &mn, &rq);
+            EXPECT(r == ELF_ABI_OK && rq == (NOS_REQ_SSE2 | 0x80000000u), "requires bits: got %d, %#x", r, rq);
+        }
+        printf("hand-built: key/value notes (keys, duplicates, requires, damage) -> %s\n",
                fails == before ? "as expected" : "see above");
     }
 

@@ -19,9 +19,9 @@
    user/link.ld keeps the section and the linker puts it in a PT_NOTE
    segment. */
 __attribute__((section(".note.booleos"), aligned(4), used))
-static const booleos_abi_note_t nos_abi_note = {
-    sizeof(BOOLEOS_NOTE_NAME), 8, NT_BOOLEOS_ABI, BOOLEOS_NOTE_NAME,
-    BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR
+static const booleos_note_abi_t nos_abi_note = {
+    sizeof(BOOLEOS_NOTE_NAME), 8, NT_BOOLEOS_APP, BOOLEOS_NOTE_NAME,
+    NOS_NOTE_ABI, 4, BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR
 };
 
 void nos_exit(int code) {
