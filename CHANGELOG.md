@@ -26,7 +26,7 @@ at the time.
 
 ### Changed
 - `kernel/version.h` is `0.35.0-nightly`.
-- `tools/prev/` holds the v0.34.0 snapshot (kernel and ramfs built from the `v0.34.0` tag's tree), so the "previous release" GRUB entry of the next version is v0.34.0.
+- `tools/prev/` holds the v0.34.1 snapshot (kernel and ramfs built from the `v0.34.1` tag's tree), so the "previous release" GRUB entry of the next version is v0.34.1.
 - `README.md` is rewritten for people new to the project; the documentation index and the source layout moved to `docs/README.md`.
 - `ROADMAP.md` holds only what is left to do. `CLAUDE.md` and `release_checklist` follow.
 - `SECURITY.md`: vulnerabilities are reported through GitHub's private vulnerability reporting instead of by email.
@@ -35,19 +35,28 @@ at the time.
 - `ROADMAP.md`: what v1.0.0-rc.1 also carries for DOOM (a small censored Freedoom WAD, a demo ISO for the site, a loading screen, faster seeking).
 
 ### Added
-- Test case `uefi_boot`: every GRUB entry boots under UEFI firmware (OVMF) to a screen with text on it. The harness can boot any case under UEFI (`Vm(uefi=True)`) and read GRUB's UEFI menu off the serial port.
 - Selftest on a machine with no disk the kernel can use: every test that needs the FAT volume is skipped and not counted, instead of failing, and the summary says how many were skipped and why. A run with failures ends with a short list of the failed tests' names, so one photo of the screen shows them; nothing is printed after it, and from Raster it stays up until a key. The PCI 440FX check is skipped on real hardware (no hypervisor bit). New case `selftest_nodisk`.
 - USB: every xHCI controller is tried in turn, and the first that ends up with a keyboard or mouse is kept (docs/usb.md "More than one controller"). A controller is put in power state D0 before it is used. The reason a controller could not be brought up is now on the screen, not only on the serial port. New case `usb_two_xhci`; the harness can boot a VM with no disk (`Vm(disk=None)`) and with two xHCI controllers (`Vm(usb="two")`).
 
 ### Fixed
-- Black screen after GRUB on UEFI machines (seen with 0.34.0 on a real laptop): the text mode, Safe Mode and previous release entries asked GRUB for VGA text mode, which UEFI does not have, so the kernel wrote to a screen nothing showed. Under UEFI they now keep GRUB's framebuffer and the kernel draws its text console on it.
-- A framebuffer above 4 GB, which UEFI firmware on newer machines can give, was refused and the kernel fell back to VGA text mode (black under UEFI). It is now mapped with PSE-36 4 MB pages (`vmm_map_mmio64()`) when the CPU has PSE-36.
-- A large ramfs that GRUB loaded above the first 8 MB (it happens under UEFI) crashed the boot with a page fault when it was mounted. The kernel now reads the module through the direct map of RAM, or the device window past it.
 - ABI review, first fixes: a path or program name longer than 63 bytes is refused with `ENAMETOOLONG` instead of cut (it could act on another file); `exec` refuses a long or unreadable argument (`E2BIG`, `EFAULT`); `gotoxy` off the screen and `pci_find` with an id above 16 bits are `EINVAL`; a `read` of 0 bytes returns 0; a failed `reboot` or `shutdown` returns `EIO` or `ENODEV` instead of -1.
 - Test harness: the `boot_menu` case could fail when Safe Mode's reboot happened before the test had read "Rebooting..." from the screen; it now checks the serial log once the machine has stopped.
 - `docs/doom.md` listed `freedoom1.wad` as a usable name; BooleOS reads 8.3 names only.
 - A USB mouse or keyboard on a laptop with Thunderbolt was not found (seen on a real Alder Lake laptop): the driver took only the first xHCI controller in bus order, the one next to Thunderbolt, and not the chipset's, where the USB-A ports are.
 - On a real laptop the selftest showed 27/50: 22 of the failures were file tests on a machine with no disk BooleOS can reach, and one was the QEMU-only 440FX check.
+
+## [0.34.1] - 2026-12-14 - UEFI boot
+
+### Added
+- Test case `uefi_boot`: every GRUB entry boots under UEFI firmware (OVMF) to a screen with text on it. The harness can boot any case under UEFI (`Vm(uefi=True)`) and read GRUB's UEFI menu off the serial port.
+
+### Changed
+- `tools/prev/` holds the v0.34.0 snapshot, so the "previous release" GRUB entry is v0.34.0.
+
+### Fixed
+- Black screen after GRUB on UEFI machines (seen with 0.34.0 on a real laptop): the text mode, Safe Mode and previous release entries asked GRUB for VGA text mode, which UEFI does not have, so the kernel wrote to a screen nothing showed. Under UEFI they now keep GRUB's framebuffer and the kernel draws its text console on it.
+- A framebuffer above 4 GB, which UEFI firmware on newer machines can give, was refused and the kernel fell back to VGA text mode (black under UEFI). It is now mapped with PSE-36 4 MB pages (`vmm_map_mmio64()`) when the CPU has PSE-36.
+- A large ramfs that GRUB loaded above the first 8 MB (it happens under UEFI) crashed the boot with a page fault when it was mounted. The kernel now reads the module through the direct map of RAM, or the device window past it.
 
 ## [0.34.0] - 2026-12-13 - Phase 34: The DOOM port
 

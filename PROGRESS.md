@@ -13,11 +13,13 @@ Do not duplicate README/docs content here. `README.md` is the public front page
 
 ## Current status
 
-Current version: **0.34.0** (`kernel/version.h`). Last closed phase:
+Current version: **0.34.1** (`kernel/version.h`). Last closed phase:
 **Phase 34** (the DOOM port, `user/doom/`, docs/doom.md; the C library in
 libnos; `SYS_MEM_RESERVE` 50 and `SYS_SLEEP` 51, ABI 0.34), released as
-`0.34.0`, tagged `v0.34.0`. The owner's test of DOOM on real hardware is still
-to come. Next: Phase 35 (ABI review, freeze, `v1.0.0-rc.1`). Choices made in
+`0.34.0`, tagged `v0.34.0`. The patch release `0.34.1` fixes the black screen
+on UEFI machines (framebuffer in every GRUB entry, framebuffer above 4 GB, a
+ramfs loaded high; case `uefi_boot`). The owner's test of DOOM on real hardware
+is still to come. Next: Phase 35 (ABI review, freeze, `v1.0.0-rc.1`). Choices made in
 34: one reservation per program at a fixed address (no region list in the
 kernel), all pages taken at the call (no lazy allocation, so no new fault
 path), 64 MB at most; DOOM engine vendored and unchanged but for config paths;
