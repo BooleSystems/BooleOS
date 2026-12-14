@@ -14,7 +14,7 @@ freeze (35-C).
 | 1 | the dispatcher and every handler in `kernel/syscall.c` | done |
 | 2 | error paths below the dispatcher (`fs/`, `pipe`, `exec`, `elf`, `net`) | done |
 | 3 | shared headers, structure by structure, and the libnos API | done |
-| 4 | `docs/syscalls.md` against the code (R11, R12) | to do |
+| 4 | `docs/syscalls.md` against the code (R11, R12) | done |
 
 ## Findings
 
@@ -50,6 +50,7 @@ freeze (35-C).
 | B12 | A write to a pipe's read end or to a ramfs file, and a read from a pipe's write end, are `EIO`. | `EBADF`. | fixed |
 | D1 | Seven libnos wrappers (`nos_meminfo`, `nos_ps`, `nos_gotoxy`, `nos_clear`, `nos_kbd_flush`, `nos_wait`, `nos_readdir`) return `void` and drop the kernel's error, so `gotoxy` off the screen or `readdir` of a missing path cannot be seen by a program. libnos is frozen with the ABI. | Return `int`, what the kernel returned. A program that ignores the result still compiles. | fixed |
 | D2 | The comments in `user/lib/booleos.h` still say "-1" for calls that return error codes. | Name the codes. | fixed |
+| E1 | 29 rows of `docs/syscalls.md` (calls 1 to 42) still give "-1" as the error, or no error at all, while the code returns named codes since 0.29. R11: a program can rely on what the table says. | Each row names the codes its handler returns, read from `kernel/syscall.c` and the file system below it. | fixed |
 
 ### Behavior to write down or decide (R11)
 
