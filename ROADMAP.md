@@ -22,13 +22,24 @@ What is planned. What already shipped is in [CHANGELOG.md](CHANGELOG.md), and ho
 
 **v1.0.0** closes after Phase 35, once the owner has tested the release candidate.
 
+## Also in v1.0.0-rc.1: DOOM ready to run
+
+Asked by the owner on 2026-12-13, after playing DOOM with a Freedoom WAD. It all goes in the first release candidate.
+
+- **A cut-down Freedoom WAD** shipped with BooleOS, as small as it can be (even if the level is not the same as the original), and never most of the ISO. A CI test starts it and really plays.
+- **A censored build of Freedoom**, for that WAD and for the site's demo: blood, remains, corpses, gore decorations and very graphic deaths are removed or replaced, because a violent game does not belong next to an operating system. Sprites and textures the engine needs are replaced, not deleted. The licence notice (Freedoom is BSD) goes with it and says it is a modified version. A WAD the user brings is not touched.
+- **A demo ISO for the site's "Try It"**, separate from the release ISO, with the whole (censored) Freedoom.
+- If it can be done, Raster offers DOOM and lets the user choose the WAD.
+- A loading screen while the WAD is read, with progress if possible, instead of a black screen.
+- Faster seeking in large files: today every seek walks the FAT chain from the start, and a 28 MB WAD takes about a minute to start.
+- DOOM checked playable on v86, the emulator the site uses.
+
 ## Also before 1.0
 
 Left by the DOOM port:
 
 - `rename` as a system call.
 - A shell `run` that waits for the program.
-- Faster seeking in large files: a 28 MB WAD takes about a minute to start.
 
 ## Not blocking
 

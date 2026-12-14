@@ -29,9 +29,11 @@ at the time.
 - `tools/prev/` holds the v0.34.0 snapshot (kernel and ramfs built from the `v0.34.0` tag's tree), so the "previous release" GRUB entry of the next version is v0.34.0.
 - `README.md` is rewritten for people new to the project; the documentation index and the source layout moved to `docs/README.md`.
 - `ROADMAP.md` holds only what is left to do. `CLAUDE.md` and `release_checklist` follow.
+- `ROADMAP.md`: what v1.0.0-rc.1 also carries for DOOM (a small censored Freedoom WAD, a demo ISO for the site, a loading screen, faster seeking).
 
 ### Fixed
 - Test harness: the `boot_menu` case could fail when Safe Mode's reboot happened before the test had read "Rebooting..." from the screen; it now checks the serial log once the machine has stopped.
+- `docs/doom.md` listed `freedoom1.wad` as a usable name; BooleOS reads 8.3 names only.
 
 ## [0.34.0] - 2026-12-13 - Phase 34: The DOOM port
 
