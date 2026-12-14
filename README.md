@@ -38,7 +38,9 @@ A PC with a 32-bit x86 processor, or anything that emulates one. It takes keyboa
 
 ## Try it
 
-You do not need to compile anything. Download the zip from the [latest release](https://github.com/BooleSystems/BooleOS/releases/latest), install [QEMU](https://www.qemu.org/download/) and follow the `README.txt` inside. The [quick start](docs/quickstart.md) has the same steps with more detail. At the prompt, `help` lists the commands.
+The quickest way is in your browser: [try BooleOS on the site](https://boolesystems.github.io/booleos/try/), with nothing to install.
+
+To run it on your own machine you do not need to compile anything. Download the zip from the [latest release](https://github.com/BooleSystems/BooleOS/releases/latest), install [QEMU](https://www.qemu.org/download/) and follow the `README.txt` inside. The [quick start](docs/quickstart.md) has the same steps with more detail. At the prompt, `help` lists the commands.
 
 ## What it is not
 
