@@ -163,14 +163,45 @@ int pci_find_device(uint16_t vendor_id, uint16_t device_id,
    xHCI controller): the first match in bus order. */
 int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
                    uint8_t *bus, uint8_t *device, uint8_t *function) {
+    return pci_find_class_nth(class_code, subclass, prog_if, 0, bus, device, function);
+}
+
+/* The n-th match (0 = the first), in bus order. A laptop can have two xHCI
+   controllers (Intel's chipset one and the one next to Thunderbolt). */
+int pci_find_class_nth(uint8_t class_code, uint8_t subclass, uint8_t prog_if, int n,
+                       uint8_t *bus, uint8_t *device, uint8_t *function) {
     for (uint32_t i = 0; i < g_device_count; i++) {
         const pci_device_t *d = &g_devices[i];
         if (d->class_code == class_code && d->subclass == subclass && d->prog_if == prog_if) {
+            if (n-- > 0) continue;
             if (bus)      *bus      = d->bus;
             if (device)   *device   = d->device;
             if (function) *function = d->function;
             return 1;
         }
+    }
+    return 0;
+}
+
+/* Puts the function in power state D0 through its power management
+   capability, if it has one and is in another state. Firmware may leave a
+   controller it did not use in D3hot, where its registers read as all
+   ones. Returns the state it was in (0-3), 0 if there is no capability.
+   The caller waits 10 ms after a change from D3hot (PCI PM 1.2, 5.6.1). */
+int pci_power_on(uint8_t bus, uint8_t device, uint8_t function) {
+    if (!(pci_config_read16(bus, device, function, 0x06) & 0x10)) return 0;   /* no capability list */
+    uint8_t at = pci_config_read8(bus, device, function, 0x34) & 0xFC;
+    for (int guard = 0; at && guard < 48; guard++) {
+        uint8_t id = pci_config_read8(bus, device, function, at);
+        if (id == 0x01) {                                  /* power management */
+            uint16_t pmcsr = pci_config_read16(bus, device, function, (uint8_t)(at + 4));
+            int state = pmcsr & 3;
+            if (state)
+                pci_config_write16(bus, device, function, (uint8_t)(at + 4),
+                                   (uint16_t)(pmcsr & ~3u & ~0x8000u));   /* D0; PME status (RW1C) left alone */
+            return state;
+        }
+        at = pci_config_read8(bus, device, function, (uint8_t)(at + 1)) & 0xFC;
     }
     return 0;
 }

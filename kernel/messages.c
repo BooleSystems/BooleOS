@@ -328,8 +328,11 @@ static const char *const g_msgs[] = {
     [MSG_NET_DIAG] = "[NET] diag:",
     // USB (Phase 26)
     [MSG_USB_TAG] = "[USB] ",
-    [MSG_USB_INIT_FAILED] = "xHCI init failed, continuing with PS/2 input only\n",
-    [MSG_USB_CONTROLLER] = "xHCI controller up, devices: ",
+    [MSG_USB_INIT_FAILED] = "no xHCI controller came up, continuing with PS/2 input only\n",
+    [MSG_USB_XHCI_AT] = "xHCI ",
+    [MSG_USB_XHCI_SEP] = ": ",
+    [MSG_USB_XHCI_NONE_NEXT] = ": no keyboard or mouse, trying the next controller\n",
+    [MSG_USB_CONTROLLER] = "up, devices: ",
     [MSG_USB_DEVICES] = "\n",
     [MSG_USB_NO_CONTROLLER] = "no USB controller\n",
     [MSG_USB_LIST_SLOT] = "slot ",

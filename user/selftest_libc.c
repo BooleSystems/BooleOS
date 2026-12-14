@@ -9,7 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-const char *selftest_libc(void);
+const char *selftest_libc(int have_disk);
 
 #define CHECK(cond, what) do { if (!(cond)) return what; } while (0)
 
@@ -118,10 +118,12 @@ static const char *files(void) {
     return 0;
 }
 
-const char *selftest_libc(void) {
+/* have_disk: a FAT volume is mounted. Without one the FILE part cannot run
+   and is left out (the parent says so). */
+const char *selftest_libc(int have_disk) {
     const char *why = strings();
     if (!why) why = numbers();
     if (!why) why = memory();
-    if (!why) why = files();
+    if (!why && have_disk) why = files();
     return why;
 }

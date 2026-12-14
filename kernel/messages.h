@@ -64,7 +64,6 @@ typedef enum {
     MSG_BOOT_SCANNING_BUS,
     MSG_TAG_RAMFS,
     MSG_BOOT_MOUNTING_IMAGE,
-    MSG_BOOT_RAMFS_UNREACHABLE,
     MSG_TAG_EXEC,
     MSG_BOOT_LOADING_SHELL,
     MSG_BOOT_GUIDEBUG_ONCE,
@@ -384,6 +383,11 @@ typedef enum {
     MSG_FAT_SINGLE_FAT,
     MSG_FAT_TOO_BIG,
 
+    // 0.35: a ramfs above the kernel's map; more than one USB controller
+    MSG_BOOT_RAMFS_UNREACHABLE,
+    MSG_USB_XHCI_AT,
+    MSG_USB_XHCI_SEP,
+    MSG_USB_XHCI_NONE_NEXT,
     MSG_COUNT
 } msg_id_t;
 

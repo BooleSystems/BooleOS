@@ -167,6 +167,7 @@ static int g_live = 0;            /* boot enumeration done: xhci_poll() may run 
 static uint32_t g_xfer_errors = 0;
 
 static uint8_t g_pci_bus, g_pci_dev, g_pci_fn;
+static uint32_t g_nscratch = 0;   /* scratchpad pages taken from the PMM */
 
 /* ── small helpers ─────────────────────────────────────────────────── */
 
@@ -564,15 +565,43 @@ static void bios_handoff(uint32_t hccparams1) {
     }
 }
 
+/* "00:14.0", the controller's PCI address, to the screen. */
+static void console_bdf(void) {
+    static const char hex[] = "0123456789ABCDEF";
+    console_putc(hex[g_pci_bus >> 4]); console_putc(hex[g_pci_bus & 15]);
+    console_putc(':');
+    console_putc(hex[g_pci_dev >> 4]); console_putc(hex[g_pci_dev & 15]);
+    console_putc('.');
+    console_putc(hex[g_pci_fn & 7]);
+}
+
+static void log_bdf(void) {
+    log_x(g_pci_bus, 2); log_s(":"); log_x(g_pci_dev, 2); log_s("."); log_u(g_pci_fn);
+}
+
+/* One controller could not be brought up. The reason goes to the screen
+   too, not only to the serial port: a real machine has no serial port to
+   read it from, and a photo of the boot log is all there is. (The console
+   copies every line to the serial port too.) */
 static int fail(const char *why) {
-    log_s("[USB] xHCI: "); log_s(why); log_s(", driver off\n");
     console_puts(msg(MSG_USB_TAG));
-    console_puts(msg(MSG_USB_INIT_FAILED));
+    console_puts(msg(MSG_USB_XHCI_AT));
+    console_bdf();
+    console_puts(msg(MSG_USB_XHCI_SEP));
+    console_puts(why);
+    console_puts("\n");
     g_ready = 0;
     return 0;
 }
 
 static int controller_init(void) {
+    g_nscratch = 0;
+    int was = pci_power_on(g_pci_bus, g_pci_dev, g_pci_fn);
+    if (was) {
+        log_s("[USB] xHCI "); log_bdf(); log_s(": was in power state D"); log_u((uint32_t)was);
+        log_s(", now D0\n");
+        timer_poll_delay_ms(10);
+    }
     uint32_t bar0 = pci_config_read32(g_pci_bus, g_pci_dev, g_pci_fn, 0x10);
     uint32_t size = pci_bar_size(g_pci_bus, g_pci_dev, g_pci_fn, 0);
     if (bar0 & 1) return fail("BAR0 is not a memory BAR");
@@ -611,6 +640,9 @@ static int controller_init(void) {
     wr(g_op + OP_USBCMD, rd(g_op + OP_USBCMD) & ~CMD_RS);
     if (!wait_bits(g_op + OP_USBSTS, STS_HCH, STS_HCH, 100)) return fail("controller does not halt");
     wr(g_op + OP_USBCMD, CMD_HCRST);
+    /* Intel controllers may hang the machine if a register is read too
+       soon after the reset starts (Linux waits 1 ms on every Intel host). */
+    timer_poll_delay_ms(1);
     if (!wait_bits(g_op + OP_USBCMD, CMD_HCRST, 0, 1000)) return fail("reset does not finish");
     if (!wait_bits(g_op + OP_USBSTS, STS_CNR, 0, 1000)) return fail("controller not ready");
     if (!(rd(g_op + OP_PAGESIZE) & 1)) return fail("no 4 KB page size");
@@ -624,10 +656,14 @@ static int controller_init(void) {
     if (nscratch > MAX_SCRATCH) return fail("too many scratchpad buffers");
     for (uint32_t k = 0; k < nscratch; k++) {
         uint32_t pg = pmm_alloc_page_low();
-        if (!pg || pg >= 0x00800000u) return fail("no memory for scratchpad buffers");
+        if (!pg || pg >= 0x00800000u) {
+            if (pg) pmm_free_page(pg);
+            return fail("no memory for scratchpad buffers");
+        }
         zero((void *)(uintptr_t)pg, PAGE_SIZE);   /* low memory, mapped 1:1 */
         g_scratch_arr[k * 2] = pg;
         g_scratch_arr[k * 2 + 1] = 0;
+        g_nscratch = k + 1;
     }
     if (nscratch) g_dcbaa[0] = phys(g_scratch_arr);
     wr(g_op + OP_DCBAAP_LO, phys(g_dcbaa));
@@ -691,13 +727,77 @@ static uint32_t port_reset(uint32_t p) {
     return (v >> 10) & 0xF;
 }
 
+/* Stops the controller that is up and gives back what controller_init()
+   took, so the next controller can use the same rings and buffers. Only for
+   a controller with no device in use: nothing is attached to usb_hid yet. */
+static void controller_release(void) {
+    wr(g_op + OP_USBCMD, rd(g_op + OP_USBCMD) & ~CMD_RS);
+    (void)wait_bits(g_op + OP_USBSTS, STS_HCH, STS_HCH, 100);
+    wr(g_op + OP_USBCMD, CMD_HCRST);          /* forget the rings' addresses */
+    timer_poll_delay_ms(1);
+    (void)wait_bits(g_op + OP_USBCMD, CMD_HCRST, 0, 1000);
+    for (uint32_t k = 0; k < g_nscratch; k++) pmm_free_page(g_scratch_arr[k * 2]);
+    g_nscratch = 0;
+    zero((void *)g_dev, sizeof g_dev);
+    g_ndev = 0;
+    g_ready = 0;
+}
+
+static int active_devices(void) {
+    int n = 0;
+    for (int i = 0; i < g_ndev; i++) if (g_dev[i].active) n++;
+    return n;
+}
+
+static void enumerate_ports(void);
+
+/* A machine can have more than one xHCI: a laptop with Thunderbolt has the
+   chipset's (where the USB-A ports usually are) and one next to the
+   Thunderbolt controller, often first in bus order. Each is tried in turn;
+   the first that ends up with a keyboard or a mouse in use is kept. One that
+   comes up with none is stopped and released if there is another to try,
+   so a mouse behind the second controller is found (0.34.0 took only the
+   first). Only one controller runs at a time. */
 int xhci_init(void) {
-    if (!pci_find_class(0x0C, 0x03, 0x30, &g_pci_bus, &g_pci_dev, &g_pci_fn)) {
+    uint8_t b, d, f;
+    if (!pci_find_class_nth(0x0C, 0x03, 0x30, 0, &b, &d, &f)) {
         log_s("[USB] no xHCI controller\n");
         return 0;
     }
-    if (!controller_init()) return 0;
+    for (int n = 0; pci_find_class_nth(0x0C, 0x03, 0x30, n, &b, &d, &f); n++) {
+        g_pci_bus = b; g_pci_dev = d; g_pci_fn = f;
+        if (!controller_init()) continue;
+        enumerate_ports();
+        int more = pci_find_class_nth(0x0C, 0x03, 0x30, n + 1, 0, 0, 0);
+        if (active_devices() || !more) break;
+        console_puts(msg(MSG_USB_TAG));
+        console_puts(msg(MSG_USB_XHCI_AT));
+        console_bdf();
+        console_puts(msg(MSG_USB_XHCI_NONE_NEXT));
+        controller_release();
+    }
+    if (!g_ready) {
+        console_puts(msg(MSG_USB_TAG));
+        console_puts(msg(MSG_USB_INIT_FAILED));
+        return 0;
+    }
 
+    /* Start the interrupt transfers, then let the timer drain the ring. */
+    for (int i = 0; i < g_ndev; i++)
+        if (g_dev[i].active) queue_report(i);
+    g_live = 1;
+
+    console_puts(msg(MSG_USB_TAG));
+    console_puts(msg(MSG_USB_XHCI_AT));
+    console_bdf();
+    console_puts(msg(MSG_USB_XHCI_SEP));
+    console_puts(msg(MSG_USB_CONTROLLER));
+    console_put_dec((uint32_t)g_ndev);
+    console_puts(msg(MSG_USB_DEVICES));
+    return 1;
+}
+
+static void enumerate_ports(void) {
     /* Power is already on after the reset (or the controller has no power
        switches); give a connected device a moment to show up. */
     for (uint32_t p = 1; p <= g_max_ports; p++) {
@@ -722,17 +822,6 @@ int xhci_init(void) {
             log_s(d->active ? ", active\n" : "\n");
         }
     }
-
-    /* Start the interrupt transfers, then let the timer drain the ring. */
-    for (int i = 0; i < g_ndev; i++)
-        if (g_dev[i].active) queue_report(i);
-    g_live = 1;
-
-    console_puts(msg(MSG_USB_TAG));
-    console_puts(msg(MSG_USB_CONTROLLER));
-    console_put_dec((uint32_t)g_ndev);
-    console_puts(msg(MSG_USB_DEVICES));
-    return 1;
 }
 
 /* ── runtime ───────────────────────────────────────────────────────── */
