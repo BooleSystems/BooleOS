@@ -27,6 +27,8 @@ at the time.
 ### Changed
 - `kernel/version.h` is `0.35.0-nightly`.
 - `tools/prev/` holds the v0.34.0 snapshot (kernel and ramfs built from the `v0.34.0` tag's tree), so the "previous release" GRUB entry of the next version is v0.34.0.
+- `README.md` is rewritten for people new to the project; the documentation index and the source layout moved to `docs/README.md`.
+- `ROADMAP.md` holds only what is left to do. `CLAUDE.md` and `release_checklist` follow.
 
 ## [0.34.0] - 2026-12-13 - Phase 34: The DOOM port
 

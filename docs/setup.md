@@ -3,8 +3,8 @@
 This document is for **developers**: how to set up the build environment,
 compile BooleOS from source, run it in QEMU from the build tree and debug
 it. (If you only want to run a released build without compiling anything,
-see [quickstart.md](quickstart.md).) The top-level `README.md` has the list
-of completed phases; this file only covers the current setup, not history.
+see [quickstart.md](quickstart.md).) What shipped in each version is in
+`CHANGELOG.md`; this file only covers the current setup, not history.
 
 ## Dependencies
 

@@ -137,12 +137,14 @@ def run(ctx):
     if key(pv) >= key(ver):
         bad.append("tools/prev/VERSION is %s, want a version older than %s" % (pv, ver))
 
-    # README links every docs/*.md
-    readme = read("README.md")
+    # README links the docs index, and the index links every docs/*.md
+    if "docs/README.md" not in read("README.md"):
+        bad.append("README.md does not link docs/README.md")
+    index = read("docs", "README.md")
     for f in sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))):
         n = os.path.basename(f)
-        if n != "TODO.md" and "docs/" + n not in readme:
-            bad.append("README.md does not link docs/%s" % n)
+        if n not in ("TODO.md", "README.md") and "(%s)" % n not in index:
+            bad.append("docs/README.md does not link %s" % n)
 
     # everything committed is English
     acc = re.compile("[àáâãçéêíóôõúÀÁÂÃÇÉÊÍÓÔÕÚ]")

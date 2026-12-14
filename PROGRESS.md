@@ -6,8 +6,8 @@ sees `CLAUDE.md`, the code, and `git log`. This file answers two questions:
 "where are we now" and "what's left", plus the non-obvious "why" behind
 code that would otherwise be silently re-broken.
 
-Do not duplicate README/docs content here. `README.md` is a lean index
-(completed-phases table, links, build); `ROADMAP.md` holds future phases;
+Do not duplicate README/docs content here. `README.md` is the public front page
+(for newcomers, not technical) with `docs/README.md` as the docs index; `ROADMAP.md` holds what is left;
 `docs/<system>.md` holds detailed per-system content; `CHANGELOG.md` and
 `git log` hold history. Closed-phase detail does NOT belong here.
 
