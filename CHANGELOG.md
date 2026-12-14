@@ -33,6 +33,7 @@ at the time.
 - `ROADMAP.md`: what v1.0.0-rc.1 also carries for DOOM (a small censored Freedoom WAD, a demo ISO for the site, a loading screen, faster seeking).
 
 ### Fixed
+- ABI review, first fixes: a path or program name longer than 63 bytes is refused with `ENAMETOOLONG` instead of cut (it could act on another file); `exec` refuses a long or unreadable argument (`E2BIG`, `EFAULT`); `gotoxy` off the screen and `pci_find` with an id above 16 bits are `EINVAL`; a `read` of 0 bytes returns 0; a failed `reboot` or `shutdown` returns `EIO` or `ENODEV` instead of -1.
 - Test harness: the `boot_menu` case could fail when Safe Mode's reboot happened before the test had read "Rebooting..." from the screen; it now checks the serial log once the machine has stopped.
 - `docs/doom.md` listed `freedoom1.wad` as a usable name; BooleOS reads 8.3 names only.
 

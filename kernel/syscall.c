@@ -222,8 +222,8 @@ static uint32_t sys_fork(void) {
 #define SYS_WRITE_CHUNK 128
 
 static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
-    if (!buf) return NOS_ERR(NOS_EFAULT);
     if (len == 0) return 0;
+    if (!buf) return NOS_ERR(NOS_EFAULT);
 
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
@@ -397,7 +397,8 @@ static void boot_mark_up(void) {
 }
 
 static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
-    if (!buf || len == 0) return NOS_ERR(NOS_EINVAL);
+    if (len == 0) return 0;
+    if (!buf) return NOS_ERR(NOS_EFAULT);
 
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
@@ -537,18 +538,20 @@ void syscall_set_boot_arg(const char *s) {
 
 #define USER_STR_MAX 64
 
-/* copies a string from the user's virtual address into a kernel buf */
+/* copies a string from the user's virtual address into a kernel buf.
+   Returns 0, -NOS_EFAULT, or -NOS_ENAMETOOLONG when it does not fit: a name
+   is never cut short, or the call would act on another file. */
 static int copy_user_str(process_t *cur, uaddr_t uaddr, char *buf, uint32_t maxlen) {
     uint32_t i;
     for (i = 0; i < maxlen - 1; i++) {
         char *kp = user_kptr(cur, uaddr + i);
-        if (!kp) return -1;
+        if (!kp) return -NOS_EFAULT;
         char c = *kp;
         buf[i] = c;
-        if (c == '\0') break;
+        if (c == '\0') return 0;
     }
-    buf[i] = '\0';
-    return 0;
+    buf[0] = '\0';
+    return -NOS_ENAMETOOLONG;
 }
 
 /* Creates a pipe and writes {read_fd, write_fd} into the caller's
@@ -612,8 +615,8 @@ static uint32_t sys_open(const char *user_name) {
     if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
-        return NOS_ERR(NOS_EFAULT);
+    int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
+    if (bad) return (uint32_t)bad;
 
     /* find a free slot */
     for (uint32_t j = 0; j < FD_PER_PROC; j++) {
@@ -634,8 +637,8 @@ static uint32_t sys_create(const char *user_name) {
     if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
-        return NOS_ERR(NOS_EFAULT);
+    int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
+    if (bad) return (uint32_t)bad;
 
     for (uint32_t j = 0; j < FD_PER_PROC; j++) {
         if (!fd_table[slot][j].used) {
@@ -664,13 +667,15 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
-        return NOS_ERR(NOS_EFAULT);
+    int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
+    if (bad) return (uint32_t)bad;
 
     /* copies the optional argument (e.g. filename for the editor) */
     exec_arg[0] = '\0';
-    if (user_arg)
-        copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
+    if (user_arg) {
+        int e = copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
+        if (e) return NOS_ERR(e == -NOS_ENAMETOOLONG ? NOS_E2BIG : NOS_EFAULT);
+    }
 
     /* Spawned blocked: a short program could otherwise run, exit and free
        its slot (pid 0, no zombie state) before this reads p->pid or sets
@@ -707,8 +712,8 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
-        return NOS_ERR(NOS_EFAULT);
+    int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
+    if (bad) return (uint32_t)bad;
 
     /* SYS_EXEC_PIPE carries no argument, but exec_arg is one global that only
        sys_exec() ever reset — without clearing it here, the new process's
@@ -813,8 +818,8 @@ static uint32_t sys_readdir(const char *user_path) {
 
     if (user_path) {
         char kpath[USER_STR_MAX];
-        if (copy_user_str(cur, (uaddr_t)user_path, kpath, USER_STR_MAX) < 0)
-            return NOS_ERR(NOS_EFAULT);
+        int bad = copy_user_str(cur, (uaddr_t)user_path, kpath, USER_STR_MAX);
+        if (bad) return (uint32_t)bad;
         if (kpath[0]) {
             if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
             int r = fat16_resolve_dir(cur->cwd_cluster, kpath, &list_cluster);
@@ -874,8 +879,8 @@ static uint32_t sys_mkdir(const char *user_name) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
-        return NOS_ERR(NOS_EFAULT);
+    int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
+    if (bad) return (uint32_t)bad;
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
     int r = fat16_mkdir(cur->cwd_cluster, kname);
@@ -914,8 +919,8 @@ static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kname[USER_STR_MAX];
-    if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
-        return NOS_ERR(NOS_EFAULT);
+    int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
+    if (bad) return (uint32_t)bad;
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
     int r = is_dir ? fat16_rmdir(cur->cwd_cluster, kname, fat16_entry_busy)
@@ -934,8 +939,8 @@ static uint32_t sys_chdir(const char *user_path) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
 
     char kpath[USER_STR_MAX];
-    if (copy_user_str(cur, (uaddr_t)user_path, kpath, USER_STR_MAX) < 0)
-        return NOS_ERR(NOS_EFAULT);
+    int bad = copy_user_str(cur, (uaddr_t)user_path, kpath, USER_STR_MAX);
+    if (bad) return (uint32_t)bad;
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
 
@@ -969,8 +974,10 @@ static uint32_t sys_getcwd(char *user_buf, uint32_t len) {
     return (uint32_t)n;
 }
 
-static uint32_t sys_reboot(void)   { return (uint32_t)power_reboot(); }
-static uint32_t sys_shutdown(void) { return (uint32_t)power_shutdown(); }
+/* Both only return when they fail: the reset had no effect, or the machine
+   has no power-management device to switch it off with. */
+static uint32_t sys_reboot(void)   { return power_reboot()   < 0 ? NOS_ERR(NOS_EIO) : 0; }
+static uint32_t sys_shutdown(void) { return power_shutdown() < 0 ? NOS_ERR(NOS_ENODEV) : 0; }
 
 static uint32_t sys_set_raw_mode(uint32_t enable) {
     process_t *cur = process_current();
@@ -1454,7 +1461,10 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
                 scheduler_sleep_current(1);
             return (uint32_t)r;
         }
-        case SYS_GOTOXY:    console_set_cursor((uint8_t)arg1, (uint8_t)arg2); return 0;
+        case SYS_GOTOXY:
+            if (arg1 >= VGA_COLS || arg2 >= VGA_ROWS) return NOS_ERR(NOS_EINVAL);   /* R5 */
+            console_set_cursor((uint8_t)arg1, (uint8_t)arg2);
+            return 0;
         case SYS_CLEAR:     console_clear(); return 0;
         case SYS_GETARG:    return sys_getarg((char *)(uintptr_t)arg1, arg2);
         case SYS_KBD_FLUSH: input_flush(); return 0;
@@ -1476,7 +1486,9 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_GETCWD:       return sys_getcwd((char *)(uintptr_t)arg1, arg2);
         case SYS_REBOOT:       return sys_reboot();
         case SYS_SHUTDOWN:     return sys_shutdown();
-        case SYS_PCI_FIND:     return (uint32_t)pci_find_device((uint16_t)arg1, (uint16_t)arg2, 0, 0, 0);
+        case SYS_PCI_FIND:
+            if (arg1 > 0xFFFFu || arg2 > 0xFFFFu) return NOS_ERR(NOS_EINVAL);   /* R5 */
+            return (uint32_t)pci_find_device((uint16_t)arg1, (uint16_t)arg2, 0, 0, 0);
         case SYS_PAGEREF:      return sys_pageref(arg1);
         case SYS_UNLINK:       return sys_unlink_rmdir((const char *)(uintptr_t)arg1, 0);
         case SYS_RMDIR:        return sys_unlink_rmdir((const char *)(uintptr_t)arg1, 1);

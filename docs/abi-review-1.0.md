@@ -22,8 +22,8 @@ freeze (35-C).
 
 | # | finding | proposal | status |
 |---|---------|----------|--------|
-| A1 | Path and program names longer than 63 bytes are cut without an error (`copy_user_str`), so `open`, `create`, `unlink`, `rmdir`, `mkdir`, `chdir`, `readdir` and `exec` can act on a different name than the one asked for (R5). | Fail with `ENAMETOOLONG` (36). | open |
-| A2 | The argument of `exec` is cut at 63 bytes without an error, and a bad argument pointer is ignored: the program starts with a part of the argument. | `E2BIG` or `EFAULT`, and do not start the program. | open |
+| A1 | Path and program names longer than 63 bytes are cut without an error (`copy_user_str`), so `open`, `create`, `unlink`, `rmdir`, `mkdir`, `chdir`, `readdir` and `exec` can act on a different name than the one asked for (R5). | Fail with `ENAMETOOLONG` (36). | fixed |
+| A2 | The argument of `exec` is cut at 63 bytes without an error, and a bad argument pointer is ignored: the program starts with a part of the argument. | `E2BIG` or `EFAULT`, and do not start the program. | fixed |
 | A3 | `exit(code)` drops the code, and `wait(pid)` has nowhere to put it. A program cannot know whether its child worked. | A new wait call that returns the exit status and takes flags; keep `SYS_WAIT`. | open |
 | A4 | `wait` of a pid that does not exist returns 0, the same as a child that ended. | Decide together with A3 (`ESRCH` or `ECHILD`). | open |
 | A5 | There is no way to list a directory or the processes from a program: `readdir`, `ps`, `pci_list` and `usb_list` only print. There is no call for a file's size or type either. | At least a `readdir` that fills a structure (size field, 64-bit size, a name field that holds more than 8.3) and a `stat`. The printing calls stay. | open |
@@ -36,10 +36,10 @@ freeze (35-C).
 
 | # | finding | proposal | status |
 |---|---------|----------|--------|
-| B1 | `reboot` and `shutdown` fail with a bare -1, which now reads as `EPERM`. | `ENODEV` or `EIO`. | open |
-| B2 | `gotoxy` accepts any value and keeps the low 8 bits. | `EINVAL` outside the screen. | open |
-| B3 | `pci_find` keeps the low 16 bits of the vendor and device ids. | `EINVAL` above `0xFFFF`. | open |
-| B4 | `read` of 0 bytes is `EINVAL` and `write` of 0 bytes is 0; a null buffer is `EINVAL` in `read` and `EFAULT` in `write`. | 0 bytes returns 0 in both; null is `EFAULT`. | open |
+| B1 | `reboot` and `shutdown` fail with a bare -1, which now reads as `EPERM`. | `ENODEV` or `EIO`. | fixed |
+| B2 | `gotoxy` accepts any value and keeps the low 8 bits. | `EINVAL` outside the screen. | fixed |
+| B3 | `pci_find` keeps the low 16 bits of the vendor and device ids. | `EINVAL` above `0xFFFF`. | fixed |
+| B4 | `read` of 0 bytes is `EINVAL` and `write` of 0 bytes is 0; a null buffer is `EINVAL` in `read` and `EFAULT` in `write`. | 0 bytes returns 0 in both; null is `EFAULT`. | fixed |
 | B5 | `getarg` cuts the argument without saying so, and returns success when only the final NUL could not be written. | `ERANGE` for a small buffer, `EFAULT` for a bad one. | open |
 | B6 | `write_file` of length 0 returns the file system's result as it is, unlike the other paths. | Check in pass 2 and map it the same way. | open |
 | B7 | The comments in `kernel/syscall.h` still say "-1" for calls that return error codes. The header is part of the interface. | Rewrite them from `docs/syscalls.md`. | open |

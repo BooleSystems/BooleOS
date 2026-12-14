@@ -109,6 +109,7 @@ one that compares with `== -1` no longer sees most errors.
 | `NOS_ENOENT` | 2 | no such file, directory or program |
 | `NOS_ESRCH` | 3 | no such process |
 | `NOS_EIO` | 5 | the disk or the card failed |
+| `NOS_E2BIG` | 7 | the argument of `exec` is longer than 63 bytes |
 | `NOS_ENOEXEC` | 8 | not a program BooleOS can run: bad ELF, too big, or built for a newer ABI |
 | `NOS_EBADF` | 9 | not an open file descriptor |
 | `NOS_EAGAIN` | 11 | the process table is full; try again later |
@@ -124,10 +125,19 @@ one that compares with `== -1` no longer sees most errors.
 | `NOS_ENOSPC` | 28 | the disk or the root directory is full |
 | `NOS_ESPIPE` | 29 | the fd has no position: a pipe, the keyboard or the screen (`SYS_SEEK`) |
 | `NOS_ERANGE` | 34 | the buffer is too small (`SYS_GETCWD`) |
+| `NOS_ENAMETOOLONG` | 36 | a path or program name is longer than 63 bytes |
 | `NOS_ENOSYS` | 38 | no such system call |
 | `NOS_ENOTEMPTY` | 39 | the directory is not empty |
 | `NOS_ETIMEDOUT` | 110 | no answer in time |
 | `NOS_EHOSTUNREACH` | 113 | the next hop did not answer ARP |
+
+Since 0.35, every call that takes a path or a program name refuses one
+longer than 63 bytes with `-ENAMETOOLONG` instead of cutting it, and `exec`
+refuses an argument longer than that with `-E2BIG` (and a bad argument
+pointer with `-EFAULT`) without starting the program. `gotoxy` outside the
+80 by 25 screen and `pci_find` with an id above `0xFFFF` are `-EINVAL`. A
+`read` or `write` of 0 bytes returns 0. `reboot` returns `-EIO` and
+`shutdown` `-ENODEV` when they cannot do it.
 
 Two calls keep their old results until 1.0, because they are obsolete and
 nothing new uses them: `SYS_PING` still returns -1 to -5 (the table row), and

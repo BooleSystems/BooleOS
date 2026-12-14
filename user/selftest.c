@@ -1865,6 +1865,20 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && nos_icmp_echo((nos_echo_t *)0x1000) != -NOS_EFAULT)
                 why = "icmp_echo from a kernel address did not return -EFAULT";
         }
+        /* Phase 35-A: nothing is cut short or silently accepted. */
+        if (!why) {
+            char longn[71];
+            for (int i = 0; i < 70; i++) longn[i] = 'a';
+            longn[70] = 0;
+            if (nos_open(longn) != -NOS_ENAMETOOLONG)            why = "open() of a 70 byte name did not return -ENAMETOOLONG";
+            else if (nos_unlink(longn) != -NOS_ENAMETOOLONG)     why = "unlink() of a 70 byte name did not return -ENAMETOOLONG";
+            else if (nos_exec("cat", longn) != -NOS_E2BIG)       why = "exec() with a 70 byte argument did not return -E2BIG";
+            else if (nos_exec("cat", (const char *)0x1000) != -NOS_EFAULT)
+                why = "exec() with a bad argument pointer did not return -EFAULT";
+            else if (nos_syscall(SYS_GOTOXY, 80, 0, 0) != -NOS_EINVAL) why = "gotoxy off the screen did not return -EINVAL";
+            else if (nos_pci_find(0x10000u, 0) != -NOS_EINVAL)   why = "pci_find of a 17 bit id did not return -EINVAL";
+            else if (nos_read(0, &c, 0) != 0)                    why = "a read of 0 bytes did not return 0";
+        }
         if (!why) {
             uint32_t t0 = nos_uptime(), spins = 0;
             if (nos_clock(NOS_CLOCK_MONOTONIC, &a) != 0) why = "the monotonic clock failed";
