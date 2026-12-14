@@ -9,7 +9,7 @@
 - `cmd < file` / `cmd > file` (`run_redirected()`): the file is opened (`>` creates and truncates) and passed as an fd through the same `SYS_EXEC_PIPE` the pipe uses — the kernel copies whatever fd it is given, pipe end or file. External programs only, launched by name without arguments, and not combinable with `|`. Builtins can't be redirected (they print from the shell process or the kernel, and a process can't redirect its own fd 1 without a dup2-style syscall)
 - The shell strips the trailing `\n`/`\r` from each line right after reading it, so a bare command name (`edit`, `cat`, `run`) matches its branch; `run` has one implementation (`cmd_run()`) shared by the foreground path and `run_command()`
 - `crash <de|pf|gpf>` (Phase 20): a **debug tool** that makes the shell fault on purpose (`#DE` divide by zero, `#PF` read of `0xDEADBEEF`, `#GP` invalid segment selector) to test the crash handler and Safe Mode's crash screen; it takes the machine down (and restarts it into Safe Mode) — see `docs/safemode.md`.
-- `run <prog>` (Phase 19): the program is found by `exec()` like any file — the ramfs first (`run shell`, `run selftest`), then FAT16 relative to the shell's current directory, so a program you put on the disk with `make inject` (see `docs/sdk.md`) runs with `run hello.elf`, and `run dir/hello.elf` works from a parent directory. 8.3 names, case-insensitive. A missing file gives `[EXEC] not found`, a file that is not a valid program `[EXEC] elf_load failed`. The program starts in the background and the prompt returns immediately. Since 0.31, words after the program name are its argument string (`run hello.elf a b` gives it `argv` = `hello.elf`, `a`, `b`; docs/sdk.md "Starting a program"); before 0.31 `run` passed none.
+- `run <prog>` (Phase 19): the program is found by `exec()` like any file — the ramfs first (`run shell`, `run selftest`), then FAT16 relative to the shell's current directory, so a program you put on the disk with `make inject` (see `docs/sdk.md`) runs with `run hello.elf`, and `run dir/hello.elf` works from a parent directory. 8.3 names, case-insensitive. A missing file gives `[EXEC] not found`, a file that is not a valid program `[EXEC] elf_load failed`. Since 0.35 the shell waits for the program, and Ctrl+C ends it unless the program reads the keyboard itself (then the Ctrl+C is its key to handle; `SYS_WAIT_STATUS` with `NOS_WAIT_CTRL_C`, docs/syscalls.md). `run <prog> [args] &` starts it in the background instead: the prompt returns at once with `running: <prog>`, and Ctrl+C at the prompt ends the last program started that way. Before 0.35 every `run` was in the background. Since 0.31, words after the program name are its argument string (`run hello.elf a b` gives it `argv` = `hello.elf`, `a`, `b`; docs/sdk.md "Starting a program"); before 0.31 `run` passed none.
 - `fetch`: ASCII banner with OS, Arch, Uptime, free PMM, free Heap, running Procs
 - No background debug tasks — VGA is exclusive to the shell
 
@@ -28,10 +28,9 @@ See [testing.md](testing.md) for `run selftest`, the automated regression suite 
 `a ; b ; c` runs `a`, then `b`, then `c`, each exactly as if it had been typed
 on its own line: a part can be a pipeline (`forktest | cat`), a redirection
 or any built-in. Empty parts (`a ;; b`, a trailing `;`) are skipped. The shell
-has no quoting, so a `;` inside `echo` text also splits the line. A part that
-starts a program with `run` does not wait for it, the same as a lone `run`;
-`cat`, `edit`, `raster` and the pipelines do wait, so the next part starts
-after them. The split happens in the main loop (`_start`), which calls
+has no quoting, so a `;` inside `echo` text also splits the line. Each part
+waits for its program (`run`, `cat`, `edit`, `raster`, the pipelines), so the
+next part starts after it; only `run ... &` does not wait. The split happens in the main loop (`_start`), which calls
 `sh_line()` for each part.
 
 ## Relevant files

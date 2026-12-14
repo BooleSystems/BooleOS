@@ -11,9 +11,14 @@ On a disk that holds SRC.TXT (1890 bytes, more than one sector):
 Then the long-line stress from the Phase 31 list: a command with 100 spaces
 between its words, and a 300-character line (longer than the shell's
 128-byte buffer). The shell must come back to its prompt after each and
-still answer an echo, with no crash banner."""
+still answer an echo, with no crash banner.
+Last, `run` (0.35): `run spintest` waits, so no prompt comes until Ctrl+C
+ends it (spintest never reads the keyboard); `run spintest &` gives the
+prompt back at once with "running: spintest", and Ctrl+C at the prompt ends
+it as before."""
 
 import os
+import re
 import tempfile
 
 from qemu_driver import booted_vm, TestFailure
@@ -107,7 +112,26 @@ def run(ctx):
         if "still here" not in out:
             raise TestFailure("the shell did not answer after a 300-character line:\n%s"
                               % vm.serial()[start:][-1500:])
+        start = vm.cursor
+        vm.type_line("run spintest")
+        vm.wait_serial(r"spintest: still spinning", 30)
+        if re.search(r"\n> ", vm.serial()[start:]):
+            raise TestFailure("`run spintest` gave the prompt back while spintest runs")
+        vm.press("ctrl", "c")
+        vm.wait_prompt(15)
+        if "^C" not in vm.serial()[start:]:
+            raise TestFailure("no ^C after Ctrl+C in a waiting run")
+        out = vm.command("run spintest &")
+        if "running: spintest" not in out:
+            raise TestFailure("`run spintest &` did not come back with 'running: spintest': %r" % out)
+        vm.wait_serial(r"spintest: still spinning", 30)
+        vm.press("ctrl", "c")
+        vm.wait_prompt(15)
+        out = vm.command("ps")
+        if "spintest" in out:
+            raise TestFailure("spintest still listed after Ctrl+C at the prompt: %r" % out)
+
         whole = vm.serial()
         if "KERNEL EXCEPTION" in whole.upper() or "Restarting into Safe Mode" in whole:
             raise TestFailure("the kernel crashed during the shell commands")
-    ctx.note("cp, mv, rm, rmdir and their refusals work; ';' runs each part in order; 100 spaces and a 300-character line are survived")
+    ctx.note("cp, mv, rm, rmdir and their refusals work; ';' runs each part in order; 100 spaces and a 300-character line are survived; run waits, Ctrl+C ends it, run & does not wait")

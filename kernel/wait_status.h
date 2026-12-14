@@ -16,6 +16,9 @@
 
 /* SYS_WAIT_STATUS flags */
 #define NOS_WAIT_NOHANG 1u  /* return 0 at once if the process is still running */
+#define NOS_WAIT_CTRL_C 2u  /* while waiting, Ctrl+C on the keyboard ends the
+                               process, unless it reads the keyboard itself
+                               (then the Ctrl+C is its own to handle) */
 
 /* The program sets size; the kernel fills the rest. 16 bytes. A size
    smaller than this structure is -EINVAL; a larger one (a later program)

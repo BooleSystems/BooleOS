@@ -79,7 +79,9 @@ int      nos_setcolor(unsigned fg, unsigned bg);
 int      nos_set_raw_mode(unsigned enable);
 int      nos_wait(int pid);
 /* Waits for pid to end and fills st (set st->size = sizeof *st first):
-   1 when it has ended, 0 with NOS_WAIT_NOHANG while it still runs,
+   1 when it has ended, 0 with NOS_WAIT_NOHANG while it still runs.
+   With NOS_WAIT_CTRL_C, Ctrl+C ends pid while waiting unless pid reads
+   the keyboard itself (docs/syscalls.md, call 52).
    -ESRCH for a pid that never ran or ended more than 64 exits ago,
    -EINVAL for pid 0, the caller's own pid, a short size or unknown flags,
    -EFAULT for a bad st. */

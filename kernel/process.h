@@ -68,6 +68,8 @@ typedef struct process {
     uint32_t end_how;       /* NOS_END_* (wait_status.h) set by the exit path right before
                                process_exit(); 0 there means killed. Reset when the slot is claimed. */
     int32_t end_code;       /* the value given to exit(), with end_how == NOS_END_EXIT */
+    uint32_t input_tick;    /* timer tick of its last keyboard or input read (0: none);
+                               NOS_WAIT_CTRL_C leaves a recent reader its Ctrl+C */
     char exec_arg[PROCESS_ARG_MAX];  /* the argument this program was started
                                with, for SYS_GETARG. Before 0.31 it was one
                                global that the next exec() overwrote, so a

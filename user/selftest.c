@@ -1985,8 +1985,10 @@ void _start(int argc, char **argv, char **envp) {
                     why = "wait_status did not report a killed child";
             }
             ws.size = sizeof ws;
+            if (!why && (nos_wait_status(c, &ws, NOS_WAIT_CTRL_C) != 1 || ws.how != NOS_END_EXIT))
+                why = "wait_status with CTRL_C on an ended child did not return its record";
             if (!why && nos_wait_status(0x7fffff00, &ws, 0) != -NOS_ESRCH)  why = "wait_status of a pid that never ran did not return -ESRCH";
-            else if (!why && nos_wait_status(c, &ws, 2) != -NOS_EINVAL)     why = "wait_status with an unknown flag did not return -EINVAL";
+            else if (!why && nos_wait_status(c, &ws, 4) != -NOS_EINVAL)     why = "wait_status with an unknown flag did not return -EINVAL";
             else if (!why && nos_wait_status(nos_getpid(), &ws, 0) != -NOS_EINVAL) why = "wait_status of itself did not return -EINVAL";
             else if (!why && nos_wait_status(c, (nos_wait_status_t *)0, 0) != -NOS_EFAULT) why = "wait_status into a null pointer did not return -EFAULT";
             if (!why) { ws.size = 8; if (nos_wait_status(c, &ws, 0) != -NOS_EINVAL) why = "wait_status with a short size did not return -EINVAL"; }

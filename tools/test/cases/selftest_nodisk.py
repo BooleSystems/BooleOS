@@ -77,9 +77,12 @@ def run(ctx):
             raise TestFailure("q35: the list of failed tests at the end is missing or wrong: %r" % lst[:300])
         if int(m.group(1)) + 1 != int(m.group(2)):
             raise TestFailure("q35: summary %s, want one failure" % m.group(0))
-        # Nothing after the list: it is the last thing printed, and the
-        # selftest has ended (gone from `ps`).
+        # Nothing after the list but the shell's prompt (`run` waits for the
+        # program, so the prompt comes back once it ends): the list is the
+        # last thing the selftest printed, and it has ended (gone from `ps`).
         tail = out.rstrip()
+        if tail.endswith("\n>"):
+            tail = tail[:-2].rstrip()
         if not tail.endswith("PCI: Intel 440FX host bridge (8086:1237) present [QEMU -machine pc only]"):
             raise TestFailure("q35: something was printed after the list of failed tests: %r" % tail[-200:])
         ps_start = vm.cursor = len(vm.serial())

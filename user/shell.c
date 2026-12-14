@@ -383,6 +383,15 @@ static char *sh_trim(char *s) {
     return s;
 }
 
+/* Waits for a program the shell started in the foreground. Ctrl+C ends it
+   unless it reads the keyboard itself (NOS_WAIT_CTRL_C, docs/shell.md). */
+static void sh_wait(int pid) {
+    nos_wait_status_t st;
+    st.size = sizeof st;
+    if (nos_wait_status(pid, &st, NOS_WAIT_CTRL_C) < 0)
+        nos_wait(pid);
+}
+
 /* "cmd1 | cmd2": creates a pipe, launches both sides via
    SYS_EXEC_PIPE (cmd1's stdout redirected to the pipe's write end,
    cmd2's stdin to its read end), then — critically — closes the
@@ -431,8 +440,8 @@ static void run_pipeline(const char *cmd1, const char *cmd2) {
     nos_close(read_fd);
     nos_close(write_fd);
 
-    nos_wait(pid1);
-    nos_wait(pid2);
+    sh_wait(pid1);
+    sh_wait(pid2);
 }
 
 /* "cmd [< infile] [> outfile]": SYS_EXEC_PIPE with the redirect fds being
@@ -514,14 +523,23 @@ static void run_redirected(char *line) {
     if (in_fd >= 0)  nos_close(in_fd);
     if (out_fd >= 0) nos_close(out_fd);
 
-    if (pid >= 0) nos_wait(pid);
+    if (pid >= 0) sh_wait(pid);
 }
 
-/* Launches <name> and returns its pid, or -1 on usage error / not found.
-   The single implementation of "run": run_command() and _start()'s
-   foreground path both call it, so validation cannot diverge. */
+/* "run <prog> [args]" waits for the program (since 0.35); "run <prog>
+   [args] &" starts it in the background and returns its pid, as every run
+   did before 0.35. Returns -1 on usage error / not found, 0 after a
+   foreground run. The single implementation of "run": run_command() and
+   _start()'s foreground path both call it, so validation cannot diverge. */
 static int cmd_run(char *name) {
     name = sh_trim(name);
+    int background = 0;
+    size_t len = strlen(name);
+    if (len > 0 && name[len - 1] == '&') {
+        background = 1;
+        name[len - 1] = '\0';
+        name = sh_trim(name);
+    }
     if (!*name) { sh_puts(msg(UMSG_SH_USAGE_RUN_PROGRAM)); return -1; }
     /* "run prog a b": everything after the program name is its argument
        string, which the kernel also splits into argv (Phase 31,
@@ -539,6 +557,10 @@ static int cmd_run(char *name) {
     if (pid < 0) {
         sh_puts(msg(UMSG_SH_RUN_NOT_FOUND));
         return -1;
+    }
+    if (!background) {
+        sh_wait(pid);
+        return 0;
     }
     sh_puts(msg(UMSG_SH_RUN_RUNNING));
     sh_puts(name);
@@ -662,7 +684,7 @@ static void sh_line(char *line) {
                 sh_puts(msg(UMSG_SH_ERROR_CAT_NOT_FOUND));
             } else {
                 foreground_pid = pid;
-                nos_wait(pid);   /* the output appears before the next prompt */
+                sh_wait(pid);   /* the output appears before the next prompt */
                 foreground_pid = 0;
             }
         }
@@ -675,7 +697,7 @@ static void sh_line(char *line) {
             sh_puts(msg(UMSG_SH_ERROR_EDIT_NOT_FOUND));
         } else {
             foreground_pid = pid;
-            nos_wait(pid);   /* blocks until the editor exits */
+            sh_wait(pid);   /* blocks until the editor exits */
             foreground_pid = 0;
         }
     } else if (strcmp(line, "raster") == 0) {
@@ -683,7 +705,7 @@ static void sh_line(char *line) {
         int pid = nos_exec("raster", "");
         if (pid >= 0) {
             foreground_pid = pid;
-            nos_wait(pid);
+            sh_wait(pid);
             foreground_pid = 0;
         }
     } else if (strcmp(line, "inputmon") == 0) {
@@ -691,7 +713,7 @@ static void sh_line(char *line) {
         int pid = nos_exec("inputmon", "");
         if (pid >= 0) {
             foreground_pid = pid;
-            nos_wait(pid);
+            sh_wait(pid);
             foreground_pid = 0;
         }
     } else if (strncmp(line, "run", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
@@ -716,7 +738,7 @@ void _start(void) {
             int pid = nos_exec("raster", "");
             if (pid >= 0) {
                 foreground_pid = pid;
-                nos_wait(pid);
+                sh_wait(pid);
                 foreground_pid = 0;
             }
         }
@@ -745,8 +767,7 @@ void _start(void) {
         if (n == 0) continue;
 
         /* "a ; b ; c": each part runs in order (Phase 31, docs/shell.md).
-           A part that starts a program with `run` does not wait for it,
-           the same as a lone `run`; cat, edit and the pipelines do. */
+           Each part waits for its program, except `run ... &`. */
         char *part = line;
         for (;;) {
             char *semi = part;

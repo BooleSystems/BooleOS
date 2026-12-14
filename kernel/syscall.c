@@ -459,8 +459,11 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
         int c;
         /* Waits, without taking a key, while a Raster opened with the
            Super key is on top (kernel/launcher.h). */
-        while (!launcher_may_read(cur) || (c = input_poll_key()) == -1)
+        cur->input_tick = timer_get_ticks();
+        while (!launcher_may_read(cur) || (c = input_poll_key()) == -1) {
             scheduler_sleep_current(1);
+            cur->input_tick = timer_get_ticks();
+        }
 
         if (c == 0x03) {
             console_puts(msg(MSG_SYS_CTRL_C));
@@ -1084,10 +1087,16 @@ static uint32_t sys_wait(uint32_t pid) {
    tells how pid ended, and a pid that never ran, or ended too long ago for
    the exit log, is -ESRCH instead of 0. Returns 1 with *st filled once pid
    has ended, 0 at once with NOS_WAIT_NOHANG while it still runs. */
+/* Ticks after its last input read during which a process still counts as
+   reading the keyboard (100 ms at 100 Hz): a game polls once a frame. */
+#define WAIT_INPUT_QUIET 10
+
+static void end_process_slot(uint32_t i);
+
 static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
-    if (flags & ~NOS_WAIT_NOHANG) return NOS_ERR(NOS_EINVAL);
+    if (flags & ~(NOS_WAIT_NOHANG | NOS_WAIT_CTRL_C)) return NOS_ERR(NOS_EINVAL);
     if (pid == 0 || pid == cur->pid) return NOS_ERR(NOS_EINVAL);
     uint32_t size;
     if (copy_from_user(cur, &size, ust, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
@@ -1097,9 +1106,10 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
     for (;;) {
         cpu_irq_disable();
         int alive = 0;
+        uint32_t slot = 0;
         for (uint32_t i = 0; i < PROCESS_MAX; i++) {
             process_t *p = process_at(i);
-            if (p && p->pid == pid && p->state != PROCESS_UNUSED) { alive = 1; break; }
+            if (p && p->pid == pid && p->state != PROCESS_UNUSED) { alive = 1; slot = i; break; }
         }
         if (!alive) {
             cpu_irq_enable();
@@ -1109,6 +1119,26 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
             return 1;
         }
         if (flags & NOS_WAIT_NOHANG) { cpu_irq_enable(); return 0; }
+
+        if (flags & NOS_WAIT_CTRL_C) {
+            /* Polled once a tick, not woken: a Ctrl+C is a key in the text
+               queue, not an event that wakes anyone. A process that read
+               input within the last WAIT_INPUT_QUIET ticks, or holds raw
+               mode, gets its Ctrl+C itself (SYS_READ returns 0x03). */
+            process_t *p = process_at(slot);
+            uint32_t now = timer_get_ticks();
+            int reader = (p->input_tick && now - p->input_tick <= WAIT_INPUT_QUIET) ||
+                         raw_mode_pid == (int)p->pid || !launcher_may_read(p);
+            if (!reader && input_take_ctrl_c()) {
+                cpu_irq_enable();
+                console_puts(msg(MSG_SYS_CTRL_C));
+                end_process_slot(slot);
+                continue;   /* the next pass finds its exit record */
+            }
+            cpu_irq_enable();
+            scheduler_sleep_current(1);
+            continue;
+        }
 
         cur->waiting_for_pid = pid;
         cur->state = PROCESS_BLOCKED;
@@ -1247,13 +1277,20 @@ static uint32_t sys_sysinfo(uint32_t uinfo) {
     return 0;
 }
 
+/* Ends process slot i as kill does: its files closed, the children it
+   reserved reaped. Never the caller (sys_kill handles that case itself). */
+static void end_process_slot(uint32_t i) {
+    process_t *p = process_at(i);
+    close_all_fds((int)i);   /* else its files stay "open" and pipe ends never close */
+    reap_reserved_children(p->pid);
+    process_exit(p);
+}
+
 static uint32_t sys_kill(uint32_t pid) {
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
         process_t *p = process_at(i);
         if (p && p->pid == pid && p->state != PROCESS_UNUSED) {
-            close_all_fds((int)i);   /* else its files stay "open" and pipe ends never close */
-            reap_reserved_children(p->pid);
-            process_exit(p);
+            end_process_slot(i);
             /* Killing itself: process_exit() just freed the address space
                this syscall would return into (and loaded the kernel
                directory), so there is no user code left to return to.
@@ -1338,11 +1375,13 @@ static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     if (flags & INPUT_EV_FLUSH) input_flush_events();
     boot_mark_up();
     input_event_t ev;
+    cur->input_tick = timer_get_ticks();
     /* A Raster opened with the Super key and its programs have the input
        while it is open: everyone else reads nothing (kernel/launcher.h). */
     while (!launcher_may_read(cur) || !input_read_event(&ev)) {
         if (!(flags & INPUT_EV_BLOCK)) return 0;
         scheduler_sleep_current(1);
+        cur->input_tick = timer_get_ticks();
     }
     input_flush_text();
     if (copy_to_user(cur, uev, &ev, sizeof ev) < 0) return NOS_ERR(NOS_EFAULT);
@@ -1678,8 +1717,12 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_CLOSE:    return sys_close(arg1);
         case SYS_READ_RAW: {
             int r;
-            while (!launcher_may_read(process_current()) || (r = input_poll_raw()) == -1)
+            process_t *me = process_current();
+            if (me) me->input_tick = timer_get_ticks();
+            while (!launcher_may_read(me) || (r = input_poll_raw()) == -1) {
                 scheduler_sleep_current(1);
+                if (me) me->input_tick = timer_get_ticks();
+            }
             return (uint32_t)r;
         }
         case SYS_GOTOXY:

@@ -217,6 +217,17 @@ void input_flush_text(void) {
     g_raw_tail = g_raw_head;
 }
 
+int input_take_ctrl_c(void) {
+    int found = 0;
+    for (uint32_t i = g_chars_tail; i != g_chars_head; i = (i + 1) & (QSIZE - 1))
+        if (g_chars[i] == 0x03) { found = 1; break; }
+    if (found) {
+        g_chars_tail = g_chars_head;
+        g_raw_tail = g_raw_head;
+    }
+    return found;
+}
+
 void input_flush_events(void) {
     g_ev_tail = g_ev_head;
 }
