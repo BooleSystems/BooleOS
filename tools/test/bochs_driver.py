@@ -33,6 +33,8 @@ bound to a console (QMP), frame injection and capture (QEMU's dgram netdev and
 filter-dump), the gdb stub (a separate Bochs build), QMP itself, screendump.
 """
 
+import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -40,6 +42,7 @@ import signal
 import socket
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -178,6 +181,21 @@ def _held_iso(iso, directory):
     return out
 
 
+@contextlib.contextmanager
+def _rfb_port_lock():
+    """Held from the start of Bochs until its RFB display listens: one Bochs
+    at a time, across threads and harness processes. Bochs 2.7 takes the
+    first of ports 5900-5949 it can bind, with SO_REUSEADDR, which on Linux
+    lets two of them bind the same port while neither listens yet. The
+    loser's listen() then fails, its socket stays bound, every later bind()
+    fails on it, and Bochs panics with "RFB could not bind any port" (and
+    may segfault while quitting): 4 of 100 boots of `stability`."""
+    path = os.path.join(tempfile.gettempdir(), "booleos-bochs-rfb-%d.lock" % os.getuid())
+    with open(path, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 class BochsVm(QemuVm):
     """A Vm on Bochs. Takes QemuVm's arguments; the ones Bochs cannot honour
     raise Skip at construction, before anything starts."""
@@ -279,18 +297,19 @@ class BochsVm(QemuVm):
         self.cmdline = " ".join(args)
         with open(os.path.join(self.dir, "cmdline.txt"), "w") as f:
             f.write(self.cmdline + "\n" + self.bochsrc())
-        self.t_start = time.monotonic()
         self._console = open(os.path.join(self.dir, "bochs.console"), "wb")
-        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, cwd=self.dir)
-        threading.Thread(target=self._read_console, daemon=True).start()
-        # This Bochs has its debugger built in: it stops before the first
-        # instruction and waits for a command.
-        self._wait_prompt(0, timeout)
-        self._resume()
-        # With several Bochs starting at once on a CI runner, one has taken
-        # more than 30 s to open its display.
-        self._connect_rfb(max(timeout, 90))
+        with _rfb_port_lock():
+            self.t_start = time.monotonic()
+            self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, cwd=self.dir)
+            threading.Thread(target=self._read_console, daemon=True).start()
+            # This Bochs has its debugger built in: it stops before the first
+            # instruction and waits for a command.
+            self._wait_prompt(0, timeout)
+            self._resume()
+            # A slow CI runner has taken more than 30 s to open the display.
+            port = self._wait_rfb_port(max(timeout, 90))
+        self._connect_rfb(port)
 
     def _read_console(self):
         while True:
@@ -367,22 +386,23 @@ class BochsVm(QemuVm):
         self.proc.stdin.write(line.encode() + b"\n")
         self.proc.stdin.flush()
 
-    def _connect_rfb(self, timeout):
+    def _wait_rfb_port(self, timeout):
+        """The port Bochs' RFB display listens on, from bochs.log."""
         deadline = time.monotonic() + timeout
-        port = None
-        while port is None:
+        while True:
             try:
                 with open(self.log_path, encoding="latin-1") as f:
                     m = re.search(r"listening for connections on port (\d+)", f.read())
                 if m:
-                    port = int(m.group(1))
-                    break
+                    return int(m.group(1))
             except FileNotFoundError:
                 pass
             self._alive_check()
             if time.monotonic() > deadline:
                 raise Timeout("Bochs' RFB display did not come up in %ss" % timeout)
             time.sleep(POLL)
+
+    def _connect_rfb(self, port):
         s = socket.create_connection(("127.0.0.1", port), timeout=10)
 
         def recv_n(n):

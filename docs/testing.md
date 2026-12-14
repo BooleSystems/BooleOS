@@ -771,6 +771,11 @@ How the Bochs driver does each part:
   every wait. When Bochs dies before its first prompt, the failure message
   carries the last lines of `bochs.log` and of its console, since CI
   artifacts are not always at hand.
+- **One start at a time:** every Bochs takes the first RFB port it can bind
+  from 5900 to 5949, and two starting together can bind the same one; the one
+  whose `listen()` fails can then bind no other and panics ("RFB could not
+  bind any port"). The driver holds a file lock from the start of Bochs until
+  its log says which port it listens on.
 - **Clock:** `clock: sync=slowdown` (`BOCHS_CLOCK_SYNC`): guest time never
   runs ahead of the host's clock and falls behind when the host is slow.
   With `sync=realtime` a loaded CI runner kept the guest at wall speed while
