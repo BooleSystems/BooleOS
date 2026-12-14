@@ -6,6 +6,7 @@
    tool, and expected to grow as more subsystems get their own test. */
 
 #include "lib/booleos.h"
+#include "syscall.h"      /* SYS_GOTOXY, for a raw call the wrapper cannot report */
 #if defined(__i386__) || defined(__x86_64__)
 #include <cpuid.h>
 
