@@ -10,7 +10,7 @@ Only the latest released tag gets security fixes. Today that is `v0.34.0`. This 
 
 ## Reporting a vulnerability
 
-Send the report by email to `theshannondev@gmail.com`. Please do not open a public issue for a vulnerability.
+Report it in private with [Report a vulnerability](https://github.com/BooleSystems/BooleOS/security/advisories/new) (the Security tab of the repository). Please do not open a public issue for a vulnerability.
 
 Useful things to include: the version or commit, what you did, what you expected and what happened, and a way to reproduce it (a program, a shell session, a QEMU command line).
 
