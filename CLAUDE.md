@@ -459,6 +459,24 @@ is `stable`.
 - Every `stable` release also becomes an extra, permanent entry in the GRUB boot
   menu, as the "previous" kernel — see the Safe Mode section below for why.
 
+## Critical security fixes
+
+A critical flaw (a way for a program or the network to take over the kernel, or
+to reach what it must not) is fixed in private. This overrides the branch
+strategy and the push rules below and above.
+
+- Never push the fix, its test or a description of the flaw to the public
+  `nightly`, `current` or `stable` before the release that carries it. Work in
+  the private fork of a GitHub security advisory, or in a local branch.
+- GitHub runs no CI in an advisory's private fork: run `cd tools && make
+  test-stable` locally. A failed gate publishes nothing, as always.
+- Code, tag and ISO go out together as a new version. Never publish an ISO
+  without its source: the DOOM engine and other parts are GPL, and the old and
+  new images can be compared anyway.
+- The explanation of the flaw (advisory, CHANGELOG detail) is published a few
+  days after the release.
+- After the release, merge `stable` back into `current` and `nightly`.
+
 ## End-of-phase conventions (versioning)
 
 - kernel/version.h is the ONLY source of truth for the project's version
