@@ -132,6 +132,12 @@ static const char *const g_umsgs[] = {
     [UMSG_SH_COPY_SAME] = ": the destination is the source itself or a file in use\n",
     [UMSG_SH_MV_KEPT_SOURCE] = "mv: copied, but could not delete the original: ",
     [UMSG_SH_MV_FAILED] = ": cannot move (file in use, a directory, a directory into itself, or a name the disk cannot hold): ",
+    [UMSG_RA_PICK_TITLE] = ": pick a file",
+    [UMSG_RA_PICK_HINT] = "Arrows or mouse to pick, Enter or click to start, Esc to go back",
+    [UMSG_RA_PICK_FOUND] = "raster: files to pick: ",
+    [UMSG_RA_PICK_NONE] = "raster: no file of this kind on the disk: ",
+    [UMSG_RA_BACK_LABEL] = "back",
+    [UMSG_RA_BACK_DESC] = "back to the programs",
 };
 
 /* Compile-time check: the table must reach exactly UMSG_COUNT entries (its

@@ -132,10 +132,18 @@ static array of that size).
 
 - A title bar, the version on the right, and a grid of tiles. The tiles
   come from two lists, read when Raster starts: `raster.apps` in the ramfs
-  (edit, inputmon, selftest, forktest, shell) and then `/apps.txt` on the
+  (edit, inputmon, selftest, forktest, shell, DOOM) and then `/apps.txt` on the
   disk, if there is one. The exit tile is always the last one.
-- A list has one entry per line, `program|label|description`, for example
-  `edit|editor|change a text file`. The label and the description are
+- A list has one entry per line, `program|label|description|arguments`, for
+  example `edit|editor|change a text file`. The arguments are optional
+  (since 1.0.0-rc.1) and go to the program as they are, except a `{.ext}`
+  in them: Raster then lists the files of the disk's top directory whose
+  names end in `.ext` (any case) as tiles, with `back` last, under the title
+  `<label>: pick a file`, and puts the name of the one picked there. One
+  file is taken without asking; none gives `raster: no file of this kind
+  on the disk: .ext` on the console and a key brings Raster back. Serial
+  gets `raster: files to pick: N .ext` and `raster: running <program>
+  <arguments>`. The DOOM tile is `doom|DOOM|...|-iwad {.wad}`. The label and the description are
   optional (the label defaults to the program name), spaces around the
   fields are trimmed, labels are cut at 12 characters and descriptions at
   38, and blank lines and lines starting with `#` are skipped. Raster takes
@@ -173,7 +181,7 @@ static array of that size).
 - `raster`: keys and the USB mouse in Raster, checked on the screen's pixels
   and on serial, a program run from a tile and back, and no key left over
   in the shell afterwards. A second boot adds an `/apps.txt` with 21
-  entries (27 tiles, three pages) and checks the paging with the keys and
+  entries (28 tiles, four pages) and checks the paging with the keys and
   the `<` button, a tile from the file running its program and a missing
   program refused.
 - `super_key`: the Super key opens Raster over the shell prompt, over a

@@ -131,6 +131,8 @@ and a description:
 hello|hello|my first program
 ```
 
+A fourth field gives the program arguments; `{.ext}` in it lets the user pick a file of the disk first ([graphics.md](graphics.md), Raster).
+
 The next `raster` shows it. The format and the paging are in
 `docs/graphics.md`, section Raster.
 

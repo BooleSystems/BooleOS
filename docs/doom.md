@@ -4,6 +4,8 @@
 
     make -C tools inject FILE=/path/to/doom1.wad NAME=doom1.wad
 
+Raster has a DOOM tile too (since 1.0.0-rc.1). It looks for `.wad` files in the disk's top directory: with one it starts the game with it, with more it shows them as tiles to pick from. It passes the name with `-iwad`, so there the WAD keeps its own name, but the engine still knows the game by that name: `freedoom1.wad`, `freedoom2.wad`, `doom1.wad`, `doom.wad` and `doom2.wad` work, another name does not.
+
 A Freedoom WAD is 28 MB and does not fit next to much else on the default 32 MB disk; use a bigger one (`tools/make_disk.sh <image> fat32`).
 
 ## Keys

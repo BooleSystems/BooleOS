@@ -153,6 +153,12 @@ typedef enum {
     UMSG_SH_COPY_SAME,
     UMSG_SH_MV_KEPT_SOURCE,      /* unused since 0.35: mv renames */
     UMSG_SH_MV_FAILED,
+    UMSG_RA_PICK_TITLE,          /* 1.0.0-rc.1: Raster picks a file for a tile */
+    UMSG_RA_PICK_HINT,
+    UMSG_RA_PICK_FOUND,
+    UMSG_RA_PICK_NONE,
+    UMSG_RA_BACK_LABEL,
+    UMSG_RA_BACK_DESC,
 
     UMSG_COUNT
 } umsg_id_t;

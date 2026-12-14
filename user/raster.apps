@@ -2,11 +2,14 @@
 # booleos/user/raster.apps - the system programs Raster shows, in order.
 # Packed into the ramfs as raster.apps. Programs added by the user go in
 # /apps.txt on the disk instead, same format (docs/graphics.md):
-#   program|label|description
+#   program|label|description|arguments
 # label is cut at 12 characters, description at 38; a missing label is the
-# program name. Raster adds the exit tile itself, always last.
+# program name. arguments are optional; a {.ext} in them (such as {.wad})
+# makes Raster ask for a file of the disk whose name ends in .ext and put
+# its name there. Raster adds the exit tile itself, always last.
 edit|edit|text editor
 inputmon|inputmon|keyboard and mouse events
 selftest|selftest|regression tests
 forktest|forktest|fork() demo
 shell|shell|a second shell
+doom|DOOM|the game, with a WAD of the disk|-iwad {.wad}
