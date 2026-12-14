@@ -56,11 +56,11 @@ freeze (35-C).
 
 | # | finding | proposal | status |
 |---|---------|----------|--------|
-| C1 | Any process can `kill` any other, the shell included. There is no user or permission model. | Keep for 1.0 and document it; a later check can only refuse, so `EPERM` is reserved for it now. | open |
-| C2 | Raw mode belongs to one process at a time: a second caller takes it over. | Document it. | open |
-| C3 | Ctrl+C in a keyboard `read` returns one byte `0x03` and drops what was typed on the line. | Document it. | open |
-| C4 | `pageref` exists for the selftest. Freezing it promises it forever. | Keep it out of the promise: stays `testing`, documented as a test call. | open |
-| C5 | `uptime` and `ping` are obsolete and leave at 1.0 (already decided). | Remove them; their numbers stay unused. | open |
+| C1 | Any process can `kill` any other, the shell included. There is no user or permission model. | Keep for 1.0 and document it; a later check can only refuse, so `EPERM` is reserved for it now. | fixed: written in the `kill` row of [syscalls.md](syscalls.md) |
+| C2 | Raw mode belongs to one process at a time: a second caller takes it over. | Document it. | fixed: the `set_raw_mode` row |
+| C3 | Ctrl+C in a keyboard `read` returns one byte `0x03` and drops what was typed on the line. | Document it. | fixed: the `read` row |
+| C4 | `pageref` exists for the selftest. Freezing it promises it forever. | Keep it out of the promise: stays `testing`, documented as a test call. | fixed: the `pageref` row; `release_checklist` must let it stay `testing` at 1.0 (35-C) |
+| C5 | `uptime` and `ping` are obsolete and leave at 1.0 (already decided). | Remove them; their numbers stay unused. | open: done in the freeze (35-C), because until 1.0 the `compat` and `prev_release` cases still run older programs, and the selftest compares the clock with `uptime` |
 
 ### Looked at and kept
 
