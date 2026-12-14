@@ -105,6 +105,13 @@ static int st_pageref(volatile const void *p) {
     return nos_pageref((const void *)p);
 }
 
+/* Timer ticks (10 ms) from the monotonic clock: uptime() left at 1.0. */
+static uint32_t st_ticks(void) {
+    uint64_t ns = 0;
+    nos_clock(NOS_CLOCK_MONOTONIC, &ns);
+    return (uint32_t)(ns / 10000000u);
+}
+
 /* A pipe read may return fewer bytes than asked for. */
 static int st_read_n(int fd, char *buf, int n) {
     int got = 0;
@@ -1277,11 +1284,11 @@ void _start(int argc, char **argv, char **envp) {
             int r = nos_fork();
             if (r == 0) {
                 char id = (char)('0' + i), res = 'y';
-                uint32_t end = nos_uptime() + 30;
+                uint32_t end = st_ticks() + 30;
                 do {
                     for (p = 0; p < 4; p++)
                         for (k = 0; k < 4096; k += 64) g_cow_multi[p][k] = id;
-                } while (nos_uptime() < end);
+                } while (st_ticks() < end);
                 for (p = 0; p < 4; p++) {
                     for (k = 0; k < 4096; k++) {
                         char want = (k % 64 == 0) ? id : 'p';
@@ -1760,16 +1767,16 @@ void _start(int argc, char **argv, char **envp) {
     {
         const char *tname = "timer: a 50-tick wait ends (500 ms, timed by the harness)";
         st_puts("timer: waiting 50 ticks\n");
-        uint32_t t0 = nos_uptime();
+        uint32_t t0 = st_ticks();
         uint32_t last = t0, spins = 0;
         const char *why = 0;
-        while (nos_uptime() - t0 < 50) {
+        while (st_ticks() - t0 < 50) {
             nos_yield();
-            uint32_t now = nos_uptime();
+            uint32_t now = st_ticks();
             if (now != last) { last = now; spins = 0; }
             else if (++spins > 2000000u) { why = "the tick count stopped advancing"; break; }
         }
-        uint32_t waited = nos_uptime() - t0;
+        uint32_t waited = st_ticks() - t0;
         st_puts("timer: 50 ticks done\n");
         if (!why && waited > 60) why = "the wait overshot by more than 10 ticks";
         if (why) st_fail(tname, why);
@@ -2121,20 +2128,13 @@ void _start(int argc, char **argv, char **envp) {
             }
         }
         if (!why) {
-            uint32_t t0 = nos_uptime(), spins = 0;
+            /* uptime() left at 1.0, so the clock is checked against a
+               30 ms sleep instead of the tick count */
             if (nos_clock(NOS_CLOCK_MONOTONIC, &a) != 0) why = "the monotonic clock failed";
-            while (!why && nos_uptime() - t0 < 3) {
-                nos_yield();
-                if (++spins > 2000000u) why = "the tick count stopped advancing";
-            }
-            uint32_t t1 = nos_uptime();
-            if (!why && nos_clock(NOS_CLOCK_MONOTONIC, &b) != 0) why = "the monotonic clock failed the second time";
+            else if (nos_sleep(30) != 0) why = "sleep(30) failed";
+            else if (nos_clock(NOS_CLOCK_MONOTONIC, &b) != 0) why = "the monotonic clock failed the second time";
             if (!why && b <= a) why = "the monotonic clock did not move forward";
-            /* ticks are 10 ms: the two readings agree to within one tick */
-            if (!why) {
-                uint32_t tb = (uint32_t)(b / 10000000u);
-                if (tb + 1 < t1 || tb > t1 + 1) why = "the clock and the tick count disagree";
-            }
+            if (!why && b - a < 30000000u) why = "the clock moved less than a 30 ms sleep";
         }
         if (why) st_fail(tname, why);
         else     st_pass(tname);

@@ -496,10 +496,6 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     return n;
 }
 
-static uint32_t sys_uptime(void) {
-    return timer_get_ticks();
-}
-
 /* pmm_uaddr/heap_uaddr/procs_uaddr are raw userland addresses (0 = "skip
    this one", matching the old NULL-pointer-skips-it behavior) — each is
    copied out individually via copy_to_user() rather than dereferenced
@@ -1750,7 +1746,6 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_YIELD:   return sys_yield();
         case SYS_GETPID:  return sys_getpid();
         case SYS_READ:    return sys_read(arg1, (char *)(uintptr_t)arg2, arg3);
-        case SYS_UPTIME:  return sys_uptime();
         case SYS_MEMINFO: return sys_meminfo(arg1, arg2, arg3);
         case SYS_PS:      return sys_ps();
         case SYS_KILL:    return sys_kill(arg1);
@@ -1798,7 +1793,6 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_PAGEREF:      return sys_pageref(arg1);
         case SYS_UNLINK:       return sys_unlink_rmdir((const char *)(uintptr_t)arg1, 0);
         case SYS_RMDIR:        return sys_unlink_rmdir((const char *)(uintptr_t)arg1, 1);
-        case SYS_PING:         return (uint32_t)icmp_ping(arg1, (uint16_t)arg2, arg3);
         case SYS_USB_LIST:
             if (!xhci_ready()) { xhci_print_list(); return NOS_ERR(NOS_ENODEV); }
             xhci_print_list();

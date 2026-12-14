@@ -28,7 +28,7 @@ freeze (35-C).
 | A4 | `wait` of a pid that does not exist returns 0, the same as a child that ended. | Decide together with A3 (`ESRCH` or `ECHILD`). | fixed: `SYS_WAIT_STATUS` returns `-ESRCH` (there is no parent and child rule to make `ECHILD` mean anything); `SYS_WAIT` keeps returning 0, written in its row, so older programs see no change |
 | A5 | There is no way to list a directory or the processes from a program: `readdir`, `ps`, `pci_list` and `usb_list` only print. There is no call for a file's size or type either. | At least a `readdir` that fills a structure (size field, 64-bit size, a name field that holds more than 8.3) and a `stat`. The printing calls stay. | fixed for files: `SYS_STAT` (53) and `SYS_DIR_READ` (54) fill sized structures with the type, a 64-bit size, a boot-image flag and a 256-byte name field. Processes, PCI and USB devices keep only their printing calls for 1.0: no program needs them as data yet, and a later call can add them without changing these |
 | A6 | `exec` takes one argument string and `exec_pipe` takes none, because the three registers are used up. | A spawn call that takes a structure with a size field: name, arguments, the three standard fds. | fixed: `SYS_SPAWN` (55), `nos_spawn_t` with 64-bit address fields; it shares its code with `exec_pipe`, which also stopped leaking the duplicated stdin when the stdout one could not be placed |
-| A7 | `meminfo` returns 32-bit counts in pages of a size it does not say, and heap bytes, through three pointers. It cannot grow (R2, R4, R5). | A new call with a sized structure and bytes in 64 bits; `meminfo` becomes obsolete. | fixed: `SYS_SYSINFO` (56); `meminfo` is marked obsolete in the freeze (35-C), when the shell's `mem` moves to it |
+| A7 | `meminfo` returns 32-bit counts in pages of a size it does not say, and heap bytes, through three pointers. It cannot grow (R2, R4, R5). | A new call with a sized structure and bytes in 64 bits; `meminfo` becomes obsolete. | fixed: `SYS_SYSINFO` (56); `meminfo` is obsolete since the freeze (35-C), and the shell's `mem` and `fetch` read `sysinfo` |
 | A8 | `read_raw` returns PS/2 scancodes, a property of one machine (R8). | Document which codes it returns on every keyboard, or mark it obsolete in favor of `input_event`; the shell and the editor must move first. | fixed by documenting it: the value already comes from one fixed table that every keyboard goes through, USB included (`kernel/input.c`), not from the machine; the `read_raw` row lists the codes and says the table is frozen |
 | A9 | `fb_info_t` and `input_event_t` have no size field and no reserved room. | Keep if they are complete; otherwise add the successor now. Decide in pass 3. | kept: `fb_info_t` says all a program needs to draw 32-bit pixels, and a screen with more to say gets a new call. `input_event_t` grows by new event types and key codes, not by new fields: [input.md](input.md) now says a program ignores a type or code it does not know, and reads the time with `clock` (pass 3) |
 
@@ -59,8 +59,8 @@ freeze (35-C).
 | C1 | Any process can `kill` any other, the shell included. There is no user or permission model. | Keep for 1.0 and document it; a later check can only refuse, so `EPERM` is reserved for it now. | fixed: written in the `kill` row of [syscalls.md](syscalls.md) |
 | C2 | Raw mode belongs to one process at a time: a second caller takes it over. | Document it. | fixed: the `set_raw_mode` row |
 | C3 | Ctrl+C in a keyboard `read` returns one byte `0x03` and drops what was typed on the line. | Document it. | fixed: the `read` row |
-| C4 | `pageref` exists for the selftest. Freezing it promises it forever. | Keep it out of the promise: stays `testing`, documented as a test call. | fixed: the `pageref` row; `release_checklist` must let it stay `testing` at 1.0 (35-C) |
-| C5 | `uptime` and `ping` are obsolete and leave at 1.0 (already decided). | Remove them; their numbers stay unused. | open: done in the freeze (35-C), because until 1.0 the `compat` and `prev_release` cases still run older programs, and the selftest compares the clock with `uptime` |
+| C4 | `pageref` exists for the selftest. Freezing it promises it forever. | Keep it out of the promise: stays `testing`, documented as a test call. | fixed: the `pageref` row; `release_checklist` lets it alone stay `testing` from 1.0, when every other call must be `stable` or `obsolete` |
+| C5 | `uptime` and `ping` are obsolete and leave at 1.0 (already decided). | Remove them; their numbers stay unused. | fixed in the freeze (35-C): both calls and their libnos wrappers are gone, numbers 6 and 37 stay unused, and the selftest reads the clock instead. The `compat` case now expects every program from before 1.0 to be refused with "recompile it" |
 
 ### Looked at and kept
 
@@ -82,8 +82,8 @@ freeze (35-C).
   its own code (`ENOENT`, `ENOEXEC`, `ENOMEM`, `EAGAIN`, `EMFILE`), and so
   do FAT16's create, mkdir, unlink and rmdir and the network calls. A disk
   read error is `EIO`, which is what it is.
-- The program ABI number is 0.35 in `kernel/abi_note.h` until the freeze,
-  which sets it to 1.0 (decision 3 below). It had stayed at 0.34 when the
+- The program ABI number was 0.35 in `kernel/abi_note.h` until the freeze,
+  which set it to 1.0 (decision 3 below). It had stayed at 0.34 when the
   calls 52 to 56 were added; that is fixed in the same change as decision 1.
 
 ### Not part of the ABI, noted for a port
@@ -132,6 +132,17 @@ sees, so they land before the ABI is frozen.
    before 1.0 keep their old names in the history. Balun's compatibility table
    shows "ABI 1" from 1.0 on.
    **Done in 0.35:** the ABI number is its own (`BOOLEOS_ABI_MAJOR`/`MINOR`,
-   carried as two 16-bit numbers in the note). It is 0.35 until the freeze
-   commit sets it to 1.0 together with the 1.0 policy, so a program built
-   before the freeze is refused by 1.0 as decided in 0.28.
+   carried as two 16-bit numbers in the note). It was 0.35 until the freeze
+   commit set it to 1.0 together with the 1.0 policy, so a program built
+   before the freeze is refused as decided in 0.28.
+
+## The freeze (35-C)
+
+Done on the nightly after every finding above was fixed or kept: the ABI is
+1.0 (`kernel/abi_note.h`), the note is required and the oldest ABI taken is
+1.0, `uptime` and `ping` are removed (C5), `meminfo` is obsolete (A7), and
+the system call table and the structures are locked. From here a change
+follows Phase 29: a new number, and the old call kept and marked `obsolete`.
+The `compat` programs stored by the release candidate (`tools/compat/1.0/`)
+become the suite every 1.x kernel must pass; the ones from before 1.0 are
+checked to be refused.

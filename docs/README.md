@@ -94,7 +94,7 @@ kernel/
     net.c/h           addressing, checksum, net_service() (runs from the idle loop)
     arp.c/h           ARP cache, who-has, responder
     ip.c/h            IPv4 receive checks, next hop, send
-    icmp.c/h          echo reply, the ping state machine (SYS_PING)
+    icmp.c/h          echo reply, the ping state machine (SYS_ICMP_ECHO)
   fs/
     fat16.c/h         FAT16 and FAT32 read/write over the HAL's block device
     fat_format.c/h    writes an empty FAT32 volume (the installer, docs/install.md)

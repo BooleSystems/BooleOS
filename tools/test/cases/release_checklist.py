@@ -106,6 +106,10 @@ def run(ctx):
             bad.append("docs/syscalls.md: %s has status %r" % (name, status))
         elif status == "stable" and vkey < (1, 0):
             bad.append("docs/syscalls.md: %s is stable before 1.0" % name)
+        # from 1.0 every call is promised or obsolete; pageref alone stays a
+        # test call outside the promise (docs/abi-review-1.0.md, C4)
+        elif status == "testing" and vkey >= (1, 0) and name != "SYS_PAGEREF":
+            bad.append("docs/syscalls.md: %s is still testing at %s" % (name, ver))
 
     # this release keeps its abicheck for the compat case (tools/compat/README.md)
     if vkey >= (0, 29):

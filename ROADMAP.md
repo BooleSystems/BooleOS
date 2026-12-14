@@ -5,17 +5,7 @@ What is planned. What already shipped is in [CHANGELOG.md](CHANGELOG.md), and ho
 ## Phase 35: ABI review, freeze and release candidate
 
 - **Goal:** 1.0 promises that a program built for it runs on every 1.x release, so everything in the ABI at that point stays for good. This phase checks the whole interface once more before that promise starts, instead of freezing it as it happens to be. Added on the owner's request on 2026-12-12, who also asked that it recheck everything and not only what DOOM touches.
-- 35-A: **full review of the ABI before the freeze.** Every system call and every structure in the shared headers, not only the ones DOOM used. Each one is checked against:
-  - the rules of [compatibility.md](docs/compatibility.md) (R1 to R13), one by one;
-  - its error codes: named, Linux's numbers (R6), and every failure path documented;
-  - its flags and reserved fields: unknown bits rejected (R5), room left where a later version may need it;
-  - sizes and layout: fixed-width types, explicit padding, sizes pinned by `_Static_assert` (R2);
-  - 64-bit readiness: pointers inside structures as 64-bit integers (R3), times, sizes and offsets as 64-bit (R4), nothing that depends on `int 0x80` beyond the x86 32-bit binding;
-  - naming: one style for calls, structures, constants and libnos functions;
-  - documentation: `docs/syscalls.md` matches the code, with its *since* and *status* columns right (R12), and no behavior programs can rely on that is not written down (R11).
-  The findings go in a written list (`docs/abi-review-1.0.md`), each one with what was found and what was done, and every one is fixed or explicitly kept with a reason before 35-C. The obsolete calls that Phase 29 marked to leave at 1.0 (`SYS_UPTIME`, `SYS_PING`) leave here.
-- 35-B: fix what the DOOM port showed is missing or badly shaped: a call DOOM needed that does not exist, one it had to work around, a structure it had to convert. Same rules as 35-A.
-- 35-C: **the freeze.** The system call table and the structures are locked; from here, a change follows Phase 29 (a new number, the old one kept and marked deprecated). The `compat` programs of the release candidate become the conformance suite that every 1.x release must pass, in CI, with no exceptions. R10's policy switches to required (a program without the ABI note, or built before 1.0, is refused with a "recompile" message, as already decided in 0.28).
+- 35-A to 35-C are done (see [CHANGELOG.md](CHANGELOG.md) and [docs/abi-review-1.0.md](docs/abi-review-1.0.md)): the whole interface was reviewed and fixed, the gaps the DOOM port showed (`rename`, a `run` that waits) were filled, and the ABI is frozen at 1.0 with the note required. From here a change follows Phase 29: a new number, the old call kept and marked `obsolete`. The `compat` programs the release candidate stores (`tools/compat/1.0/`) are the suite every 1.x kernel must pass, in CI, with no exceptions.
 - 35-D: a guide to writing a BooleOS app (`docs/` and the site): setting up the SDK, building, the app directory format, the calls a program may use and the promise it gets. It is written after the freeze so it describes the ABI that stays.
 - 35-E: **release candidate, not 1.0.** The work stops at a pre-1.0 tag (`v1.0.0-rc.1`), which carries DOOM ready to run. The owner tests DOOM on a real PC. If something fails, the fix goes out as `v1.0.0-rc.2` and so on; `v1.0.0` is tagged only after the owner has tested it himself and said so.
 - **Depends on:** Phase 34 (DOOM is the first large outside program on the ABI, which is where gaps show up) and the release gate.

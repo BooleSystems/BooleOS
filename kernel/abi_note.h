@@ -39,12 +39,12 @@
 #include "abi.h"
 
 /* The ABI this tree implements (CLAUDE.md, "Portability rules"). Before the
-   freeze it is 0.<release> and moves, in the same commit, whenever a system
-   call, flag, note key or shared structure changes. The freeze (35-C) sets
-   it to 1.0; after that only a compatible addition moves it (1.1, 1.2) and
-   only a break moves the major number. */
-#define BOOLEOS_ABI_MAJOR 0
-#define BOOLEOS_ABI_MINOR 35
+   freeze it was 0.<release> and moved whenever a system call, flag, note key
+   or shared structure changed. The freeze (35-C) set it to 1.0; from here
+   only a compatible addition moves it (1.1, 1.2) and only a break moves the
+   major number. */
+#define BOOLEOS_ABI_MAJOR 1
+#define BOOLEOS_ABI_MINOR 0
 
 /* The policy exec() applies (kernel/elf.c, elf_abi_check()).
    Before 1.0 nothing is promised, but nothing is refused that might run
@@ -54,9 +54,9 @@
    or older than that is refused with "recompile it". A program built for a
    NEWER ABI than the kernel's is always refused: it may make calls this
    kernel does not have. */
-#define BOOLEOS_ABI_OLDEST_MAJOR   0
+#define BOOLEOS_ABI_OLDEST_MAJOR   1   /* the freeze (35-C): no pre-1.0 programs */
 #define BOOLEOS_ABI_OLDEST_MINOR   0
-#define BOOLEOS_ABI_NOTE_REQUIRED  0
+#define BOOLEOS_ABI_NOTE_REQUIRED  1
 
 #define NT_BOOLEOS_ABI      1   /* 0.28 to 0.34: two 32-bit numbers (booleos_abi_note_t) */
 #define NT_BOOLEOS_APP      2   /* 0.35 on: key/value entries */

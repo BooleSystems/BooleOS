@@ -8,8 +8,10 @@ Patched copies of built programs go on the VM's disk:
               255.0)" and the program must not start.
   NONOTE.BAPP  its note's owner name is changed, so the program has no
               BooleOS note (what every program built before 0.28 looks like).
-              Before 1.0 it must still run, with one warning on the serial
-              log only.
+              Since the freeze (35-C) the note is required: refused with
+              "recompile it", and the program must not start.
+  OLDABI.BAPP  its note says ABI 0.34, older than the oldest this kernel
+              takes (1.0): refused with "recompile it" too.
   NEEDX.BAPP   Raster, its REQUIRES entry asks for a bit no kernel has yet:
               refused as "needs something this BooleOS does not have".
 Then a second VM boots the "text mode" GRUB entry, where the `raster` command
@@ -21,7 +23,6 @@ import os
 import re
 import struct
 import tempfile
-import time
 
 from qemu_driver import booted_vm, grub_boot, Vm, BUILD, TestFailure
 
@@ -72,8 +73,11 @@ def run(ctx):
     struct.pack_into("<HH", newer, off + 24, 255, 0)
     nonote = bytearray(data)
     nonote[off + 12] = ord("X")               # "XooleOS": not our note any more
+    older = bytearray(data)
+    struct.pack_into("<HH", older, off + 24, 0, 34)
     paths = []
-    for name, blob in (("newabi.bapp", newer), ("nonote.bapp", nonote), ("needx.bapp", needx)):
+    for name, blob in (("newabi.bapp", newer), ("nonote.bapp", nonote), ("oldabi.bapp", older),
+                       ("needx.bapp", needx)):
         p = os.path.join(tmp, name)
         with open(p, "wb") as f:
             f.write(blob)
@@ -87,16 +91,13 @@ def run(ctx):
             raise TestFailure("a program built for a newer ABI was started")
         ctx.note("note %d.%d in the build; a copy marked 255.0 is refused" % (major, minor))
 
-        vm.type_line("run nonote.bapp")
-        vm.wait_serial(r"warning: no BooleOS ABI note \(built before 0\.28\?\): nonote\.bapp", 30)
-        vm.wait_serial(r"spawned: nonote\.bapp", 30)
-        vm.wait_serial(r"forktest: I'm the parent", 60)
-        vm.wait_serial(r"forktest: I'm the child", 60)
-        time.sleep(1)   # forktest's last lines out before the next command is typed
-        # The warning is for the log; it must never reach the screen.
-        if "no BooleOS ABI note" in vm.screen_text():
-            raise TestFailure("the no-note warning was drawn on the screen")
-        ctx.note("a copy with no note still runs, warning on serial only")
+        for name in ("nonote.bapp", "oldabi.bapp"):
+            out = vm.command("run " + name)
+            if "this program is from an old version of BooleOS, recompile it: " + name not in out:
+                raise TestFailure("%s not refused with 'recompile it': %r" % (name, out))
+            if "spawned: " + name in out or "forktest:" in out:
+                raise TestFailure("%s was started, but the note is required since 1.0" % name)
+        ctx.note("a copy with no note and one marked ABI 0.34 are refused with 'recompile it'")
 
         out = vm.command("run needx.bapp")
         if "this program needs something this BooleOS does not have: needx.bapp" not in out:

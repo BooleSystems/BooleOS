@@ -138,7 +138,7 @@ The next `raster` shows it. The format and the paging are in
 
 The header `user/lib/booleos.h` is the reference; what each system call does is described in [syscalls.md](syscalls.md). In short:
 
-**Process and time:** `nos_exit(code)`, `nos_getpid()`, `nos_yield()`, `nos_clock(NOS_CLOCK_MONOTONIC, &ns)` (nanoseconds since boot in a `uint64_t`, 0.29+; `nos_uptime()` in ticks is obsolete), `nos_fork()`, `nos_wait(pid)`, `nos_kill(pid)`, `nos_ps()`, `nos_meminfo(&pages, &heap, &procs)`.
+**Process and time:** `nos_exit(code)`, `nos_getpid()`, `nos_yield()`, `nos_clock(NOS_CLOCK_MONOTONIC, &ns)` (nanoseconds since boot in a `uint64_t`, 0.29+; `nos_uptime()` was removed at 1.0), `nos_sleep(ms)`, `nos_fork()`, `nos_wait(pid)`, `nos_kill(pid)`, `nos_ps()`, `nos_sysinfo(&info)` (`nos_meminfo()` is obsolete since 1.0).
 
 **Running other programs:** `nos_exec(name, arg)`, `nos_exec_pipe(name, stdin_fd, stdout_fd)`, `nos_pipe(fds)`.
 

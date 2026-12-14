@@ -30,7 +30,14 @@ order. Blank output lines are ignored.
   `0.33/ABICHECK.out` says 0.32 again (no call changed in Phase 33), and
   `0.34/ABICHECK.out` says 0.34 (`SYS_MEM_RESERVE` and `SYS_SLEEP`).
 
-Before 1.0 the interface may still change on purpose. When it does, a stored
-`.out` is updated in the same commit, with a line in CHANGELOG.md that says
-which old programs see the change. After 1.0 a stored `.out` never changes,
-and programs built before 1.0 are expected to be refused with "recompile it".
+Before 1.0 the interface could still change on purpose; when it did, a stored
+`.out` was updated in the same commit, with a line in CHANGELOG.md.
+
+**Since the freeze (35-C)** the kernel takes only programs built for ABI 1.0
+or later. Every program stored here from before 1.0 (`0.27/` to `0.34/`) is
+expected to be refused with "this program is from an old version of BooleOS,
+recompile it", and must not start; its `.out` is kept as the record of what
+it printed but is no longer read. The release candidate's
+`1.0/ABICHECK.BAPP` is the first program the case runs as before, and from
+then on a stored `.out` never changes: those programs are the suite every 1.x
+kernel must pass.

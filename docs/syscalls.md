@@ -17,8 +17,15 @@ before the kernel touches it, see [security.md](security.md).
 *since* is the first release that has the call. *status* uses the three
 states of Linux's `Documentation/ABI` ([compatibility.md](compatibility.md)
 R12): `testing` may still change before 1.0, which freezes it as `stable`;
-`obsolete` keeps working, unchanged, until 1.0 removes it, and names the call
-a new program uses instead. No call is `stable` before 1.0.
+`obsolete` keeps working, unchanged, and names the call a new program uses
+instead. No call is `stable` before 1.0. The freeze (35-C) removed the two
+calls Phase 29 had marked to leave at 1.0, `SYS_UPTIME` (6) and `SYS_PING`
+(37): their rows say `removed in 1.0`, and their numbers are never given to
+another call. From the freeze on, a change follows Phase 29: a new number,
+the old call kept and marked `obsolete` (as `SYS_MEMINFO` is, for
+`SYS_SYSINFO`). The 1.0 release turns every `testing` row into `stable`,
+except `SYS_PAGEREF`, a test call kept outside the promise (`release_checklist`
+checks this).
 
 Where a row below says a call returns -1, it returns a negative error code
 since 0.29: see [Errors](#errors).
@@ -30,8 +37,8 @@ since 0.29: see [Errors](#errors).
 | 3 | `SYS_YIELD` | 0.4 | testing | `yield() → 0` |
 | 4 | `SYS_GETPID` | 0.4 | testing | `getpid() → pid` |
 | 5 | `SYS_READ` | 0.7 | testing | `read(fd, buf, len) → bytes read (0 at the end), or -EBADF, -EFAULT, -EIO, -ENODEV, -ESRCH` (from the keyboard, fd 0 not redirected: Ctrl+C ends the read at once with one byte, `0x03`, and what was typed on the line so far is dropped; the console shows `^C`) |
-| 6 | `SYS_UPTIME` | 0.7 | obsolete: use `SYS_CLOCK` | `uptime() → ticks (100 Hz)` |
-| 7 | `SYS_MEMINFO` | 0.7 | testing | `meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0, or -EFAULT` |
+| 6 | `SYS_UPTIME` | 0.7 | removed in 1.0: use `SYS_CLOCK` | `uptime() → ticks (100 Hz)`. Removed at the freeze (35-C); the number stays unused |
+| 7 | `SYS_MEMINFO` | 0.7 | obsolete: use `SYS_SYSINFO` | `meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0, or -EFAULT` |
 | 8 | `SYS_PS` | 0.7 | testing | `ps() → 0` (prints the process table via VGA) |
 | 9 | `SYS_KILL` | 0.7 | testing | `kill(pid) → 0, or -ESRCH` (any process can end any other, the shell included: BooleOS has no users or permissions. A later check can only refuse, and `-EPERM` is kept for it, so a program must expect it) |
 | 10 | `SYS_EXEC` | 0.8 | testing | `exec(name, arg) → pid, or -ENOENT, -ENOEXEC, -ENAMETOOLONG, -E2BIG, -EFAULT, -ENOMEM, -EAGAIN, -EMFILE` (`name` is resolved like any file open: the ramfs first, then FAT16 relative to the caller's current directory, so `dir/prog.bapp` works; the name's ending does not matter to the kernel, `.bapp` is the convention since 0.35; a FAT16 program is read from disk and can be at most 16 MB. `arg` is optional, retrieved by the new process via `SYS_GETARG`; `run <prog>` passes none, `edit <file>` passes the filename. Fails with `-ENOENT` if the program is not found, `-ENOEXEC` if it is not a valid ELF or its BooleOS ABI note says it needs a newer ABI (since 0.28) or something the machine lacks (since 0.35, docs/compatibility.md R10) — see `docs/kernel.md`) |
@@ -61,7 +68,7 @@ since 0.29: see [Errors](#errors).
 | 34 | `SYS_PAGEREF` | 0.21 | testing | `pageref(addr) → count, or -EFAULT` (reference count of the physical page behind the caller's user address `addr`: 1 for a private page, N for a page shared copy-on-write by N processes after `fork()`, until one of them writes to it. `-EFAULT` if `addr` is not a mapped user address. Read-only and returns no physical address. Added for `selftest`'s copy-on-write tests; libnos wrapper `nos_pageref()`. A test call: it stays `testing` after 1.0 and is not part of the frozen ABI, so a program must not depend on it.) |
 | 35 | `SYS_UNLINK` | 0.22 | testing | `unlink(path) → 0, or -ENOENT, -EISDIR, -EBUSY (open), -ENODEV, -ENAMETOOLONG, -EFAULT, -EIO` (deletes a FAT16 file: its dirent is marked `0xE5` and its cluster chain freed in every FAT copy. Fails if the path doesn't exist, is a directory, or the file is open in any live process. libnos wrapper `nos_unlink()`; see `docs/filesystem.md`) |
 | 36 | `SYS_RMDIR` | 0.22 | testing | `rmdir(path) → 0, or -ENOENT, -ENOTDIR, -ENOTEMPTY, -EBUSY (someone's cwd), -EINVAL (root, `.` or `..`), -ENODEV, -ENAMETOOLONG, -EFAULT, -EIO` (deletes an empty FAT16 directory, same way as `SYS_UNLINK`. Fails if the path doesn't exist, is a file, is the root, `.` or `..`, holds any entry besides `.`/`..`, or is the cwd of any live process, the caller included. libnos wrapper `nos_rmdir()`) |
-| 37 | `SYS_PING` | 0.24 | obsolete: use `SYS_ICMP_ECHO` | `ping(ip, seq, timeout_ticks) → RTT in ticks, or -1 no network card, -2 no ARP answer from the next hop, -3 timeout, -4 another ping in progress, -5 send failed` (sends one ICMP echo request to `ip`, an IPv4 address in host order, with id `0x424F`, sequence `seq` and 32 data bytes, and waits for the matching reply. The caller sleeps a tick at a time, never spins. `timeout_ticks` 0 means 100 (1 s), and values above 1000 are capped. ARP resolution comes first and can add up to 1.5 s. One ping at a time across the system. The network stack itself runs in the idle loop, see docs/network.md. libnos wrapper `nos_ping()`) |
+| 37 | `SYS_PING` | 0.24 | removed in 1.0: use `SYS_ICMP_ECHO` | Removed at the freeze (35-C); the number stays unused. Was `ping(ip, seq, timeout_ticks) → RTT in ticks, or -1 no network card, -2 no ARP answer from the next hop, -3 timeout, -4 another ping in progress, -5 send failed` (sends one ICMP echo request to `ip`, an IPv4 address in host order, with id `0x424F`, sequence `seq` and 32 data bytes, and waits for the matching reply. The caller sleeps a tick at a time, never spins. `timeout_ticks` 0 means 100 (1 s), and values above 1000 are capped. ARP resolution comes first and can add up to 1.5 s. One ping at a time across the system. The network stack itself runs in the idle loop, see docs/network.md. libnos wrapper `nos_ping()`) |
 | 38 | `SYS_USB_LIST` | 0.26 | testing | `usb_list() → count, or -ENODEV` (prints the USB devices enumerated at boot, one line each: slot, port, speed, vendor and product id, keyboard/mouse/no driver; `-ENODEV` when there is no running xHCI controller. Shell `lsusb`, see docs/usb.md. libnos wrapper `nos_usb_list()`) |
 | 39 | `SYS_INPUT_EVENT` | 0.26 | testing | `input_event(ev, flags) → 1, 0, or -EFAULT, -EINVAL` (copies the next event of the kernel input queue, an `input_event_t` from `kernel/input_event.h`, to `ev`. `flags`: `INPUT_EV_BLOCK` (1) waits, sleeping a tick at a time; `INPUT_EV_FLUSH` (2) first drops the events queued before the call; any other bit makes the call return `-EINVAL` (since 0.28, [compatibility.md](compatibility.md) R5). Returns 0 when there is none and the call does not block, `-EFAULT` when `ev` is not a valid user pointer. A successful read also empties the character and raw queues, so the keys do not reach the shell later. See docs/input.md. libnos wrapper `nos_input_event()`) |
 | 40 | `SYS_FB_INFO` | 0.28 | testing | `fb_info(info) → 0, or -ENODEV, -EFAULT` (fills an `fb_info_t` from `kernel/fb_info.h`: width, height, bits per pixel and the pid that has the screen, 0 for the console. `-ENODEV` in VGA text mode, `-EFAULT` when `info` is not a valid user pointer. See docs/graphics.md. libnos wrapper `nos_fb_info()`) |
@@ -158,9 +165,9 @@ and its final 0 or nothing: a buffer too small is `-ERANGE` and a null or
 unwritable one `-EFAULT`. `write_file` of 0 bytes maps its errors like any
 other length.
 
-Two calls keep their old results until 1.0, because they are obsolete and
-nothing new uses them: `SYS_PING` still returns -1 to -5 (the table row), and
-`SYS_UPTIME` returns ticks. A call that returns a count or a pid returns it
+Two calls kept their old results until they were removed at the freeze,
+because they were obsolete and nothing new used them: `SYS_PING` returned -1
+to -5 and `SYS_UPTIME` ticks. A call that returns a count or a pid returns it
 as before; only the failure value changed.
 
 The selftest checks a sample of the codes ("error codes and the nanosecond

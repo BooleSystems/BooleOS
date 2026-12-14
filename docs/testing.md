@@ -334,7 +334,8 @@ and the total is 48. The harness always gives it a marked test disk.
     `exec("")` and `nos_exec_pipe("nosuch.bapp")` all fail and the caller
     keeps running.
 40. **Timer** (Phase 27): prints `timer: waiting 50 ticks`, yields until
-    the uptime has moved 50 ticks, then prints `timer: 50 ticks done`. In
+    the monotonic clock has moved 50 ticks (10 ms each; `uptime()` left at
+    1.0), then prints `timer: 50 ticks done`. In
     the guest the wait must not go past 60 ticks. The harness also times
     the two lines by the host clock (from the serial timeline) and wants
     0.3 to 3.0 s, so a timer running at the wrong rate fails even when the
@@ -381,9 +382,10 @@ and the total is 48. The harness always gives it a marked test disk.
     `-ENOTDIR`. `spawn()` starts a second copy of the selftest with an
     argument (it ends with 7 when its argv is right) and `cat` between two
     pipes, and refuses a bad size, flag, name or fd; `sysinfo()` must agree
-    with `meminfo()`. Then it reads the monotonic clock across three ticks: it must
-    move forward and, divided down to ticks, agree with `nos_uptime()` within
-    one. That division is a 64-bit one, so the test also fails to link if
+    with `meminfo()`. Then it reads the monotonic clock across a 30 ms
+    `sleep()`: it must move forward by at least 30 ms (it was checked against
+    `nos_uptime()` before that call left at 1.0). The selftest's tick helper
+    divides the clock with a 64-bit division, so it also fails to link if
     libgcc is not linked into programs.
 44. **A fault in a program ends only that program** (Phase 30,
     [scheduler.md](scheduler.md) "Faults in programs"): three forked children

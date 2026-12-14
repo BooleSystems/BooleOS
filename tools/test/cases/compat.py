@@ -6,8 +6,12 @@ Every tools/compat/<X.Y>/NAME.ELF (NAME.BAPP from 0.35 on) goes on the test disk
 shell, and so is the current build's user/abicheck.bapp. What each prints on
 the serial port must match its .out file: one regular expression per line,
 matched in order against the program's output lines (other lines, like the
-kernel's "spawned:" line, may come between them). A program built before
-0.28 has no ABI note and must still load before 1.0."""
+kernel's "spawned:" line, may come between them).
+
+Since the freeze (35-C) the kernel's ABI is 1.0 and a program built before
+1.0 (an ABI 0.x note, or none at all) must be refused with "recompile it"
+and must not start; its .out is not used then. From 1.0 on, the stored
+programs are the conformance suite every 1.x kernel must pass."""
 
 import os
 import re
@@ -41,7 +45,13 @@ def programs():
                 raise TestFailure("tools/compat/%s/%s has no %s.out" % (v, f, name))
             major, minor = key(v)
             disk = "%s%d%02d%s" % (name[:5], major, minor, ext)
-            out.append((os.path.join(vdir, f), disk, read_expected(exp), "%s %s" % (v, name)))
+            if (major, minor) < (1, 0):
+                # refused since the freeze; the screen's line reaches the serial log too
+                expected = [r"\[EXEC\] this program is from an old version of BooleOS, "
+                            r"recompile it: " + re.escape(disk.lower())]
+            else:
+                expected = read_expected(exp)
+            out.append((os.path.join(vdir, f), disk, expected, "%s %s" % (v, name)))
     cur = os.path.join(BUILD, "user", "abicheck.bapp")
     if not os.path.exists(cur):
         raise TestFailure("%s not built" % cur)
@@ -77,5 +87,9 @@ def run(ctx):
             check(label, expected, vm.serial()[start:])
             if "FAILED" in vm.serial()[start:]:
                 raise TestFailure("%s: a check printed FAILED" % label)
-        ctx.note("%d programs from earlier releases and the current abicheck ran: %s"
-                 % (len(progs) - 1, ", ".join(l for _, _, _, l in progs)))
+            if "recompile it" in expected[0] and "spawned: " + disk.lower() in vm.serial()[start:]:
+                raise TestFailure("%s: a program built before 1.0 was started" % label)
+        old = [l for _, _, e, l in progs if "recompile it" in e[0]]
+        ctx.note("%d programs from before 1.0 refused (%s); %d ran: %s"
+                 % (len(old), ", ".join(old), len(progs) - len(old),
+                    ", ".join(l for _, _, e, l in progs if "recompile it" not in e[0])))

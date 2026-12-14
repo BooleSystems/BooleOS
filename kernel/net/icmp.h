@@ -2,7 +2,7 @@
 // booleos/kernel/net/icmp.h — ICMP echo (ping), both ways (Phase 24-C).
 //
 // icmp_input() and icmp_service() run in the network context (see net.h).
-// icmp_ping() is the one entry point for process context (SYS_PING): it
+// icmp_ping() is the one entry point for process context (SYS_ICMP_ECHO): it
 // never touches the stack itself, it posts a request that the idle loop
 // carries out and sleeps on the scheduler until it is answered.
 
@@ -39,7 +39,7 @@ void icmp_input(const uint8_t src_mac[6], uint32_t src,
    request. Does nothing when no ping is pending. */
 void icmp_service(void);
 
-/* Process context only (SYS_PING). Sends one echo request to dst with the
+/* Process context only (SYS_ICMP_ECHO). Sends one echo request to dst with the
    given sequence number and waits up to timeout_ticks for its reply, after
    the next hop is resolved (0 means PING_DEFAULT_TICKS; capped at
    PING_MAX_TICKS). The wait sleeps one tick at a time on the scheduler;

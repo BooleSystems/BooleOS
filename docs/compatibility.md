@@ -324,10 +324,17 @@ note damaged. Programs built from 0.28 to 0.34 carry the older note, type 1
 (`NT_BOOLEOS_ABI`, two 32-bit numbers); the kernel still reads it.
 
 The ABI version is its own number, not the release's (decided 2026-12-14).
-Before the freeze it is 0.<the release that last changed the interface>. The
-freeze sets it to 1.0. After that a compatible addition (a system call, a note
-key, a `REQUIRES` bit) moves the minor number, and only a break moves the
-major one.
+Before the freeze it was 0.<the release that last changed the interface>. The
+freeze (35-C) set it to 1.0. From then on a compatible addition (a system
+call, a note key, a `REQUIRES` bit) moves the minor number, and only a break
+moves the major one.
+
+**Required since the freeze (35-C).** `BOOLEOS_ABI_NOTE_REQUIRED` is 1 and the
+oldest ABI the kernel takes is 1.0: a program with no BooleOS note (built
+before 0.28) or with a 0.x ABI (0.28 to 0.35) is refused with "this program
+is from an old version of BooleOS, recompile it". Before the freeze such a
+program loaded with a warning on the serial log. Rebuilding it with the
+current SDK is all it needs.
 
 `exec()` reads the notes before it loads anything (`elf_abi_check_req()` in
 `kernel/elf.c`, with every offset checked against the file size):
@@ -490,7 +497,7 @@ code:
   growable structures), R6 (error codes);
 - R1 and R7 (stubs into `user/lib/arch/x86/`, `source_rules` covers `user/` and
   `sdk/`), R9 (second-architecture CI job and the layout test);
-- R10 is done (0.28); at 1.0 switch its policy to required; R12 (*since* and
+- R10 is done (0.28), and its policy is required since the freeze; R12 (*since* and
   *status* columns);
 - split `docs/syscalls.md` into the call list, which is the same everywhere,
   and a short "x86 32-bit binding" section: `int 0x80`, number in `eax`,
@@ -576,13 +583,13 @@ entry of that phase points back to this file.
 | R1 libnos only | enforced (`source_rules`) | nothing |
 | R2 fixed layouts | enforced (`ABI_SIZE`/`ABI_OFFSET`) | every new shared structure |
 | R3 64-bit pointers in structures | no structure holds a pointer today | Phase 29, when one does |
-| R4 64-bit time and sizes | time in 0.29 (`SYS_CLOCK`, `SYS_ICMP_ECHO` in nanoseconds; `SYS_UPTIME`, `SYS_PING` obsolete); file positions in 0.31 (`SYS_SEEK`, `int64_t`); disk sectors and sizes in 0.32 (calls 46 to 48, `uint64_t`) | a call that returns a file's size, when one is added (64-bit from the start); 1.0 removes the obsolete calls |
+| R4 64-bit time and sizes | time in 0.29 (`SYS_CLOCK`, `SYS_ICMP_ECHO` in nanoseconds; `SYS_UPTIME`, `SYS_PING` obsolete, removed at the freeze); file positions in 0.31 (`SYS_SEEK`, `int64_t`); disk sectors and sizes in 0.32 (calls 46 to 48, `uint64_t`) | a call that returns a file's size, when one is added (64-bit from the start) |
 | R5 unknown means error | numbers, every flag, mode, color and clock id (0.29), `fb_rect_t.reserved`, size field in `nos_echo_t` | every new call (`CLAUDE.md`) |
 | R6 error codes | done in 0.29: `nos_errno.h`, every call but the two obsolete ones | frozen at 1.0 |
 | R7 assembly in `arch/` | enforced (`source_rules`) | `crt0`, when there is one |
 | R8 machine assumptions | done in 0.30 for the kernel: page size constant, barriers, `uaddr_t`, checked casts (`portable_build`) | a port replaces the low-memory 1:1 helpers in the drivers |
 | R9 second architecture | x86-64 build of libnos and programs, and every kernel C file checked for x86-64 (0.30, `portable_build`) | an `arch/x86_64` directory so the kernel links; later ARM64 or RISC-V |
-| R10 ABI note in programs | done in 0.28, key/value in 0.35: every program carries it, the loader reads it and refuses a newer ABI or a missing need | from 1.0: note required, older than 1.0 refused with "recompile it" |
+| R10 ABI note in programs | done in 0.28, key/value in 0.35, required since the freeze (35-C): a program with no note or a 0.x ABI is refused with "recompile it" | nothing |
 | R11 documented behavior | printing calls documented as for people only (0.29); zeroed start registers and EFLAGS 0x202, `argc`/`argv`, FPU state saved per process (0.31) | frozen at 1.0 |
 | R12 ABI change record | done in 0.29: *since* and *status* in `docs/syscalls.md`, checked by `release_checklist` | at 1.0, `testing` becomes `stable` |
 | R13 compat code is attack surface | no compatibility path exists | when one is added (after 1.0) |

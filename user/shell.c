@@ -17,13 +17,25 @@ static void cmd_uname(void) {
     sh_puts(BOOLEOS_SHORT_BANNER " i686\n");
 }
 
+/* Free pages, kernel heap bytes and processes, from sysinfo() (meminfo()
+   is obsolete since 1.0). Leaves zeros if the call fails. */
+static void sh_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
+    static nos_sysinfo_t si;
+    memset(&si, 0, sizeof si);
+    si.size = sizeof si;
+    if (nos_sysinfo(&si) != 0 || si.page_size == 0) return;
+    *pmm_pages  = (uint32_t)(si.mem_free / si.page_size);
+    *heap_bytes = si.kheap_free > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)si.kheap_free;
+    *nprocs     = si.procs;
+}
+
 static void cmd_fetch(void) {
     static const umsg_id_t logo[] = {
         UMSG_SH_LOGO_1, UMSG_SH_LOGO_2, UMSG_SH_LOGO_3, UMSG_SH_LOGO_4, UMSG_SH_LOGO_5,
     };
 
     uint32_t pmm_pages = 0, heap_bytes = 0, nprocs = 0;
-    nos_meminfo(&pmm_pages, &heap_bytes, &nprocs);
+    sh_meminfo(&pmm_pages, &heap_bytes, &nprocs);
 
     uint64_t ns = 0;
     nos_clock(NOS_CLOCK_MONOTONIC, &ns);
@@ -68,7 +80,7 @@ static void cmd_ps(void) {
 
 static void cmd_mem(void) {
     uint32_t pmm_pages = 0, heap_bytes = 0, nprocs = 0;
-    nos_meminfo(&pmm_pages, &heap_bytes, &nprocs);
+    sh_meminfo(&pmm_pages, &heap_bytes, &nprocs);
 
     char nbuf[16];
     char *n;

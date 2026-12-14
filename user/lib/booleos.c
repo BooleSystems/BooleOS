@@ -55,12 +55,6 @@ uint32_t nos_getpid(void) {
     return ret;
 }
 
-uint32_t nos_uptime(void) {
-    uint32_t ret;
-    ret = (uint32_t)nos_arch_syscall(SYS_UPTIME, 0, 0, 0);
-    return ret;
-}
-
 int nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_MEMINFO, (uintptr_t)(pmm_pages), (uintptr_t)(heap_bytes), (uintptr_t)(nprocs));
@@ -264,12 +258,6 @@ int nos_rmdir(const char *path) {
 
 int nos_rename(const char *old_path, const char *new_path) {
     return (int)nos_arch_syscall(SYS_RENAME, (uintptr_t)old_path, (uintptr_t)new_path, 0);
-}
-
-int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks) {
-    int ret;
-    ret = (int)nos_arch_syscall(SYS_PING, (uintptr_t)(ip), (uintptr_t)(seq), (uintptr_t)(timeout_ticks));
-    return ret;
 }
 
 int nos_usb_list(void) {

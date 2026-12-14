@@ -471,7 +471,7 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
            along. Here, with no current process, it can never be preempted
            into a process; that is what keeps the stack unlocked
            (docs/network.md, "Concurrency"). It wakes no process itself: a
-           process in SYS_PING sleeps one tick at a time and reads the
+           process in SYS_ICMP_ECHO sleeps one tick at a time and reads the
            result when the timer wakes it. With nothing READY the hlt below
            lasts until the next IRQ, so a frame waits at most one tick. */
         net_service();

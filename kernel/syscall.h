@@ -6,16 +6,19 @@
 
 /* Every call that can fail returns a negative code from nos_errno.h
    (NOS_ERR(e) as a uint32_t; "an error" below). docs/syscalls.md lists the
-   codes of each call. The one exception is the obsolete SYS_PING, which
-   keeps its own -1 to -5. */
+   codes of each call.
+
+   Numbers 6 (uptime) and 37 (ping) were removed at the 1.0 freeze (35-C,
+   obsolete since Phase 29: SYS_CLOCK and SYS_ICMP_ECHO replace them). They
+   stay unused forever: a call to either is an unknown number. */
 
 #define SYS_WRITE   1  /* write(fd, buf, len)               → bytes, or an error */
 #define SYS_EXIT    2  /* exit(code)                        → does not return */
 #define SYS_YIELD   3  /* yield()                           → 0             */
 #define SYS_GETPID  4  /* getpid()                          → pid           */
 #define SYS_READ    5  /* read(fd, buf, len)                → bytes read, or an error */
-#define SYS_UPTIME  6  /* uptime()                          → ticks         */
-#define SYS_MEMINFO 7  /* meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0     */
+/*      6: removed at 1.0 (was SYS_UPTIME); never reused                     */
+#define SYS_MEMINFO 7  /* meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0; obsolete since 1.0: use SYS_SYSINFO */
 #define SYS_PS      8  /* ps()   — prints process table via VGA → 0        */
 #define SYS_KILL    9  /* kill(pid)                         → 0, or an error */
 #define SYS_EXEC   10  /* exec(name, arg)                   → pid, or an error */
@@ -54,11 +57,7 @@
 #define SYS_UNLINK        35  /* unlink(path) — deletes a FAT16 file → 0, or an error (missing, a directory, open by any process) */
 #define SYS_RMDIR         36  /* rmdir(path) — deletes an empty FAT16 directory → 0, or an error (missing, not empty, a file,
                                   root/"."/"..", or some process's cwd) */
-#define SYS_PING          37  /* ping(ip, seq, timeout_ticks) — one ICMP echo request to ip (host order,
-                                  10.0.2.2 = 0x0A000202), waits for its reply (timeout 0 = 100 ticks,
-                                  capped at 1000) → round trip in ticks (>= 0), or -1 no card,
-                                  -2 next hop did not answer ARP, -3 timeout, -4 another ping in
-                                  flight, -5 send failed (kernel/net/icmp.h) */
+/*               37: removed at 1.0 (was SYS_PING); never reused */
 #define SYS_USB_LIST      38  /* usb_list() — prints the USB devices found at boot via VGA → device
                                   count, or an error if there is no running xHCI controller */
 #define SYS_INPUT_EVENT   39  /* input_event(ev, flags) — next Deflection event (input_event_t,

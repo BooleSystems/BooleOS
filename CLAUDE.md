@@ -266,11 +266,13 @@ These hold for every commit; `make test` fails when one is broken.
   once in libnos) and `exec()` checks it before loading. The ABI has its own
   version number. When a change adds, removes or changes a system call, a
   flag, a note key or a shared structure, move `BOOLEOS_ABI_MAJOR`/
-  `BOOLEOS_ABI_MINOR` in the same commit: before the freeze to 0.<the release
-  that makes the change>; after it, the minor number for a compatible
-  addition and the major number only for a break. The freeze sets the ABI to
-  1.0, `BOOLEOS_ABI_NOTE_REQUIRED` to 1 and the oldest accepted ABI to 1.0
-  (no pre-1.0 programs after 1.0).
+  `BOOLEOS_ABI_MINOR` in the same commit: the minor number for a compatible
+  addition and the major number only for a break. The freeze (35-C) set the
+  ABI to 1.0, `BOOLEOS_ABI_NOTE_REQUIRED` to 1 and the oldest accepted ABI to
+  1.0 (no pre-1.0 programs). Since the freeze, no call or structure changes
+  in place: a change gets a new number, and the old call stays, marked
+  `obsolete` in `docs/syscalls.md`. Numbers 6 and 37 (removed at the freeze)
+  are never reused.
 - Integer code only, kernel and programs (`-mno-sse -mno-mmx -mno-80387` in
   every Makefile), until the kernel saves the FPU/SSE registers on a context
   switch. Do not remove those flags before that change.

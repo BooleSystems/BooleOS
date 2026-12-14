@@ -22,7 +22,8 @@
    bare -1. Test for failure with `< 0`. The old -1 still reads as an error
    to a `< 0` test (it is -NOS_EPERM), so a program written that way keeps
    working; one that tests `== -1` no longer sees most errors. SYS_UPTIME and
-   SYS_PING are obsolete (removed at 1.0): use nos_clock and nos_icmp_echo.
+   SYS_PING were removed at 1.0 with nos_uptime and nos_ping: use nos_clock
+   and nos_icmp_echo. nos_meminfo is obsolete since 1.0: use nos_sysinfo.
    Since 0.35 every wrapper returns what the kernel returned (nos_exit aside):
    the ones that were void (nos_meminfo, nos_ps, nos_gotoxy, nos_clear,
    nos_kbd_flush, nos_wait, nos_readdir) now return 0 or the error, so a
@@ -56,7 +57,6 @@ int nos_read(int fd, char *buf, unsigned len);
 
 int      nos_yield(void);
 uint32_t nos_getpid(void);
-uint32_t nos_uptime(void);
 int      nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs);
 int      nos_ps(void);
 int      nos_kill(uint32_t pid);
@@ -157,13 +157,6 @@ int nos_rmdir(const char *path);
    directory into itself), -NOS_EBUSY (the file is open), -NOS_ENOSPC,
    -NOS_ENODEV (no disk), -NOS_ENAMETOOLONG, -NOS_EFAULT. */
 int nos_rename(const char *old_path, const char *new_path);
-
-/* SYS_PING (Phase 24-C) — one ICMP echo request to ip (host order: 10.0.2.2
-   is 0x0A000202) with sequence number seq; waits up to timeout_ticks for
-   the reply (0 = 100 ticks, 1 s). Returns the round trip in ticks (10 ms
-   each; 0 = under one tick), or -1 no network card, -2 the next hop did not
-   answer ARP, -3 timeout, -4 another ping in flight, -5 send failed. */
-int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks);
 
 /* SYS_USB_LIST (Phase 26) — prints the USB devices found at boot on the
    console. Returns the device count, or -NOS_ENODEV if there is no running
