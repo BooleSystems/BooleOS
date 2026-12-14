@@ -28,10 +28,12 @@ NOS_APP_INFO("DOOM", "1.10", NOS_REQ_SCREEN);
 
 #include <stdio.h>
 #include <string.h>
+#include "drivers/font.h"
 
 static fb_info_t screen;
 static unsigned  zoom = 1;
 static uint64_t  start_ns;
+static int       loading_up;    /* the loading screen is showing */
 
 /* One row of the zoomed picture. */
 static uint32_t line[FB_BLIT_MAX_W];
@@ -65,6 +67,12 @@ static unsigned char doom_key(unsigned code) {
     }
 }
 
+static void clear_screen(void) {
+    fb_rect_t all = { 0, 0, screen.width, screen.height, 0, 0 };
+    memset(line, 0, sizeof line);
+    nos_fb_blit(&all, line);
+}
+
 void DG_Init(void) {
     if (nos_fb_info(&screen) != 0) {
         printf("doom: no framebuffer (VGA text mode)\n");
@@ -78,9 +86,9 @@ void DG_Init(void) {
            && (zoom + 1) * DOOMGENERIC_RESY <= screen.height
            && (zoom + 1) * DOOMGENERIC_RESX <= FB_BLIT_MAX_W)
         zoom++;
-    fb_rect_t all = { 0, 0, screen.width, screen.height, 0, 0 };
-    memset(line, 0, sizeof line);
-    nos_fb_blit(&all, line);
+    /* doomgeneric calls DG_Init before it reads the WAD, so a loading
+       screen stays up until the first frame (DG_DrawFrame clears it). */
+    if (!loading_up) clear_screen();
     nos_clock(NOS_CLOCK_MONOTONIC, &start_ns);
     input_event_t old;
     nos_input_event(&old, INPUT_EV_FLUSH);
@@ -88,6 +96,10 @@ void DG_Init(void) {
 
 void DG_DrawFrame(void) {
     const uint32_t *src = DG_ScreenBuffer;
+    if (loading_up) {
+        loading_up = 0;
+        clear_screen();
+    }
     unsigned w = DOOMGENERIC_RESX * zoom;
     int x = ((int)screen.width - (int)w) / 2;
     int y = ((int)screen.height - (int)(DOOMGENERIC_RESY * zoom)) / 2;
@@ -133,7 +145,93 @@ void DG_SetWindowTitle(const char *title) {
     (void)title;
 }
 
+/* The loading screen (1.0.0-rc.1, docs/doom.md). DOOM draws nothing until
+   the whole WAD is read, which takes a while on a slow disk, so this shows
+   the name and the keys meanwhile. It is drawn only when a game file is
+   there (the engine's own names, or -iwad), so a missing WAD still shows
+   the engine's message on the console. The first frame clears it. The
+   engine has no hook for progress, so the screen holds still. */
+#define LOAD_BG    0x00101010u
+#define LOAD_TITLE 0x00c00000u
+#define LOAD_TEXT  0x00c0c0c0u
+#define LOAD_KEY   0x00ffd040u
+
+static const char *const load_keys[][2] = {
+    { "arrows",       "move and turn" },
+    { "Ctrl",         "fire" },
+    { "space",        "open, use" },
+    { "Shift",        "run" },
+    { "Alt + arrows", "strafe" },
+    { "Esc",          "menu" },
+    { "F2, F3",       "save, load" },
+    { "F10, then Y",  "quit" },
+};
+
+/* Draws s from x (its left edge, or centred when x < 0) with each font
+   pixel scale x scale, one screen row per blit. */
+static void load_text(int x, int y, const char *s, int scale, uint32_t fg) {
+    int w = (int)strlen(s) * (FONT_W + 1) * scale;
+    if (x < 0) x = ((int)screen.width - w) / 2;
+    if (w <= 0 || x < 0 || x + w > (int)screen.width || w > FB_BLIT_MAX_W) return;
+    for (int py = 0; py < FONT_H * scale; py++) {
+        uint32_t *out = line;
+        for (const char *c = s; *c; c++) {
+            uint8_t bits = font_glyph((unsigned char)*c)[py / scale];
+            for (int col = 0; col <= FONT_W; col++) {
+                uint32_t px = (col < FONT_W && (bits & (0x10 >> col))) ? fg : LOAD_BG;
+                for (int k = 0; k < scale; k++) *out++ = px;
+            }
+        }
+        fb_rect_t r = { x, y + py, (unsigned)w, 1, 0, 0 };
+        nos_fb_blit(&r, line);
+    }
+}
+
+static int has_game_file(int argc, char **argv) {
+    static const char *const names[] = {
+        "doom2.wad", "plutonia.wad", "tnt.wad", "doom.wad", "doom1.wad",
+        "chex.wad", "hacx.wad", "freedm.wad", "freedoom2.wad", "freedoom1.wad",
+    };
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], "-iwad") == 0) return 1;
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++) {
+        FILE *f = fopen(names[i], "rb");
+        if (f) { fclose(f); return 1; }
+    }
+    return 0;
+}
+
+static void loading_screen(void) {
+    if (nos_fb_info(&screen) != 0 || nos_fb_take(1) != 0) return;
+    int small = screen.height >= 960 ? 3 : 2;
+    int big = small * 4;
+    int lh = (FONT_H + 3) * small;               /* one line of the table */
+    int rows = (int)(sizeof load_keys / sizeof load_keys[0]);
+    int total = FONT_H * big + 2 * lh + lh + 2 * lh + rows * lh;
+    int y = ((int)screen.height - total) / 2;
+    if (y < 0) y = 0;
+
+    for (unsigned i = 0; i < screen.width && i < FB_BLIT_MAX_W; i++) line[i] = LOAD_BG;
+    fb_rect_t all = { 0, 0, screen.width, screen.height, 0, 0 };
+    nos_fb_blit(&all, line);
+
+    loading_up = 1;
+    load_text(-1, y, "DOOM", big, LOAD_TITLE);
+    y += FONT_H * big + 2 * lh;
+    load_text(-1, y, "Loading the game file...", small, LOAD_TEXT);
+    y += 3 * lh;
+    /* Two columns: the key, then what it does, as in docs/doom.md. */
+    int cw = (FONT_W + 1) * small;
+    int left = ((int)screen.width - 30 * cw) / 2;
+    if (left < 0) left = 0;
+    for (int i = 0; i < rows; i++, y += lh) {
+        load_text(left, y, load_keys[i][0], small, LOAD_KEY);
+        load_text(left + 15 * cw, y, load_keys[i][1], small, LOAD_TEXT);
+    }
+}
+
 void _start(int argc, char **argv) {
+    if (has_game_file(argc, argv)) loading_screen();
     doomgeneric_Create(argc, argv);
     for (;;) doomgeneric_Tick();
 }

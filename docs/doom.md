@@ -1,6 +1,6 @@
 # DOOM
 
-`run doom` starts the DOOM engine (Phase 34). No game data ships with BooleOS: put a WAD on the disk as `doom1.wad` (the shareware one), `doom.wad` or `doom2.wad`, in the directory you start the game from. Since 0.35 the disk takes long names, but the game still looks only for those three names, so copy `freedoom1.wad` to the disk as `doom1.wad`.
+`run doom` starts the DOOM engine (Phase 34). No game data ships with BooleOS: put a WAD on the disk as `doom1.wad` (the shareware one), `doom.wad` or `doom2.wad`, in the directory you start the game from. Since 0.35 the disk takes long names, but the game still looks only for those three names, so copy `freedoom1.wad` to the disk as `doom1.wad`, or `freedoom2.wad` (Freedoom Phase 2, a Doom II game) as `doom2.wad`. Both Freedoom phases are tested, as a free check of Doom and Doom II.
 
     make -C tools inject FILE=/path/to/doom1.wad NAME=doom1.wad
 
@@ -30,6 +30,10 @@ The engine is [doomgeneric](../user/doom/README.md), unchanged except for two se
 
 It builds for x86-64 too (`portable_build`), with no assembly and nothing x86 in it.
 
+## Loading screen
+
+Since 1.0.0-rc.1, while the WAD is read the game shows its name, "Loading the game file..." and the Keys table above, instead of a black screen. It is drawn only when a game file is there (one of the engine's names in the current directory, or `-iwad`), so a missing WAD still shows the engine's message on the console, and the game's first frame replaces it. It holds still: the engine has no hook to report how far the reading got.
+
 ## What is missing
 
 - No sound and no music (there is no audio driver).
@@ -39,4 +43,4 @@ It builds for x86-64 too (`portable_build`), with no assembly and nothing x86 in
 
 ## Tests
 
-The `doom` case boots, runs the game without a WAD and checks that the shell comes back. With `DOOM_WAD=/path/to/file.wad make test CASE=doom` it also waits for the title screen, starts a game, turns and quits.
+The `doom` case boots, runs the game without a WAD and checks that the shell comes back. With `DOOM_WAD=/path/to/file.wad make test CASE=doom` it also checks the loading screen, waits for the title screen, starts a game, turns and quits. `DOOM_WAD` takes several files separated by `:`, each on a disk of its own; a Doom II WAD (one with a `MAP01` level) goes on the disk as `doom2.wad` and starts without the episode menu. Run it with both Freedoom phases before a release: `DOOM_WAD=freedoom1.wad:freedoom2.wad`.

@@ -6,7 +6,9 @@ No game data is in the repository, so without a WAD this checks what it can:
 and the shell comes back with the console.
 
 With DOOM_WAD=/path/to/a.wad in the environment (the shareware doom1.wad or a
-Freedoom WAD) the file is put on the disk, and the game must reach its title
+Freedoom WAD; several WADs separated by ":", like Freedoom's Phase 1 and
+Phase 2) each file is put on a disk of its own, and the game must show its
+loading screen, reach its title
 screen, start a new game from the menu, react to the arrow keys and leave
 from the menu, with no fault."""
 
@@ -50,28 +52,94 @@ def wait_picture(vm, name, ready, timeout, what):
         time.sleep(1)
 
 
+def has_colour(picture, rgb):
+    """True when some pixel of a PPM screenshot is exactly rgb (3 bytes)."""
+    header_end = 0
+    for _ in range(3):                       # P6, size, depth
+        header_end = picture.index(b"\n", header_end) + 1
+    data = picture[header_end:]
+    i = data.find(rgb)
+    while i != -1:
+        if i % 3 == 0:
+            return True
+        i = data.find(rgb, i + 1)
+    return False
+
+
+def status_corner(picture):
+    """The ammo and health part of DOOM's status bar in a PPM screenshot.
+    The engine draws 320x200 doubled into its 640x400 buffer
+    (DOOMGENERIC_RESX/RESY), which dg_booleos.c zooms and centres; the bar
+    is the bottom 32 of the 200 rows, ammo and health its left 104 columns."""
+    header_end = 0
+    for _ in range(3):
+        header_end = picture.index(b"\n", header_end) + 1
+    w, h = (int(v) for v in picture.split(b"\n")[1].split())
+    zoom = max(1, min(w // 640, h // 400, 4096 // 640))
+    scale = 2 * zoom
+    x0 = (w - 640 * zoom) // 2
+    y0 = (h - 400 * zoom) // 2 + 168 * scale
+    rows = []
+    for y in range(y0, y0 + 32 * scale):
+        start = header_end + (y * w + x0) * 3
+        rows.append(picture[start:start + 104 * scale * 3])
+    return b"".join(rows)
+
+
+LOAD_BG = b"\x10\x10\x10"      # dg_booleos.c LOAD_BG and LOAD_TITLE
+LOAD_TITLE = b"\xc0\x00\x00"
+
+
+def is_doom2(wad):
+    """True for a Doom II style WAD (its levels are MAP01..., not E1M1...)."""
+    with open(wad, "rb") as f:
+        head = f.read(12)
+        if head[:4] not in (b"IWAD", b"PWAD"):
+            raise TestFailure("%s is not a WAD file" % wad)
+        count = int.from_bytes(head[4:8], "little")
+        f.seek(int.from_bytes(head[8:12], "little"))
+        table = f.read(16 * count)
+    return any(table[i + 8:i + 16].rstrip(b"\0") == b"MAP01"
+               for i in range(0, len(table), 16))
+
+
 def play(ctx, wad):
     disk = "fat32" if os.path.getsize(wad) > 16 << 20 else "fat16"
-    with booted_vm(ctx, subdir="play", disk=disk, disk_files=[(wad, "DOOM1.WAD")]) as vm:
+    doom2 = is_doom2(wad)
+    # The engine knows the game from the file's name: doom2.wad is Doom II.
+    name = "DOOM2.WAD" if doom2 else "DOOM1.WAD"
+    subdir = "play-" + os.path.splitext(os.path.basename(wad))[0].lower()
+    with booted_vm(ctx, subdir=subdir, disk=disk, disk_files=[(wad, name)]) as vm:
         start = time.monotonic()
         vm.type_line("run doom")
+        # While the WAD is read, the loading screen (the name and the keys)
+        # is up instead of a black screen.
+        wait_picture(vm, "loading",
+                     lambda p: has_colour(p, LOAD_BG) and has_colour(p, LOAD_TITLE),
+                     15, "no loading screen while the WAD was read")
+        ctx.note("the loading screen showed while the WAD was read")
         vm.wait_serial(r"I_InitGraphics: Auto-scaling", 180)
         ctx.note("the WAD loaded in %.1f s (from run doom to the game's screen)"
                  % (time.monotonic() - start))
         time.sleep(2)
         title = shot(vm, "title")
-        for key in ("esc", "ret", "ret", "ret"):   # menu, New Game, episode, skill
+        # menu, New Game, (episode,) skill: Doom II has no episode menu
+        for key in ("esc", "ret", "ret") if doom2 else ("esc", "ret", "ret", "ret"):
             vm.press(key)
             time.sleep(1)
 
-        # The level has loaded when the picture is no longer the title and
-        # holds still (the menu's skull blinks).
-        last = [title]
+        # The level has loaded when the left of the status bar (ammo and
+        # health) is up and holds still. The rest of the picture may never
+        # hold still: the face looks around and some levels have blinking
+        # lights; on the title and its menu that corner is the title art.
+        title_corner = status_corner(title)
+        last = [title_corner]
 
         def still(picture):
-            same = picture == last[0]
-            last[0] = picture
-            return same and picture != title
+            corner = status_corner(picture)
+            same = corner == last[0]
+            last[0] = corner
+            return same and corner != title_corner
 
         level = wait_picture(vm, "level", still, 180, "no level appeared after starting a new game")
         for _ in range(10):
@@ -90,6 +158,7 @@ def play(ctx, wad):
 
 def run(ctx):
     no_wad(ctx)
-    wad = os.environ.get("DOOM_WAD")
-    if wad:
+    # DOOM_WAD may name several WADs, separated like PATH (for Freedoom,
+    # Phase 1 and Phase 2: one Doom and one Doom II game).
+    for wad in filter(None, os.environ.get("DOOM_WAD", "").split(os.pathsep)):
         play(ctx, wad)

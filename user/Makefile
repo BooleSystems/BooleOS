@@ -77,12 +77,13 @@ $(BUILD)/doom/%.o: doom/engine/%.c lib/booleos.h
 	@mkdir -p $(BUILD)/doom
 	$(CC) $(filter-out -std=c99 -Wall -Wextra,$(CFLAGS)) -std=gnu99 -w -Ilib -c -o $@ $<
 
-$(BUILD)/doom/dg_booleos.o: doom/dg_booleos.c lib/booleos.h
+$(BUILD)/doom/dg_booleos.o: doom/dg_booleos.c lib/booleos.h ../kernel/drivers/font.h
 	@mkdir -p $(BUILD)/doom
 	$(CC) $(CFLAGS) -Ilib -Idoom/engine -c -o $@ $<
 
-$(BUILD)/doom.bapp: $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
-	$(CC) $(CFLAGS) -T link.ld -o $@ $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
+# The loading screen draws its text with the console font (font_data.o, as Raster does).
+$(BUILD)/doom.bapp: $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o $(BUILD)/font_data.o link.ld $(LIBNOS) $(LIBSTDIO) $(LIBC)
+	$(CC) $(CFLAGS) -T link.ld -o $@ $(DOOM_OBJS) $(BUILD)/doom/dg_booleos.o $(BUILD)/font_data.o $(LIBC) $(LIBNOS) $(LIBSTDIO) $(LDLIBS)
 
 $(LIBMSG): lib/messages.c lib/messages.h
 	@mkdir -p $(BUILD)/lib
