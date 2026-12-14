@@ -49,6 +49,7 @@ static const char *const g_msgs[] = {
     [MSG_BOOT_SCANNING_BUS] = "Scanning bus... ",
     [MSG_TAG_RAMFS] = "[RAMFS]",
     [MSG_BOOT_MOUNTING_IMAGE] = "Mounting image...\n",
+    [MSG_BOOT_RAMFS_UNREACHABLE] = "the ramfs module lies outside the memory the kernel can map\n",
     [MSG_TAG_EXEC] = "[EXEC] ",
     [MSG_BOOT_LOADING_SHELL] = "Loading shell...\n",
     [MSG_BOOT_GUIDEBUG_ONCE] = "[BOOT] GUI debug (asked for in Safe Mode)\n",
