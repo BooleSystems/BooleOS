@@ -98,7 +98,7 @@ The edit-run loop is: change the `.c` file, `make inject PROG=...`, start QEMU, 
 
 - **Close QEMU before injecting**: do not modify the disk image while QEMU has it open.
 - The disk keeps the file until you delete `build/disk.img` (`make clean` in `tools/` does), so you inject once per change, not once per run.
-- The kernel only understands **8.3 file names** (up to 8 characters, a dot, up to 3): `hello.elf` is fine, `my_long_program.elf` is not. Names are case-insensitive.
+- File names can be long since 0.35 (up to 255 characters, docs/filesystem.md "Long names"): `my_long_program.elf` is fine. Names are case-insensitive and keep the case they were made with. Before 0.35 only 8.3 names worked (8 characters, a dot, 3).
 - A program on the disk can be run from any directory with a path (`run docs/hello.elf`), relative to your current directory, like any file. Programs that ship inside the ISO (`shell`, `cat`, `edit`, ...) are looked up first and cannot be replaced by a file with the same name on the disk.
 - `run` starts the program and returns to the prompt immediately; the program's output appears on the same screen.
 - Programs launched with `run` get no arguments. (A program can start another one with an argument using `nos_exec(name, arg)` and read it with `nos_getarg()`.)
@@ -185,7 +185,7 @@ plus the flags `-` (left-justify), `0` (zero-pad), `+` and space (sign), a field
 From 0.34 a program can be written against the usual headers: `<stdio.h>`, `<stdlib.h>`, `<string.h>`, `<strings.h>`, `<ctype.h>`, `<errno.h>`, `<math.h>` (`fabs` only), `<assert.h>` and `<sys/stat.h>` (`mkdir`). They live in `user/lib/include/`, the code in `user/lib/nos*.c` (MIT), built into `libnosc.a`; the SDK Makefile links it, and a program carries only the parts it uses. It has what porting the DOOM engine needs, not all of C.
 
 - **Memory.** `malloc` divides the program's one block of `SYS_MEM_RESERVE`, taken at the first call: 16 MB, or half of it again and again on a small machine. `nos_heap_size()` changes the size before that. A program that uses `malloc` must not call `nos_mem_reserve()` itself.
-- **Files.** `FILE` sits on the file system calls, with a 4 KB buffer per open file and at most 8 open. File names are what the FAT driver takes (8.3). Data still in the buffer is written by `fflush`, `fclose` and `exit`; `nos_exit()` and returning without them lose it.
+- **Files.** `FILE` sits on the file system calls, with a 4 KB buffer per open file and at most 8 open. File names are what the FAT driver takes (long names since 0.35). Data still in the buffer is written by `fflush`, `fclose` and `exit`; `nos_exit()` and returning without them lose it.
 - **`rename`** copies the file and removes the old one, because there is no system call for it. A power loss in the middle can leave both, or only a partial new one.
 - **`sscanf`** takes `%d %i %u %x %o %c %s` and a width, nothing else.
 - **`system`** always returns -1.

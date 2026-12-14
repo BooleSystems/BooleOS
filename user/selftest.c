@@ -70,7 +70,7 @@ static void st_fail_disk(const char *name, const char *reason) {
 }
 
 /* True if the caller's current directory is exactly `want`
-   ("/" or e.g. "/ST_D1/ST_D2" — 8.3 uppercase, see SYS_GETCWD). */
+   ("/" or e.g. "/st_d1/st_d2": names as they were made, see SYS_GETCWD). */
 static int st_cwd_is(const char *want) {
     char b[64];
     int n = nos_getcwd(b, sizeof(b));
@@ -909,7 +909,7 @@ void _start(int argc, char **argv, char **envp) {
         }
     }
 
-    /* 18. mkdir/cd three levels deep (Phase 17-D): /ST_D1/ST_D2/ST_D3.
+    /* 18. mkdir/cd three levels deep (Phase 17-D): /st_d1/st_d2/st_d3.
        Checks pwd after every step, a file created and read at the
        deepest level, that a multi-component path from the root resolves
        to it, and that "cd .." walks back up to "/" one level at a time.
@@ -923,7 +923,7 @@ void _start(int argc, char **argv, char **envp) {
         int depth = 0;   /* successful cd's below the root, for cleanup */
 
         static const char *dirs[3]  = { "st_d1", "st_d2", "st_d3" };
-        static const char *paths[4] = { "/", "/ST_D1", "/ST_D1/ST_D2", "/ST_D1/ST_D2/ST_D3" };
+        static const char *paths[4] = { "/", "/st_d1", "/st_d1/st_d2", "/st_d1/st_d2/st_d3" };
 
         if (!st_cwd_is("/")) why = "cwd is not the root before the test starts";
 
@@ -1930,12 +1930,12 @@ void _start(int argc, char **argv, char **envp) {
         }
         /* Phase 35-A: nothing is cut short or silently accepted. */
         if (!why) {
-            char longn[71];
-            for (int i = 0; i < 70; i++) longn[i] = 'a';
-            longn[70] = 0;
-            if (nos_open(longn) != -NOS_ENAMETOOLONG)            why = "open() of a 70 byte name did not return -ENAMETOOLONG";
-            else if (nos_unlink(longn) != -NOS_ENAMETOOLONG)     why = "unlink() of a 70 byte name did not return -ENAMETOOLONG";
-            else if (nos_exec("cat", longn) != -NOS_E2BIG)       why = "exec() with a 70 byte argument did not return -E2BIG";
+            static char longn[301];   /* past the 255-byte path limit (0.35) */
+            for (int i = 0; i < 300; i++) longn[i] = 'a';
+            longn[300] = 0;
+            if (nos_open(longn) != -NOS_ENAMETOOLONG)            why = "open() of a 300 byte name did not return -ENAMETOOLONG";
+            else if (nos_unlink(longn) != -NOS_ENAMETOOLONG)     why = "unlink() of a 300 byte name did not return -ENAMETOOLONG";
+            else if (nos_exec("cat", longn) != -NOS_E2BIG)       why = "exec() with a 300 byte argument did not return -E2BIG";
             else if (nos_exec("cat", (const char *)0x1000) != -NOS_EFAULT)
                 why = "exec() with a bad argument pointer did not return -EFAULT";
             else if (nos_syscall(SYS_GOTOXY, 80, 0, 0) != -NOS_EINVAL) why = "gotoxy off the screen did not return -EINVAL";
@@ -2110,8 +2110,8 @@ void _start(int argc, char **argv, char **envp) {
                         de.size = sizeof de;
                         r = nos_dir_read("", i, &de);
                         if (r != 1) break;
-                        if (!strcmp(de.name, "ST_A5.TXT") && de.type == NOS_FILE_REGULAR && de.bytes == 1234) seen_f = 1;
-                        if (!strcmp(de.name, "ST_A5D") && de.type == NOS_FILE_DIR) seen_d = 1;
+                        if (!strcmp(de.name, "st_a5.txt") && de.type == NOS_FILE_REGULAR && de.bytes == 1234) seen_f = 1;
+                        if (!strcmp(de.name, "st_a5d") && de.type == NOS_FILE_DIR) seen_d = 1;
                     }
                     if (r < 0) why = "dir_read of the current directory failed";
                     else if (!seen_f || !seen_d) why = "dir_read did not list the new file and directory";

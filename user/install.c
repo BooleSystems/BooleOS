@@ -118,7 +118,7 @@ static void put32(uint8_t *p, uint32_t v) {
 }
 
 void _start(void) {
-    char arg[64];
+    char arg[256];   /* a path of up to 255 bytes (0.35) */
     int force = 0;
     int n = nos_getarg(arg, sizeof arg);
     if (n > 0 && arg[0]) {

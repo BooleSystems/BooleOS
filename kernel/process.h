@@ -9,7 +9,7 @@
 #define PROCESS_MAX 16
 #define PROCESS_EXIT_LOG 64   /* how the last 64 processes ended, for SYS_WAIT_STATUS */
 #define PROCESS_NAME_MAX 24
-#define PROCESS_ARG_MAX  64   /* the exec() argument string, SYS_GETARG (Phase 31) */
+#define PROCESS_ARG_MAX  256  /* the exec() argument string and its 0, SYS_GETARG (Phase 31; 64 before 0.35) */
 #define PROCESS_STACK_SIZE 4096
 
 typedef enum {

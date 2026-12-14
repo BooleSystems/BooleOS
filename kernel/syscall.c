@@ -535,7 +535,7 @@ static uint32_t sys_ps(void) {
 
 /* the argument of the exec() in progress (e.g. filename for the editor);
    every new process keeps its own copy in process_t.exec_arg (Phase 31) */
-static char exec_arg[64];
+static char exec_arg[PROCESS_ARG_MAX];
 
 const char *syscall_exec_arg(void) { return exec_arg; }
 
@@ -547,7 +547,9 @@ void syscall_set_boot_arg(const char *s) {
     exec_arg[n] = '\0';
 }
 
-#define USER_STR_MAX 64
+/* Paths and program names from a program: up to 255 bytes and the NUL
+   (64 before 0.35, when the disk took only 8.3 names). */
+#define USER_STR_MAX (FAT16_PATH_MAX + 1)
 
 /* copies a string from the user's virtual address into a kernel buf.
    Returns 0, -NOS_EFAULT, or -NOS_ENAMETOOLONG when it does not fit: a name
@@ -907,10 +909,13 @@ static uint32_t sys_readdir(const char *user_path) {
     /* FAT16 */
     if (fat16_available()) {
         console_puts(msg(MSG_SYS_FAT16));
-        char name[13];
+        /* From the heap: a long name takes 256 bytes, on top of kpath on
+           the 4 KB kernel stack. */
+        char *name = kmalloc(FAT16_NAME_MAX + 1);
+        if (!name) return NOS_ERR(NOS_ENOMEM);
         uint32_t size;
         uint8_t is_dir;
-        for (uint32_t idx = 0; fat16_readdir(list_cluster, idx, name, &size, &is_dir); idx++) {
+        for (uint32_t idx = 0; fat16_readdir(list_cluster, idx, name, FAT16_NAME_MAX + 1, &size, &is_dir); idx++) {
             console_puts("  ");
             puts_padded(name, 20);
             if (is_dir) {
@@ -921,6 +926,7 @@ static uint32_t sys_readdir(const char *user_path) {
             }
             any = 1;
         }
+        kfree(name);
     }
 
     if (!any) console_puts(msg(MSG_SYS_NO_FILES));
@@ -1010,7 +1016,7 @@ static uint32_t sys_chdir(const char *user_path) {
    by walking up through ".." (a process only stores its cwd's cluster,
    never a path string). Returns the path length (excluding the NUL) or -1
    if buf is too small, the path can't be reconstructed, or on I/O error. */
-#define GETCWD_MAX 128
+#define GETCWD_MAX (FAT16_PATH_MAX + 1)
 
 static uint32_t sys_getcwd(char *user_buf, uint32_t len) {
     if (!user_buf || len == 0) return NOS_ERR(NOS_EINVAL);
@@ -1179,7 +1185,7 @@ static uint32_t sys_stat(uint32_t upath, uint32_t ust) {
     } else {
         if (!fat16_available()) return NOS_ERR(NOS_ENOENT);
         uint32_t cluster = 0, size = 0, dir = 0;
-        int r = fat16_find(cur->cwd_cluster, kpath, &cluster, &size, 0);
+        int r = fat16_find(cur->cwd_cluster, kpath, &cluster, &size, 0, 0);
         if (r < 0) return NOS_ERR(NOS_EIO);
         if (r == 1) {
             st.type = NOS_FILE_REGULAR; st.bytes = size;
@@ -1192,6 +1198,46 @@ static uint32_t sys_stat(uint32_t upath, uint32_t ust) {
     }
     if (copy_to_user(cur, ust, &st, sizeof st) != 0) return NOS_ERR(NOS_EFAULT);
     return 0;
+}
+
+/* Fills head and name (NOS_NAME_MAX + 1 bytes) with entry number index of
+   directory dir for SYS_DIR_READ: the boot image's files first in "/".
+   1, or 0 past the last entry. */
+static uint32_t dir_read_fill(uint32_t dir, uint32_t index, nos_stat_t *head, char *name) {
+    uint32_t len = 0;
+    uint32_t n_boot = (dir == 0 && ramfs_base) ? ramfs_count() : 0;
+    if (index < n_boot) {
+        const ramfs_entry_t *e = ramfs_entry(index);
+        if (!e) return 0;
+        head->type = NOS_FILE_REGULAR; head->flags = NOS_FILE_BOOT; head->bytes = e->size;
+        for (; len < sizeof e->name && len < NOS_NAME_MAX && e->name[len]; len++) name[len] = e->name[len];
+        name[len] = 0;
+        return 1;
+    }
+    if (!fat16_available()) return 0;
+    uint32_t size;
+    uint8_t is_dir;
+    if (!fat16_readdir(dir, index - n_boot, name, NOS_NAME_MAX + 1, &size, &is_dir)) return 0;
+    head->type  = is_dir ? NOS_FILE_DIR : NOS_FILE_REGULAR;
+    head->bytes = is_dir ? 0 : size;
+    return 1;
+}
+
+/* Writes head, then name (len bytes and the NUL) padded with zeros to the
+   whole name field, into the program's nos_dirent_t at uent. */
+static uint32_t dir_read_copy(process_t *cur, uaddr_t uent, const nos_stat_t *head,
+                              const char *name, uint32_t len) {
+    static const char zeros[32];
+    uaddr_t uname = uent + (uint32_t)offsetof(nos_dirent_t, name);
+    if (copy_to_user(cur, uent, head, sizeof *head) != 0) return NOS_ERR(NOS_EFAULT);
+    if (copy_to_user(cur, uname, name, len + 1) != 0) return NOS_ERR(NOS_EFAULT);
+    for (uint32_t done = len + 1; done < NOS_NAME_MAX + 1; ) {
+        uint32_t n = NOS_NAME_MAX + 1 - done;
+        if (n > sizeof zeros) n = sizeof zeros;
+        if (copy_to_user(cur, uname + done, zeros, n) != 0) return NOS_ERR(NOS_EFAULT);
+        done += n;
+    }
+    return 1;
 }
 
 /* dir_read(path, index, ent) (0.35, ABI review A5): entry number index of
@@ -1220,41 +1266,19 @@ static uint32_t sys_dir_read(uint32_t upath, uint32_t index, uint32_t uent) {
         }
     }
 
-    /* The entry is built as its 24-byte head and a short name, and the name
-       field is written padded with zeros: a whole nos_dirent_t (280 bytes)
-       would sit on the 4 KB kernel stack under the FAT calls. */
+    /* The entry is built as its 24-byte head and the name, which comes
+       from the heap: a whole nos_dirent_t (280 bytes) would sit on the 4 KB
+       kernel stack under the FAT calls. */
     nos_stat_t head = { sizeof(nos_dirent_t), 0, 0, 0, 0 };
-    char name[33];
+    char *name = kmalloc(NOS_NAME_MAX + 1);
+    if (!name) return NOS_ERR(NOS_ENOMEM);
+    uint32_t r = dir_read_fill(dir, index, &head, name);
+    if (r != 1) { kfree(name); return r; }
     uint32_t len = 0;
-    uint32_t n_boot = (dir == 0 && ramfs_base) ? ramfs_count() : 0;
-    if (index < n_boot) {
-        const ramfs_entry_t *e = ramfs_entry(index);
-        if (!e) return 0;
-        head.type = NOS_FILE_REGULAR; head.flags = NOS_FILE_BOOT; head.bytes = e->size;
-        for (; len < sizeof e->name && len < sizeof name - 1 && e->name[len]; len++) name[len] = e->name[len];
-    } else {
-        if (!fat16_available()) return 0;
-        char n83[13];
-        uint32_t size;
-        uint8_t is_dir;
-        if (!fat16_readdir(dir, index - n_boot, n83, &size, &is_dir)) return 0;
-        head.type = is_dir ? NOS_FILE_DIR : NOS_FILE_REGULAR;
-        head.bytes = is_dir ? 0 : size;
-        for (; len < 12 && n83[len]; len++) name[len] = n83[len];
-    }
-    name[len] = 0;
-
-    static const char zeros[32];
-    uaddr_t uname = uent + (uint32_t)offsetof(nos_dirent_t, name);
-    if (copy_to_user(cur, uent, &head, sizeof head) != 0) return NOS_ERR(NOS_EFAULT);
-    if (copy_to_user(cur, uname, name, len + 1) != 0) return NOS_ERR(NOS_EFAULT);
-    for (uint32_t done = len + 1; done < NOS_NAME_MAX + 1; ) {
-        uint32_t n = NOS_NAME_MAX + 1 - done;
-        if (n > sizeof zeros) n = sizeof zeros;
-        if (copy_to_user(cur, uname + done, zeros, n) != 0) return NOS_ERR(NOS_EFAULT);
-        done += n;
-    }
-    return 1;
+    while (name[len]) len++;
+    r = dir_read_copy(cur, uent, &head, name, len);
+    kfree(name);
+    return r;
 }
 
 /* sysinfo(info) (0.35, ABI review A7): what meminfo() gives, in bytes and

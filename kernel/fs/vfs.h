@@ -26,10 +26,12 @@ typedef struct {
                                       the process's cwd has changed to in
                                       the meantime (see vfs_write). Unused
                                       for ramfs. */
-    char          name[32];   /* FAT16: the file's own name (last path
-                                  component only, no "/") — needed for
-                                  FAT16 writes; ramfs: the full (flat)
-                                  name, ramfs has no subdirectories. */
+    char          name[32];   /* FAT16: the entry's 8.3 name ("NOTES.TXT",
+                                  or the alias "FREEDO~1.WAD" of a long
+                                  name), which names it in parent_cluster
+                                  for FAT16 writes whatever name it was
+                                  opened by; ramfs: the full (flat) name,
+                                  ramfs has no subdirectories. */
 } vfs_fd_t;
 
 /* Opens a file by path. Tries ramfs first (always a flat namespace — it

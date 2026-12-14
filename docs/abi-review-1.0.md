@@ -114,6 +114,10 @@ sees, so they land before the ABI is frozen.
    entry), the shell's `run`, Balun's loader, the tests, CI, the documentation
    and the site's "Try It" where it names files. Still to decide: whether the
    kernel also accepts the `.elf` names.
+   The owner chose (14 Dec) to give the disk long names first, so a name like
+   `notes-viewer.bapp` is possible. **Done in 0.35:** VFAT long names on FAT16
+   and FAT32 (docs/filesystem.md, "Long names"); paths and the `exec`
+   argument go up to 255 bytes. The rename itself is next.
 3. **The ABI gets its own version number,** separate from the system's. ABI 1
    is the one frozen at 1.0. The major number changes only on a break (2);
    compatible additions, such as a new system call or note key, are 1.1, 1.2.

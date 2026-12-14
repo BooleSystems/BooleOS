@@ -13,17 +13,6 @@ static void vfs_store_name(vfs_fd_t *fd, const char *name) {
     fd->name[i] = '\0';
 }
 
-/* Stores only the LAST "/"-separated component of path into fd->name —
-   see the vfs_fd_t.name comment in vfs.h for why (vfs_write must re-find
-   the entry without depending on the process's cwd at write time). */
-static void vfs_store_final_component(vfs_fd_t *fd, const char *path) {
-    const char *last = path;
-    for (const char *p = path; *p; p++) {
-        if (*p == '/') last = p + 1;
-    }
-    vfs_store_name(fd, last);
-}
-
 int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     if (!name || !fd) return -NOS_EINVAL;
 
@@ -43,7 +32,8 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     /* then try FAT16 */
     if (fat16_available()) {
         uint32_t cluster = 0, size = 0, parent = 0;
-        int found = fat16_find(cwd_cluster, name, &cluster, &size, &parent);
+        char short_name[FAT16_SHORT_MAX];
+        int found = fat16_find(cwd_cluster, name, &cluster, &size, &parent, short_name);
         if (found == 1) {
             fd->used    = 1;
             fd->backend = VFS_FAT16;
@@ -51,7 +41,7 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
             fd->size    = size;
             fd->pos     = 0;
             fd->parent_cluster = parent;
-            vfs_store_final_component(fd, name);
+            vfs_store_name(fd, short_name);
             return 0;
         }
         if (found < 0) return -NOS_EIO;
@@ -69,11 +59,12 @@ int vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     if (!fat16_available()) return -NOS_ENODEV;
 
     uint32_t parent = 0;
-    int r = fat16_create(cwd_cluster, name, &parent);
+    char short_name[FAT16_SHORT_MAX];
+    int r = fat16_create(cwd_cluster, name, &parent, short_name);
     if (r < 0) return r;
 
     uint32_t cluster = 0, size = 0;
-    if (fat16_find(cwd_cluster, name, &cluster, &size, 0) != 1) return -NOS_EIO;
+    if (fat16_find(parent, short_name, &cluster, &size, 0, 0) != 1) return -NOS_EIO;
 
     fd->used    = 1;
     fd->backend = VFS_FAT16;
@@ -81,7 +72,7 @@ int vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     fd->size    = size;
     fd->pos     = 0;
     fd->parent_cluster = parent;
-    vfs_store_final_component(fd, name);
+    vfs_store_name(fd, short_name);
     return 0;
 }
 
@@ -144,7 +135,7 @@ int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
        this fd's first cluster and size, or a later stream read or write on
        the same fd would follow freed clusters (found in Phase 31). */
     uint32_t cluster = 0, size = 0;
-    if (fat16_find(fd->parent_cluster, fd->name, &cluster, &size, 0) == 1) {
+    if (fat16_find(fd->parent_cluster, fd->name, &cluster, &size, 0, 0) == 1) {
         fd->first = cluster;
         fd->size  = size;
         if (fd->pos > size) fd->pos = size;

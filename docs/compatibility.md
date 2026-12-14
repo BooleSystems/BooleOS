@@ -437,7 +437,7 @@ almost nobody used it and it was still code to secure. So:
 ### Apps with more than one architecture
 
 Decided and built in 0.29. An app that ships for more than one architecture is
-a directory named `NAME.APP` (8.3, like every name on the FAT16 disk) that
+a directory named `NAME.APP` (an 8.3 name until 0.35; the disk takes long names since) that
 holds one ELF per architecture and a manifest:
 
 ```

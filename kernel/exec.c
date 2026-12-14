@@ -31,8 +31,9 @@
 static void exec_fail(msg_id_t id, const char *name);
 
 /* At most this many argv entries, the program name included (Phase 31). The
-   argument string is at most 63 characters, so 32 words is all it can hold. */
-#define EXEC_ARGV_MAX 33
+   argument string is at most 255 characters (63 before 0.35), so 128 words is
+   all it can hold. */
+#define EXEC_ARGV_MAX 129
 
 /* Lays out argc, argv and an empty environment at the top of a new program's
    stack (docs/compatibility.md R11, docs/sdk.md "Starting a program"), as if
@@ -47,8 +48,8 @@ static uint32_t exec_build_start_stack(uint8_t *top_page, uint32_t va_top,
                                        const char *name, const char *arg) {
     uint32_t va_page = va_top - PAGE_SIZE;
     uint32_t nlen = 0, alen = 0;
-    while (name[nlen] && nlen < 63) nlen++;
-    while (arg && arg[alen] && alen < 63) alen++;
+    while (name[nlen] && nlen < FAT16_PATH_MAX) nlen++;
+    while (arg && arg[alen] && alen < PROCESS_ARG_MAX - 1) alen++;
 
     uint32_t str_va = (va_top - (nlen + 1) - (alen + 1)) & ~3u;
     uint8_t *str = top_page + (str_va - va_page);
@@ -86,9 +87,9 @@ static uint32_t exec_build_start_stack(uint8_t *top_page, uint32_t va_top,
 }
 
 /* App directories (docs/compatibility.md, "Apps with more than one
-   architecture"). The path is NAME.APP/ARCH_APP_ELF; 64 bytes is far more
-   than any 8.3 path a program name can hold today. */
-#define EXEC_APP_PATH_MAX 64
+   architecture"). The path is NAME.APP/ARCH_APP_ELF, a path like any other,
+   so at most FAT16_PATH_MAX bytes and the 0. */
+#define EXEC_APP_PATH_MAX (FAT16_PATH_MAX + 1)
 
 static char exec_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 
@@ -238,10 +239,18 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
        system loads the one named ARCH_APP_ELF inside it. The manifest next to
        it is for people and installers: the kernel reads no text format, and
        the ELF's own ABI note decides whether it may run (exec_abi_gate). */
-    char app_path[EXEC_APP_PATH_MAX];
+    /* 256 bytes: from the heap, not the 4 KB kernel stack */
+    char *app_path = 0;
     const char *open_name = name;
     if (exec_is_app(name)) {
+        app_path = kmalloc(EXEC_APP_PATH_MAX);
+        if (!app_path) {
+            *err = -NOS_ENOMEM;
+            exec_fail(MSG_EXEC_NOT_FOUND, name);
+            return 0;
+        }
         if (!exec_app_path(name, app_path)) {
+            kfree(app_path);
             *err = -NOS_EINVAL;
             exec_fail(MSG_EXEC_NOT_FOUND, name);
             return 0;
@@ -250,7 +259,9 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
     }
     vfs_fd_t file;
     int r_open = vfs_open(cwd_cluster, open_name, &file);
-    if (r_open < 0 && open_name != name) {
+    int was_app = open_name != name;
+    if (app_path) kfree(app_path);   /* vfs_open keeps only the 8.3 name */
+    if (r_open < 0 && was_app) {
         /* The app exists only for other architectures, or not at all. */
         *err = (r_open == -NOS_ENOENT && exec_app_dir_exists(cwd_cluster, name))
                    ? -NOS_ENOEXEC : r_open;

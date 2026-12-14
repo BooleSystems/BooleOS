@@ -4,8 +4,8 @@
 // only, part of the syscall interface.
 //
 // SYS_READDIR only prints a listing; these two give a program the same facts
-// as data. The name field holds 255 bytes although the disk driver keeps
-// 8.3 names today, so long names will not need a new structure.
+// as data. The name field holds 255 bytes, so the long names the disk driver
+// keeps since 0.35 fit whole.
 
 #ifndef BOOLEOS_FILE_INFO_H
 #define BOOLEOS_FILE_INFO_H

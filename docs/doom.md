@@ -1,6 +1,6 @@
 # DOOM
 
-`run doom` starts the DOOM engine (Phase 34). No game data ships with BooleOS: put a WAD on the disk as `doom1.wad` (the shareware one), `doom.wad` or `doom2.wad`, in the directory you start the game from. BooleOS reads 8.3 names only (8 characters, a dot, 3), so a longer name has to be changed: copy `freedoom1.wad` to the disk as `doom1.wad`.
+`run doom` starts the DOOM engine (Phase 34). No game data ships with BooleOS: put a WAD on the disk as `doom1.wad` (the shareware one), `doom.wad` or `doom2.wad`, in the directory you start the game from. Since 0.35 the disk takes long names, but the game still looks only for those three names, so copy `freedoom1.wad` to the disk as `doom1.wad`.
 
     make -C tools inject FILE=/path/to/doom1.wad NAME=doom1.wad
 

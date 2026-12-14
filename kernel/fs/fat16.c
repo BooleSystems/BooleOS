@@ -143,7 +143,7 @@ static void de_set_first(fat16_dirent_t *e, uint32_t cluster) {
 
 static uint8_t sector_buf[512];   /* working buffer (static): raw file data */
 static uint8_t dir_buf[512];      /* working buffer (static): directory sectors —
-                                      reused (never nested) by dir_lookup, dir_insert,
+                                      reused (never nested) by dir_find, dir_insert,
                                       fat16_readdir, fat16_mkdir and fat16_write_file.
                                       Kept as a module-level static rather than a
                                       per-function local: several of these functions
@@ -504,148 +504,512 @@ static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba)
     return 1;
 }
 
-/* Searches directory dir_cluster for an entry whose name matches
-   name83 (files AND directories both match — the caller decides based
-   on out_entry->attr). This is the ONLY place in the file that builds
-   the combined 11-byte name to compare (name[8] and ext[3] are separate
-   struct fields — indexing past name[7] to compare the extension inline
-   is undefined behavior and was the root cause of a Phase 10 bug; see
-   docs/filesystem.md). Returns 1=found (fills *out_entry / *out_lba /
-   *out_index, whichever are non-NULL), 0=not found (end of directory),
-   -1=I/O error. */
-static int dir_lookup(uint32_t dir_cluster, const uint8_t name83[11],
-                       fat16_dirent_t *out_entry, uint32_t *out_lba, uint32_t *out_index) {
-    dir_iter_t it;
-    dir_iter_init(&it, dir_cluster);
-    uint32_t lba;
-    int r;
+/* ── long names (VFAT) ──────────────────────────────────────────────
+   Since 0.35 a name that is not a plain 8.3 name is kept whole: one to
+   twenty long-name entries (attribute 0x0F, 13 characters each) right
+   before an ordinary entry whose 8.3 name is a generated alias
+   ("FREEDO~1.WAD"), the layout Windows and Linux write and read
+   (docs/filesystem.md, "Long names"). A lookup matches the long name or
+   the alias, without regard to case. Characters outside ASCII read as '?'
+   and cannot be written. */
 
-    while ((r = dir_iter_next_sector(&it, dir_buf, &lba)) == 1) {
-        fat16_dirent_t *entries = (fat16_dirent_t *)dir_buf;
-        uint32_t per_sector = 512 / sizeof(fat16_dirent_t);
+#define ATTR_LFN          0x0F
+#define LFN_MAX_ENTRIES   20     /* 20 x 13 = 260 characters, past FAT_NAME_MAX */
+#define FAT_NAME_MAX      FAT16_NAME_MAX
+#define NTRES_BASE_LOWER  0x08   /* reserved[0]: the 8.3 base is in lower case */
+#define NTRES_EXT_LOWER   0x10   /* reserved[0]: the extension is in lower case */
 
-        for (uint32_t i = 0; i < per_sector; i++) {
-            fat16_dirent_t *e = &entries[i];
-            if (e->name[0] == DIRENT_EMPTY)   return 0;  /* end of dir */
-            if (e->name[0] == DIRENT_DELETED)  continue;
-            if (e->attr & ATTR_VOLUME_ID)      continue;
+/* Where the 13 UCS-2 characters sit in a long-name entry. */
+static const uint8_t lfn_off[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
 
-            uint8_t e_name83[11];
-            for (int j = 0; j < 8; j++) e_name83[j]     = e->name[j];
-            for (int j = 0; j < 3; j++) e_name83[8 + j] = e->ext[j];
+static int is_lfn(const fat16_dirent_t *e) { return (e->attr & 0x3F) == ATTR_LFN; }
 
-            int match = 1;
-            for (int j = 0; j < 11; j++) {
-                if (e_name83[j] != name83[j]) { match = 0; break; }
-            }
-            if (match) {
-                if (out_entry) *out_entry = *e;
-                if (out_lba)   *out_lba   = lba;
-                if (out_index) *out_index = i;
-                return 1;
-            }
-        }
+static char ascii_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+
+static int name_eq_ci(const char *a, const char *b) {
+    while (*a && *b) {
+        if (ascii_lower(*a) != ascii_lower(*b)) return 0;
+        a++; b++;
     }
-    return r;  /* 0 (end of dir) or -1 (I/O error) */
+    return *a == *b;
 }
 
-/* Finds a free (or deleted) slot in dir_cluster and writes *entry into
-   it, extending the subdirectory's cluster chain (freshly zeroed) if
-   it's completely full — the root directory can't grow, so it still
-   fails with -1 when full, matching the original fat16_create's
-   behavior. This is the ONLY place that inserts a new dirent, shared by
-   fat16_create and fat16_mkdir. */
-static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *entry) {
-    dir_iter_t it;
-    dir_iter_init(&it, dir_cluster);
-    uint32_t lba;
-    int r;
-    const uint8_t *entry_bytes = (const uint8_t *)entry;
+static void entry_name83(const fat16_dirent_t *e, uint8_t n[11]) {
+    for (int j = 0; j < 8; j++) n[j]     = e->name[j];
+    for (int j = 0; j < 3; j++) n[8 + j] = e->ext[j];
+}
 
-    while ((r = dir_iter_next_sector(&it, dir_buf, &lba)) == 1) {
-        fat16_dirent_t *entries = (fat16_dirent_t *)dir_buf;
-        uint32_t per_sector = 512 / sizeof(fat16_dirent_t);
+static int is_dot_name(const char *name) {
+    return name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'));
+}
 
-        for (uint32_t i = 0; i < per_sector; i++) {
-            fat16_dirent_t *e = &entries[i];
-            if (e->name[0] == DIRENT_EMPTY || e->name[0] == DIRENT_DELETED) {
-                /* byte-for-byte copy instead of a whole-struct assignment
-                   through the type-punned dir_buf pointer — GCC's
-                   strict-aliasing analysis at -O2 flags that form as
-                   undefined behavior (the object's effective type is
-                   uint8_t[512]) even though field-by-field access
-                   through the same cast (used elsewhere in this file,
-                   matching the original pre-Phase-17 code) doesn't
-                   trigger it. */
-                uint8_t *dst = (uint8_t *)e;
-                for (uint32_t b = 0; b < sizeof(fat16_dirent_t); b++) dst[b] = entry_bytes[b];
-                if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
-                return 0;
-            }
+/* A character an 8.3 name may hold (letters in either case). */
+static int short_char_ok(char c) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) return 1;
+    for (const char *x = "$%'-_@~`!(){}^#&"; *x; x++) if (c == *x) return 1;
+    return 0;
+}
+
+/* 1 if name is a plain 8.3 name (1 to 8 allowed characters, then
+   optionally a dot and 1 to 3 more; "." and ".." too), with out set to its
+   on-disk form: upper case, padded with spaces. 0 for anything else, which
+   only a long name can hold. Unlike to_8_3() it never cuts a name short. */
+static int short_form(const char *name, uint8_t out[11]) {
+    for (int i = 0; i < 11; i++) out[i] = ' ';
+    if (is_dot_name(name)) {
+        out[0] = '.';
+        if (name[1] == '.') out[1] = '.';
+        return 1;
+    }
+    int i = 0, k = 0;
+    while (name[i] && name[i] != '.') {
+        if (k == 8 || !short_char_ok(name[i])) return 0;
+        out[k++] = fat16_toupper((uint8_t)name[i++]);
+    }
+    if (k == 0) return 0;
+    if (name[i] == '.') {
+        i++;
+        k = 8;
+        if (!name[i]) return 0;               /* "name." */
+        while (name[i]) {
+            if (k == 11 || !short_char_ok(name[i])) return 0;
+            out[k++] = fat16_toupper((uint8_t)name[i++]);
         }
     }
-    if (r < 0) return -NOS_EIO;           /* I/O error mid-scan */
-    if (dir_cluster == 0 && g_fat_type == 16)
-        return -NOS_ENOSPC;  /* FAT16 root directory full, can't grow (FAT32's can) */
+    return 1;
+}
 
-    /* subdirectory is full: allocate + zero a new cluster, link it at
-       the end of the chain, and write the entry as its first slot. The
-       scan above already consumed dir_buf's old content, so reusing it
-       here (first for the zero-fill, then for the new entry's sector)
-       is safe. */
-    uint32_t new_cluster = fat16_alloc_cluster();
-    if (new_cluster == 0) return -NOS_ENOSPC;  /* disk full */
+/* The reserved[0] case bits that keep a plain 8.3 name's case, as Windows
+   and Linux set them: a part all in lower case gets its bit. -1 when a part
+   mixes cases ("ReadMe.txt"), which takes a long name to keep. */
+static int short_case(const char *name) {
+    int bu = 0, bl = 0, eu = 0, el = 0, ext = 0;
+    for (; *name; name++) {
+        char c = *name;
+        if (c == '.') { ext = 1; continue; }
+        if (c >= 'A' && c <= 'Z') { if (ext) eu = 1; else bu = 1; }
+        if (c >= 'a' && c <= 'z') { if (ext) el = 1; else bl = 1; }
+    }
+    if ((bu && bl) || (eu && el)) return -1;
+    return (bl ? NTRES_BASE_LOWER : 0) | (el ? NTRES_EXT_LOWER : 0);
+}
 
-    for (int i = 0; i < 512; i++) dir_buf[i] = 0;
-    uint32_t new_lba = fat16_cluster_to_lba(new_cluster);
-    for (uint32_t s = 0; s < g_sectors_per_cluster; s++) {
-        if (block_write_sector(new_lba + s, dir_buf) < 0) return -NOS_EIO;
+/* 1 if name can be the name of a new file or directory: 1 to 255 printable
+   ASCII characters, none of \ / : * ? " < > |, not ending in a dot or a
+   space (Windows drops those, so the name would not come back the same),
+   and not "." or "..". */
+static int long_name_ok(const char *name) {
+    uint32_t n = 0;
+    for (; name[n]; n++) {
+        unsigned char c = (unsigned char)name[n];
+        if (n >= FAT_NAME_MAX || c < 0x20 || c >= 0x7F) return 0;
+        for (const char *bad = "\\/:*?\"<>|"; *bad; bad++) if (c == (unsigned char)*bad) return 0;
+    }
+    return n > 0 && name[n - 1] != '.' && name[n - 1] != ' ';
+}
+
+/* The checksum a long-name entry carries of its short entry's 8.3 name. */
+static uint8_t short_sum(const uint8_t n83[11]) {
+    uint8_t s = 0;
+    for (int i = 0; i < 11; i++) s = (uint8_t)(((s & 1) << 7) + (s >> 1) + n83[i]);
+    return s;
+}
+
+/* "NAME.EXT" from an entry's 8.3 name, with the case its reserved[0] bits
+   ask for (at most 12 characters + '\0'). */
+static void dirent_display_name(const fat16_dirent_t *e, char out[13]) {
+    uint8_t nt = e->reserved[0];
+    int p = 0;
+    for (int j = 0; j < 8 && e->name[j] != ' '; j++)
+        out[p++] = (nt & NTRES_BASE_LOWER) ? ascii_lower((char)e->name[j]) : (char)e->name[j];
+    int has_ext = 0;
+    for (int j = 0; j < 3; j++) if (e->ext[j] != ' ') { has_ext = 1; break; }
+    if (has_ext) {
+        out[p++] = '.';
+        for (int j = 0; j < 3 && e->ext[j] != ' '; j++)
+            out[p++] = (nt & NTRES_EXT_LOWER) ? ascii_lower((char)e->ext[j]) : (char)e->ext[j];
+    }
+    out[p] = '\0';
+}
+
+/* The long-name entries seen so far while walking a directory: they come
+   last piece first, each numbered, and belong to the short entry right
+   after them only if none is missing and their checksum matches it. */
+typedef struct {
+    uint8_t  next;     /* number the next entry must carry; 0: nothing pending */
+    uint8_t  count;    /* entries the name has */
+    uint8_t  sum;
+    uint8_t  n;        /* entries gathered */
+    uint32_t lba[LFN_MAX_ENTRIES];
+    uint8_t  idx[LFN_MAX_ENTRIES];
+    char     name[LFN_MAX_ENTRIES * 13 + 1];
+} lfn_acc_t;
+
+/* Static, not on the 4 KB kernel stack: every user runs under the file
+   system lock and no two directory walks are live at once. */
+static lfn_acc_t g_lfn;
+
+static void lfn_reset(lfn_acc_t *l) { l->next = 0; l->n = 0; l->count = 0; }
+
+static void lfn_feed(lfn_acc_t *l, const fat16_dirent_t *e, uint32_t lba, uint32_t idx) {
+    const uint8_t *b = (const uint8_t *)e;
+    uint8_t seq = b[0] & 0x1F;
+    if (b[0] & 0x40) {
+        if (seq == 0 || seq > LFN_MAX_ENTRIES) { lfn_reset(l); return; }
+        l->count = seq;
+        l->sum   = b[13];
+        l->n     = 0;
+        for (uint32_t i = 0; i <= (uint32_t)seq * 13; i++) l->name[i] = 0;
+    } else if (l->next == 0 || seq != l->next || b[13] != l->sum) {
+        lfn_reset(l);
+        return;
+    }
+    for (int k = 0; k < 13; k++) {
+        uint16_t c = (uint16_t)(b[lfn_off[k]] | (b[lfn_off[k] + 1] << 8));
+        if (c == 0 || c == 0xFFFF) continue;    /* the end, and the padding after it */
+        l->name[(seq - 1) * 13 + k] = c < 0x80 ? (char)c : '?';
+    }
+    l->lba[l->n] = lba;
+    l->idx[l->n] = (uint8_t)idx;
+    l->n++;
+    l->next = (uint8_t)(seq - 1);
+}
+
+/* The long name of short entry e, or 0 if the entries before it do not
+   make one for it. */
+static const char *lfn_take(const lfn_acc_t *l, const fat16_dirent_t *e) {
+    if (l->n == 0 || l->next != 0 || l->n != l->count) return 0;
+    uint8_t n83[11];
+    entry_name83(e, n83);
+    if (short_sum(n83) != l->sum) return 0;
+    uint32_t len = 0;
+    while (l->name[len]) len++;
+    if (len == 0 || len > FAT_NAME_MAX) return 0;
+    return l->name;
+}
+
+/* Copies an entry's name, the long one when it has one, into out. */
+static void entry_display(const fat16_dirent_t *e, const char *lname, char *out, uint32_t size) {
+    char s[13];
+    const char *src = lname;
+    if (!src) { dirent_display_name(e, s); src = s; }
+    uint32_t i = 0;
+    while (src[i] && i + 1 < size) { out[i] = src[i]; i++; }
+    out[i] = '\0';
+}
+
+/* Walks a directory one 32-byte slot at a time on top of dir_iter_t, so a
+   long name that runs over a sector or cluster boundary reads as one. The
+   slot lives in dir_buf; lba and i - 1 say where it is. */
+typedef struct {
+    dir_iter_t it;
+    uint32_t   lba;
+    uint32_t   i;
+} slot_iter_t;
+
+#define SLOTS_PER_SECTOR (512 / sizeof(fat16_dirent_t))
+
+static void slot_init(slot_iter_t *s, uint32_t dir_cluster) {
+    dir_iter_init(&s->it, dir_cluster);
+    s->lba = 0;
+    s->i   = SLOTS_PER_SECTOR;
+}
+
+/* 1 with *e set, 0 past the directory's last sector, -1 on I/O error. */
+static int slot_next(slot_iter_t *s, fat16_dirent_t **e) {
+    if (s->i >= SLOTS_PER_SECTOR) {
+        int r = dir_iter_next_sector(&s->it, dir_buf, &s->lba);
+        if (r != 1) return r;
+        s->i = 0;
+    }
+    *e = (fat16_dirent_t *)dir_buf + s->i;
+    s->i++;
+    return 1;
+}
+
+/* What dir_find() found: the short entry, where it is, its 8.3 name (the
+   alias, for a long name) and where its long-name entries are. */
+typedef struct {
+    fat16_dirent_t e;
+    uint32_t lba;
+    uint32_t idx;
+    uint8_t  n83[11];
+    uint8_t  nlfn;
+    uint32_t lfn_lba[LFN_MAX_ENTRIES];
+    uint8_t  lfn_idx[LFN_MAX_ENTRIES];
+} found_t;
+
+/* Searches directory dir_cluster for name: its long name or its 8.3 name,
+   either case (files AND directories both match — the caller decides from
+   f->e.attr). Returns 1 found (f filled, if not NULL, and dir_buf still
+   holding the short entry's sector), 0 not found, -1 on I/O error. The
+   8.3 bytes are built with entry_name83(), never by indexing past name[7]
+   (name[8] and ext[3] are separate fields; doing so was the root cause of
+   a Phase 10 bug, docs/filesystem.md). */
+static int dir_find(uint32_t dir_cluster, const char *name, found_t *f) {
+    uint8_t want[11];
+    int has_short = short_form(name, want);
+    slot_iter_t s;
+    slot_init(&s, dir_cluster);
+    fat16_dirent_t *e;
+    int r;
+
+    lfn_reset(&g_lfn);
+    while ((r = slot_next(&s, &e)) == 1) {
+        if (e->name[0] == DIRENT_EMPTY)   return 0;   /* end of directory */
+        if (e->name[0] == DIRENT_DELETED) { lfn_reset(&g_lfn); continue; }
+        if (is_lfn(e))                    { lfn_feed(&g_lfn, e, s.lba, s.i - 1); continue; }
+        if (e->attr & ATTR_VOLUME_ID)     { lfn_reset(&g_lfn); continue; }
+
+        const char *ln = lfn_take(&g_lfn, e);
+        uint8_t n83[11];
+        entry_name83(e, n83);
+        int match = ln && name_eq_ci(ln, name);
+        if (!match && has_short) {
+            match = 1;
+            for (int j = 0; j < 11; j++) if (n83[j] != want[j]) { match = 0; break; }
+        }
+        if (match) {
+            if (f) {
+                f->e   = *e;
+                f->lba = s.lba;
+                f->idx = s.i - 1;
+                for (int j = 0; j < 11; j++) f->n83[j] = n83[j];
+                f->nlfn = ln ? g_lfn.n : 0;
+                for (uint32_t k = 0; k < f->nlfn; k++) {
+                    f->lfn_lba[k] = g_lfn.lba[k];
+                    f->lfn_idx[k] = g_lfn.idx[k];
+                }
+            }
+            return 1;
+        }
+        lfn_reset(&g_lfn);
+    }
+    return r;  /* 0 (no more sectors) or -1 (I/O error) */
+}
+
+/* The 8.3 alias for long name `name` in directory dir, Windows' way: the
+   name's characters before its last dot in upper case (spaces and dots
+   left out, anything 8.3 cannot hold as '_'), cut to make room for "~N",
+   then the first three of the extension. N is the lowest number not
+   taken by an alias or a name. Returns 0, -NOS_EEXIST if none is free,
+   -NOS_EIO. */
+static int make_alias(uint32_t dir, const char *name, uint8_t out[11]) {
+    const char *dot = 0;
+    for (const char *p = name + 1; *p; p++) if (*p == '.') dot = p;
+
+    char base[8];
+    int nb = 0;
+    for (const char *p = name; *p && p != dot && nb < 8; p++) {
+        if (*p == '.' || *p == ' ') continue;
+        base[nb++] = short_char_ok(*p) ? (char)fat16_toupper((uint8_t)*p) : '_';
+    }
+    if (nb == 0) base[nb++] = '_';
+
+    char ext[3];
+    int ne = 0;
+    if (dot) {
+        for (const char *p = dot + 1; *p && ne < 3; p++) {
+            if (*p == ' ') continue;
+            ext[ne++] = short_char_ok(*p) ? (char)fat16_toupper((uint8_t)*p) : '_';
+        }
     }
 
-    for (uint32_t b = 0; b < sizeof(fat16_dirent_t); b++) dir_buf[b] = entry_bytes[b];
-    if (block_write_sector(new_lba, dir_buf) < 0) return -NOS_EIO;
+    char text[13];
+    for (uint32_t n = 1; n < 1000000; n++) {
+        char digits[7];
+        int nd = 0;
+        for (uint32_t v = n; v; v /= 10) digits[nd++] = (char)('0' + v % 10);
+        int keep = nb < 8 - (nd + 1) ? nb : 8 - (nd + 1);
+        int t = 0;
+        for (int i = 0; i < keep; i++) text[t++] = base[i];
+        text[t++] = '~';
+        while (nd) text[t++] = digits[--nd];
+        if (ne) {
+            text[t++] = '.';
+            for (int i = 0; i < ne; i++) text[t++] = ext[i];
+        }
+        text[t] = '\0';
+        int r = dir_find(dir, text, 0);
+        if (r < 0) return -NOS_EIO;
+        if (r == 0) { short_form(text, out); return 0; }
+    }
+    return -NOS_EEXIST;
+}
 
-    uint32_t last_cluster = it.cluster;   /* last cluster visited above */
-    fat_set(last_cluster, new_cluster);
-    fat_set(new_cluster, g_eoc);
-    return fat16_flush_fat() < 0 ? -NOS_EIO : 0;
+/* Makes the short entry for a new file or directory called name in dir:
+   the name itself when it is a plain 8.3 name with one case per part (the
+   case kept in reserved[0]), an alias with *need_lfn set otherwise.
+   -NOS_EINVAL for a name a FAT disk cannot hold. */
+static int new_short_entry(uint32_t dir, const char *name, uint8_t attr,
+                           fat16_dirent_t *e, int *need_lfn) {
+    if (!long_name_ok(name)) return -NOS_EINVAL;
+    uint8_t n83[11];
+    int ntres = -1;
+    if (short_form(name, n83)) ntres = short_case(name);
+    if (ntres >= 0) {
+        *need_lfn = 0;
+    } else {
+        int r = make_alias(dir, name, n83);
+        if (r < 0) return r;
+        *need_lfn = 1;
+        ntres = 0;
+    }
+    uint8_t *b = (uint8_t *)e;
+    for (uint32_t i = 0; i < sizeof(fat16_dirent_t); i++) b[i] = 0;
+    for (int j = 0; j < 8; j++) e->name[j] = n83[j];
+    for (int j = 0; j < 3; j++) e->ext[j]  = n83[8 + j];
+    e->attr = attr;
+    e->reserved[0] = (uint8_t)ntres;
+    return 0;
+}
+
+/* The entries dir_insert() writes for one new name: its long-name entries,
+   last piece first, then the short entry. Static for the kernel stack's
+   sake, like dir_buf. */
+static fat16_dirent_t g_new[LFN_MAX_ENTRIES + 1];
+
+static uint32_t build_entries(const char *name, int need_lfn, const fat16_dirent_t *short_e) {
+    uint32_t count = 0;
+    if (need_lfn) {
+        uint32_t len = 0;
+        while (name[len]) len++;
+        uint32_t n = (len + 12) / 13;
+        uint8_t n83[11];
+        entry_name83(short_e, n83);
+        uint8_t sum = short_sum(n83);
+        for (uint32_t k = 0; k < n; k++) {
+            uint32_t seq = n - k;
+            uint8_t *b = (uint8_t *)&g_new[k];
+            for (int i = 0; i < 32; i++) b[i] = 0;
+            b[0]  = (uint8_t)(seq | (k == 0 ? 0x40 : 0));
+            b[11] = ATTR_LFN;
+            b[13] = sum;
+            for (int j = 0; j < 13; j++) {
+                uint32_t pos = (seq - 1) * 13 + (uint32_t)j;
+                uint16_t c = pos < len ? (uint8_t)name[pos] : (pos == len ? 0 : 0xFFFF);
+                b[lfn_off[j]]     = (uint8_t)c;
+                b[lfn_off[j] + 1] = (uint8_t)(c >> 8);
+            }
+        }
+        count = n;
+    }
+    const uint8_t *src = (const uint8_t *)short_e;
+    uint8_t *dst = (uint8_t *)&g_new[count];
+    for (uint32_t b = 0; b < sizeof(fat16_dirent_t); b++) dst[b] = src[b];
+    return count + 1;
+}
+
+/* Writes count entries (a name's long-name entries and its short entry)
+   into count free slots in a row of dir_cluster, growing a subdirectory
+   (or FAT32's root) by a zeroed cluster when no such run is free — the
+   FAT16 root cannot grow and gives -NOS_ENOSPC. The run may cross sector
+   and cluster boundaries. This is the ONLY place that inserts entries,
+   shared by fat16_create and fat16_mkdir. Entries are copied byte by byte,
+   not by struct assignment through the type-punned dir_buf pointer, which
+   GCC's strict-aliasing analysis flags at -O2. */
+static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *ents, uint32_t count) {
+    static uint32_t run_lba[LFN_MAX_ENTRIES + 1];
+    static uint8_t  run_idx[LFN_MAX_ENTRIES + 1];
+
+    for (int tries = 0; tries < 4; tries++) {
+        slot_iter_t s;
+        slot_init(&s, dir_cluster);
+        fat16_dirent_t *e;
+        uint32_t run = 0;
+        int r;
+        while ((r = slot_next(&s, &e)) == 1) {
+            if (e->name[0] == DIRENT_EMPTY || e->name[0] == DIRENT_DELETED) {
+                run_lba[run] = s.lba;
+                run_idx[run] = (uint8_t)(s.i - 1);
+                if (++run == count) break;
+            } else {
+                run = 0;
+            }
+        }
+        if (r < 0) return -NOS_EIO;
+        if (r == 1) {
+            uint32_t k = 0;
+            while (k < count) {
+                uint32_t lba = run_lba[k];
+                if (block_read_sector(lba, dir_buf) < 0) return -NOS_EIO;
+                while (k < count && run_lba[k] == lba) {
+                    const uint8_t *src = (const uint8_t *)&ents[k];
+                    uint8_t *dst = dir_buf + (uint32_t)run_idx[k] * sizeof(fat16_dirent_t);
+                    for (uint32_t b = 0; b < sizeof(fat16_dirent_t); b++) dst[b] = src[b];
+                    k++;
+                }
+                if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
+            }
+            return 0;
+        }
+
+        if (dir_cluster == 0 && g_fat_type == 16)
+            return -NOS_ENOSPC;   /* FAT16 root directory full, can't grow (FAT32's can) */
+
+        /* No free run long enough: allocate + zero a new cluster, link it at
+           the end of the chain and look again (the run can start in the old
+           last cluster's free tail). */
+        uint32_t new_cluster = fat16_alloc_cluster();
+        if (new_cluster == 0) return -NOS_ENOSPC;   /* disk full */
+        for (int i = 0; i < 512; i++) dir_buf[i] = 0;
+        uint32_t new_lba = fat16_cluster_to_lba(new_cluster);
+        for (uint32_t sct = 0; sct < g_sectors_per_cluster; sct++) {
+            if (block_write_sector(new_lba + sct, dir_buf) < 0) {
+                fat16_free_chain(new_cluster);
+                return -NOS_EIO;
+            }
+        }
+        fat_set(s.it.cluster, new_cluster);   /* the last cluster the walk reached */
+        fat_set(new_cluster, g_eoc);
+        if (fat16_flush_fat() < 0) return -NOS_EIO;
+    }
+    return -NOS_ENOSPC;
 }
 
 /* ── path resolution ──────────────────────────────────────────────── */
 
 /* Splits the next '/'-separated component off path into comp (raw text,
    up to comp_size-1 bytes, NUL-terminated). Returns a pointer to what
-   follows this component — an empty string if it was the last one.
+   follows this component — an empty string if it was the last one — or 0
+   if the component does not fit comp.
    Assumes path is non-empty with no leading '/' (callers strip that). */
 static const char *path_next_component(const char *path, char *comp, uint32_t comp_size) {
     uint32_t i = 0;
-    while (*path && *path != '/' && i < comp_size - 1) comp[i++] = *path++;
+    while (*path && *path != '/') {
+        if (i == comp_size - 1) return 0;
+        comp[i++] = *path++;
+    }
     comp[i] = '\0';
     while (*path == '/') path++;
     return path;
 }
 
-/* Walks path component by component via dir_lookup(), stopping right
-   before the LAST component. cwd_cluster is the base for a relative
-   path (one that doesn't start with '/'); an absolute path always
-   starts from the root regardless of cwd_cluster. On success (1),
-   *out_parent_cluster is the cluster of the directory that directly
-   contains the final component (0 = root) and out_final_name83 is its
-   8.3-encoded name — the final component itself is deliberately NOT
-   looked up here, since callers need it for different things
-   (fat16_find looks it up as a file, fat16_create/fat16_mkdir insert
-   it, fat16_resolve_dir requires it to already be a directory).
+/* The component resolve_path() hands back: static, since a long name has
+   room for 255 bytes, too much for the kernel stack. Valid until the next
+   resolve_path(). */
+static char g_comp[FAT_NAME_MAX + 1];
+
+/* Walks path component by component via dir_find(), stopping right
+   before the LAST component. cwd_cluster is the base for a relative path
+   (one that doesn't start with '/'); an absolute path always starts from
+   the root regardless of cwd_cluster. On success (1), *out_parent_cluster
+   is the cluster of the directory that directly contains the final
+   component (0 = root) and *out_name points at that component's text —
+   the final component itself is deliberately NOT looked up here, since
+   callers need it for different things (fat16_find looks it up as a file,
+   fat16_create/fat16_mkdir insert it, fat16_resolve_dir requires it to
+   already be a directory).
    Returns 0 if an intermediate component doesn't exist, isn't a
-   directory, or the path has no final component at all (e.g. "", "/"),
-   -1 on I/O error. */
+   directory, a component is longer than 255 bytes, or the path has no
+   final component at all (e.g. "", "/"), -1 on I/O error. */
 static int resolve_path(uint32_t cwd_cluster, const char *path,
-                         uint32_t *out_parent_cluster, uint8_t out_final_name83[11]) {
-    /* Defensive zero-init: every return-0/-1 path below leaves these
-       untouched, and callers must never read them on failure — but a
-       future bug in a caller that forgets to check the return value
-       should see 0/all-spaces instead of raw stack garbage. */
+                        uint32_t *out_parent_cluster, const char **out_name) {
+    /* Defensive init: callers must never read these on failure, but one
+       that forgets to check sees root/"" instead of stack garbage. */
     if (out_parent_cluster) *out_parent_cluster = 0;
-    if (out_final_name83)   for (int j = 0; j < 11; j++) out_final_name83[j] = ' ';
+    g_comp[0] = '\0';
+    if (out_name) *out_name = g_comp;
 
     if (!path) return 0;
 
@@ -654,36 +1018,22 @@ static int resolve_path(uint32_t cwd_cluster, const char *path,
     while (*path == '/') path++;
     if (!*path) return 0;   /* "", "/", "///" — no final component */
 
-    /* PATH_COMPONENT_MAX, not FAT's 8.3 on-disk limit (8+1+3=12): this
-       holds a RAW path component before to_8_3() converts it, and a
-       raw component can be longer than 12 characters (e.g.
-       "selftest_sub.txt" — 16 chars, with a 12-char base name). Sizing
-       this at 13 caused path_next_component() to truncate a long
-       component at its length cap instead of at the next '/' — with
-       no way to tell those two cases apart afterward, resolve_path()
-       then misread the truncated remainder ("_sub.txt"'s tail) as an
-       extra path component and looked it up as an intermediate
-       directory that doesn't exist, failing the whole resolve. Sized
-       to match kernel/syscall.c's USER_STR_MAX (64) — a component can
-       never be longer than the whole path copied from userland. */
-    char comp[64];
-    path = path_next_component(path, comp, sizeof(comp));
+    path = path_next_component(path, g_comp, sizeof(g_comp));
+    if (!path) return 0;
 
     while (*path) {
-        /* comp is an intermediate component: must exist and be a directory */
-        uint8_t name83[11];
-        to_8_3(comp, name83);
-        fat16_dirent_t e;
-        int r = dir_lookup(dir, name83, &e, 0, 0);
+        /* g_comp is an intermediate component: must exist and be a directory */
+        found_t f;
+        int r = dir_find(dir, g_comp, &f);
         if (r != 1) return r;
-        if (!(e.attr & ATTR_DIRECTORY)) return 0;
-        dir = de_first(&e);
+        if (!(f.e.attr & ATTR_DIRECTORY)) return 0;
+        dir = de_first(&f.e);
 
-        path = path_next_component(path, comp, sizeof(comp));
+        path = path_next_component(path, g_comp, sizeof(g_comp));
+        if (!path) return 0;
     }
 
     if (out_parent_cluster) *out_parent_cluster = dir;
-    if (out_final_name83)   to_8_3(comp, out_final_name83);
     return 1;
 }
 
@@ -695,131 +1045,112 @@ static int fat16_resolve_dir_l(uint32_t cwd_cluster, const char *path, uint32_t 
     }
 
     uint32_t parent = 0;
-    uint8_t name83[11] = {0};
-    int r = resolve_path(cwd_cluster, path, &parent, name83);
+    const char *name;
+    int r = resolve_path(cwd_cluster, path, &parent, &name);
     if (r != 1) return r;
 
-    fat16_dirent_t e;
-    r = dir_lookup(parent, name83, &e, 0, 0);
+    found_t f;
+    r = dir_find(parent, name, &f);
     if (r != 1) return r;
-    if (!(e.attr & ATTR_DIRECTORY)) return -2;
+    if (!(f.e.attr & ATTR_DIRECTORY)) return -2;
 
-    if (out_cluster) *out_cluster = de_first(&e);
+    if (out_cluster) *out_cluster = de_first(&f.e);
     return 1;
 }
 
 /* ── lookup / listing ─────────────────────────────────────────────── */
 
 static int fat16_find_l(uint32_t dir_cluster, const char *path,
-               uint32_t *first_cluster, uint32_t *size, uint32_t *out_parent_cluster) {
+               uint32_t *first_cluster, uint32_t *size, uint32_t *out_parent_cluster,
+               char *out_short) {
     if (!g_ready || !path) return 0;
 
     uint32_t parent = 0;
-    uint8_t name83[11] = {0};
-    int r = resolve_path(dir_cluster, path, &parent, name83);
+    const char *name;
+    int r = resolve_path(dir_cluster, path, &parent, &name);
     if (r != 1) return r;
 
-    fat16_dirent_t e;
-    r = dir_lookup(parent, name83, &e, 0, 0);
+    found_t f;
+    r = dir_find(parent, name, &f);
     if (r != 1) return r;
-    if (e.attr & (ATTR_VOLUME_ID | ATTR_DIRECTORY)) return 0;  /* not a plain file */
+    if (f.e.attr & (ATTR_VOLUME_ID | ATTR_DIRECTORY)) return 0;  /* not a plain file */
 
-    if (first_cluster)      *first_cluster      = de_first(&e);
-    if (size)               *size               = e.size;
+    if (first_cluster)      *first_cluster      = de_first(&f.e);
+    if (size)               *size               = f.e.size;
     if (out_parent_cluster) *out_parent_cluster = parent;
+    if (out_short)          dirent_display_name(&f.e, out_short);
     return 1;
 }
 
-/* Converts a dirent's 8.3 name back to "name.ext" (at most 12 chars +
-   '\0'). The single place that does this: fat16_readdir_l() and
-   fat16_get_path_l() both use it. */
-static void dirent_display_name(const fat16_dirent_t *e, char out[13]) {
-    int p = 0;
-    for (int j = 0; j < 8 && e->name[j] != ' '; j++)
-        out[p++] = (char)e->name[j];
-    int has_ext = 0;
-    for (int j = 0; j < 3; j++) if (e->ext[j] != ' ') { has_ext = 1; break; }
-    if (has_ext) {
-        out[p++] = '.';
-        for (int j = 0; j < 3 && e->ext[j] != ' '; j++)
-            out[p++] = (char)e->ext[j];
-    }
-    out[p] = '\0';
-}
-
-static int fat16_readdir_l(uint32_t dir_cluster, uint32_t idx, char name[13],
+static int fat16_readdir_l(uint32_t dir_cluster, uint32_t idx, char *name, uint32_t name_size,
                    uint32_t *size, uint8_t *is_dir) {
-    if (!g_ready) return 0;
+    if (!g_ready || !name || name_size == 0) return 0;
 
-    dir_iter_t it;
-    dir_iter_init(&it, dir_cluster);
+    slot_iter_t s;
+    slot_init(&s, dir_cluster);
+    fat16_dirent_t *e;
     uint32_t found = 0;
-    int r;
 
-    while ((r = dir_iter_next_sector(&it, dir_buf, 0)) == 1) {
-        fat16_dirent_t *entries = (fat16_dirent_t *)dir_buf;
-        uint32_t per_sector = 512 / sizeof(fat16_dirent_t);
-
-        for (uint32_t i = 0; i < per_sector; i++) {
-            fat16_dirent_t *e = &entries[i];
-            if (e->name[0] == DIRENT_EMPTY)   return 0;
-            if (e->name[0] == DIRENT_DELETED)  continue;
-            if (e->attr & ATTR_VOLUME_ID)      continue;
-            if (e->name[0] == '.')             continue;  /* skip "." / ".." */
-
-            if (found == idx) {
-                dirent_display_name(e, name);
-                if (size)   *size   = e->size;
-                if (is_dir) *is_dir = (e->attr & ATTR_DIRECTORY) ? 1 : 0;
-                return 1;
-            }
-            found++;
+    lfn_reset(&g_lfn);
+    while (slot_next(&s, &e) == 1) {
+        if (e->name[0] == DIRENT_EMPTY)   return 0;
+        if (e->name[0] == DIRENT_DELETED) { lfn_reset(&g_lfn); continue; }
+        if (is_lfn(e))                    { lfn_feed(&g_lfn, e, s.lba, s.i - 1); continue; }
+        if ((e->attr & ATTR_VOLUME_ID) || e->name[0] == '.') {   /* skip "." / ".." */
+            lfn_reset(&g_lfn);
+            continue;
         }
+
+        if (found == idx) {
+            entry_display(e, lfn_take(&g_lfn, e), name, name_size);
+            if (size)   *size   = e->size;
+            if (is_dir) *is_dir = (e->attr & ATTR_DIRECTORY) ? 1 : 0;
+            return 1;
+        }
+        found++;
+        lfn_reset(&g_lfn);
     }
     return 0;
 }
 
 /* ── file / directory creation ────────────────────────────────────── */
 
-static int fat16_create_l(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster) {
+static int fat16_create_l(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster,
+                          char *out_short) {
     if (!g_ready) return -NOS_ENODEV;
     if (!path) return -NOS_EINVAL;
 
     uint32_t parent = 0;
-    uint8_t name83[11] = {0};
-    int r = resolve_path(dir_cluster, path, &parent, name83);
+    const char *name;
+    int r = resolve_path(dir_cluster, path, &parent, &name);
     if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;   /* intermediate component missing, or I/O error */
 
     /* idempotent: if a FILE already exists, that's not an error. A
-       DIRECTORY of the same name is a real conflict, unlike before this
-       phase (only files existed, so this case couldn't happen). If the
-       check fails due to an I/O error, abort without writing anything —
-       don't risk creating a duplicate entry from not knowing whether it
-       already exists. */
-    fat16_dirent_t existing;
-    int found = dir_lookup(parent, name83, &existing, 0, 0);
+       DIRECTORY of the same name is a real conflict. If the check fails
+       due to an I/O error, abort without writing anything — don't risk
+       creating a duplicate entry from not knowing whether it already
+       exists. */
+    found_t f;
+    int found = dir_find(parent, name, &f);
     if (found == 1) {
-        if (existing.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
+        if (f.e.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
         if (out_parent_cluster) *out_parent_cluster = parent;
+        if (out_short) dirent_display_name(&f.e, out_short);
         return 0;
     }
     if (found < 0) return -NOS_EIO;
 
     fat16_dirent_t e;
-    for (int j = 0; j < 8; j++) e.name[j] = name83[j];
-    for (int j = 0; j < 3; j++) e.ext[j]  = name83[8 + j];
-    e.attr = ATTR_ARCHIVE;
-    for (int j = 0; j < 8; j++) e.reserved[j] = 0;
-    e.first_cluster_hi = 0;
-    e.time = 0;
-    e.date = 0;
+    int need_lfn;
+    r = new_short_entry(parent, name, ATTR_ARCHIVE, &e, &need_lfn);
+    if (r < 0) return r;
     de_set_first(&e, 0);
-    e.size = 0;
 
-    r = dir_insert(parent, &e);
+    r = dir_insert(parent, g_new, build_entries(name, need_lfn, &e));
     if (r < 0) return r;
 
     if (out_parent_cluster) *out_parent_cluster = parent;
+    if (out_short) dirent_display_name(&e, out_short);
     return 0;
 }
 
@@ -828,18 +1159,24 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     if (!path) return -NOS_EINVAL;
 
     uint32_t parent = 0;
-    uint8_t name83[11] = {0};
-    int r = resolve_path(dir_cluster, path, &parent, name83);
+    const char *name;
+    int r = resolve_path(dir_cluster, path, &parent, &name);
     if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
 
     /* same idempotent/conflict policy as fat16_create, mirrored */
-    fat16_dirent_t existing;
-    int found = dir_lookup(parent, name83, &existing, 0, 0);
+    found_t f;
+    int found = dir_find(parent, name, &f);
     if (found == 1) {
-        if (existing.attr & ATTR_DIRECTORY) return 0;  /* idempotent */
-        return -NOS_EEXIST;                             /* collides with a file */
+        if (f.e.attr & ATTR_DIRECTORY) return 0;   /* idempotent */
+        return -NOS_EEXIST;                         /* collides with a file */
     }
     if (found < 0) return -NOS_EIO;
+
+    /* The name is checked (and its alias picked) before a cluster is taken. */
+    fat16_dirent_t e;
+    int need_lfn;
+    r = new_short_entry(parent, name, ATTR_DIRECTORY, &e, &need_lfn);
+    if (r < 0) return r;
 
     uint32_t new_cluster = fat16_alloc_cluster();
     if (new_cluster == 0) return -NOS_ENOSPC;  /* disk full */
@@ -848,11 +1185,14 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
        allocated cluster carries whatever was on disk before (leftover
        file data, a stale directory, ...). Without this, anything past
        the two special entries could be misread as real dirents the
-       first time this directory is scanned by dir_lookup/fat16_readdir. */
+       first time this directory is scanned. */
     for (int i = 0; i < 512; i++) dir_buf[i] = 0;
     uint32_t new_lba = fat16_cluster_to_lba(new_cluster);
     for (uint32_t s = 0; s < g_sectors_per_cluster; s++) {
-        if (block_write_sector(new_lba + s, dir_buf) < 0) return -NOS_EIO;
+        if (block_write_sector(new_lba + s, dir_buf) < 0) {
+            fat16_free_chain(new_cluster);
+            return -NOS_EIO;
+        }
     }
 
     /* "." and ".." occupy the first two entries of the first sector —
@@ -875,20 +1215,13 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     de_set_first(&entries[1], parent);  /* 0 if parent is root */
     entries[1].size = 0;
 
-    if (block_write_sector(new_lba, dir_buf) < 0) return -NOS_EIO;
+    if (block_write_sector(new_lba, dir_buf) < 0) {
+        fat16_free_chain(new_cluster);
+        return -NOS_EIO;
+    }
 
-    fat16_dirent_t e;
-    for (int j = 0; j < 8; j++) e.name[j] = name83[j];
-    for (int j = 0; j < 3; j++) e.ext[j]  = name83[8 + j];
-    e.attr = ATTR_DIRECTORY;
-    for (int j = 0; j < 8; j++) e.reserved[j] = 0;
-    e.first_cluster_hi = 0;
-    e.time = 0;
-    e.date = 0;
     de_set_first(&e, new_cluster);
-    e.size = 0;
-
-    r = dir_insert(parent, &e);
+    r = dir_insert(parent, g_new, build_entries(name, need_lfn, &e));
     if (r < 0) {
         fat16_free_chain(new_cluster);
         return r;
@@ -903,20 +1236,17 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
     if (!g_ready) return -NOS_ENODEV;
     if (!name || (!buf && len > 0)) return -NOS_EINVAL;
 
-    uint8_t name83[11];
-    to_8_3(name, name83);
-
-    fat16_dirent_t existing;
-    uint32_t lba, index;
-    int found = dir_lookup(parent_cluster, name83, &existing, &lba, &index);
+    found_t f;
+    int found = dir_find(parent_cluster, name, &f);
     if (found != 1) return (found < 0) ? -NOS_EIO : -NOS_ENOENT;   /* gone since open */
+    uint32_t lba = f.lba, index = f.idx;
 
-    /* dir_lookup() matches files AND directories (see its comment); a
+    /* dir_find() matches files AND directories (see its comment); a
        plain-file write must never free a directory's cluster chain and
        overwrite its entry as if it were a file. */
-    if (existing.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
+    if (f.e.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
 
-    /* dir_lookup() returned right after reading the matching sector
+    /* dir_find() returned right after reading the matching sector
        into dir_buf, with no other disk access in between, so dir_buf
        already holds that sector — no re-read needed. Its content (entry)
        must stay valid across the whole cluster-allocation loop below,
@@ -1000,29 +1330,26 @@ fail:
 /* ── fat16_get_path (cluster -> path, for pwd) ──────────────── */
 
 /* Searches directory `parent` for the subdirectory whose first cluster is
-   `child`, and fills name with its "name.ext". Returns 1 found, 0 not
-   found, -1 I/O error. ("." / ".." are skipped: they also carry a
-   directory cluster, but are never the entry we want.) */
-static int dir_find_child_name(uint32_t parent, uint32_t child, char name[13]) {
-    dir_iter_t it;
-    dir_iter_init(&it, parent);
+   `child`, and fills name with its name, the long one when it has one.
+   Returns 1 found, 0 not found, -1 I/O error. ("." / ".." are skipped:
+   they also carry a directory cluster, but are never the entry we want.) */
+static int dir_find_child_name(uint32_t parent, uint32_t child, char *name, uint32_t size) {
+    slot_iter_t s;
+    slot_init(&s, parent);
+    fat16_dirent_t *e;
     int r;
 
-    while ((r = dir_iter_next_sector(&it, dir_buf, 0)) == 1) {
-        fat16_dirent_t *entries = (fat16_dirent_t *)dir_buf;
-        uint32_t per_sector = 512 / sizeof(fat16_dirent_t);
-
-        for (uint32_t i = 0; i < per_sector; i++) {
-            fat16_dirent_t *e = &entries[i];
-            if (e->name[0] == DIRENT_EMPTY)   return 0;
-            if (e->name[0] == DIRENT_DELETED)  continue;
-            if (e->attr & ATTR_VOLUME_ID)      continue;
-            if (!(e->attr & ATTR_DIRECTORY))   continue;
-            if (e->name[0] == '.')             continue;
-            if (de_first(e) != child)     continue;
-            dirent_display_name(e, name);
+    lfn_reset(&g_lfn);
+    while ((r = slot_next(&s, &e)) == 1) {
+        if (e->name[0] == DIRENT_EMPTY)   return 0;
+        if (e->name[0] == DIRENT_DELETED) { lfn_reset(&g_lfn); continue; }
+        if (is_lfn(e))                    { lfn_feed(&g_lfn, e, s.lba, s.i - 1); continue; }
+        if (!(e->attr & ATTR_VOLUME_ID) && (e->attr & ATTR_DIRECTORY) &&
+            e->name[0] != '.' && de_first(e) == child) {
+            entry_display(e, lfn_take(&g_lfn, e), name, size);
             return 1;
         }
+        lfn_reset(&g_lfn);
     }
     return r;
 }
@@ -1030,6 +1357,10 @@ static int dir_find_child_name(uint32_t parent, uint32_t child, char name[13]) {
 /* Guards against a corrupted ".." chain (a loop, or one that never
    reaches the root): a path deeper than this fails instead of spinning. */
 #define FAT16_PATH_MAX_DEPTH 16
+
+/* Static: long names make these too big for the kernel stack. */
+static char g_path_tmp[FAT16_PATH_MAX + 1];
+static char g_path_name[FAT_NAME_MAX + 1];
 
 static int fat16_get_path_l(uint32_t dir_cluster, char *out, uint32_t out_size) {
     if (!out || out_size < 2) return -1;
@@ -1041,16 +1372,13 @@ static int fat16_get_path_l(uint32_t dir_cluster, char *out, uint32_t out_size) 
     }
     if (!g_ready) return -1;
 
-    uint8_t dotdot83[11];
-    to_8_3("..", dotdot83);
-
     /* Walks UP from dir_cluster to the root: each subdirectory's ".."
        entry gives its parent's cluster, then the parent is searched for
        the entry pointing back at this cluster to learn its name. The path
        is therefore discovered leaf-first, so it is assembled from the END
-       of tmp toward the start. */
-    char tmp[128];
-    uint32_t p = sizeof(tmp) - 1;
+       of g_path_tmp toward the start. */
+    char *tmp = g_path_tmp;
+    uint32_t p = sizeof(g_path_tmp) - 1;
     tmp[p] = '\0';
 
     uint32_t cluster = dir_cluster;
@@ -1058,24 +1386,23 @@ static int fat16_get_path_l(uint32_t dir_cluster, char *out, uint32_t out_size) 
         if (depth >= FAT16_PATH_MAX_DEPTH) return -1;
         if (cluster < 2 || fat_is_end(cluster)) return -1;
 
-        fat16_dirent_t up;
-        if (dir_lookup(cluster, dotdot83, &up, 0, 0) != 1) return -1;
-        uint32_t parent = de_first(&up);
+        found_t up;
+        if (dir_find(cluster, "..", &up) != 1) return -1;
+        uint32_t parent = de_first(&up.e);
 
-        char name[13];
-        if (dir_find_child_name(parent, cluster, name) != 1) return -1;
+        if (dir_find_child_name(parent, cluster, g_path_name, sizeof(g_path_name)) != 1) return -1;
 
         uint32_t nlen = 0;
-        while (name[nlen]) nlen++;
-        if (nlen + 1 > p) return -1;           /* would not fit tmp */
+        while (g_path_name[nlen]) nlen++;
+        if (nlen + 1 > p) return -1;           /* would not fit */
         p -= nlen;
-        for (uint32_t i = 0; i < nlen; i++) tmp[p + i] = name[i];
+        for (uint32_t i = 0; i < nlen; i++) tmp[p + i] = g_path_name[i];
         tmp[--p] = '/';
 
         cluster = parent;
     }
 
-    uint32_t len = (uint32_t)(sizeof(tmp) - 1) - p;
+    uint32_t len = (uint32_t)(sizeof(g_path_tmp) - 1) - p;
     if (len + 1 > out_size) return -1;
     for (uint32_t i = 0; i <= len; i++) out[i] = tmp[p + i];   /* incl. '\0' */
     return (int)len;
@@ -1112,13 +1439,11 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     if (!g_ready) return -NOS_ENODEV;
     if (!name || (!buf && len > 0)) return -NOS_EINVAL;
 
-    uint8_t name83[11];
-    to_8_3(name, name83);
-
-    fat16_dirent_t existing;
-    int found = dir_lookup(parent_cluster, name83, &existing, 0, 0);
+    found_t f;
+    int found = dir_find(parent_cluster, name, &f);
     if (found != 1) return (found < 0) ? -NOS_EIO : -NOS_ENOENT;   /* gone since open */
-    if (existing.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
+    if (f.e.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
+    fat16_dirent_t existing = f.e;
 
     uint32_t first = de_first(&existing);
     uint32_t size  = existing.size;
@@ -1220,11 +1545,10 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     if (fat_dirty && fat16_flush_fat() < 0) return -NOS_EIO;
 
     if (new_size != size || first != de_first(&existing)) {
-        fat16_dirent_t again;
-        uint32_t dlba, dindex;
-        int again_found = dir_lookup(parent_cluster, name83, &again, &dlba, &dindex);
+        int again_found = dir_find(parent_cluster, name, &f);
         if (again_found != 1) return (again_found < 0) ? -NOS_EIO : -NOS_ENOENT;
-        fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + dindex;
+        uint32_t dlba = f.lba;
+        fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + f.idx;
         de_set_first(entry, first);
         entry->size          = new_size;
         if (block_write_sector(dlba, dir_buf) < 0) return -NOS_EIO;
@@ -1304,55 +1628,64 @@ void fat16_name83(const char *name, uint8_t out[11]) {
     to_8_3(name, out);
 }
 
-static int name83_equal(const fat16_dirent_t *e, const uint8_t name83[11]) {
-    uint8_t n[11];
-    for (int j = 0; j < 8; j++) n[j]     = e->name[j];
-    for (int j = 0; j < 3; j++) n[8 + j] = e->ext[j];
-    for (int j = 0; j < 11; j++) if (n[j] != name83[j]) return 0;
-    return 1;
-}
-
 static int name83_is_dot(const uint8_t name83[11]) {
     if (name83[0] != '.') return 0;
     for (int j = (name83[1] == '.') ? 2 : 1; j < 11; j++) if (name83[j] != ' ') return 0;
     return 1;
 }
 
-/* Resolves path to its dirent: the parent directory, the 8.3 name, a copy of
-   the entry, and where it lives (sector LBA + index in the sector). Returns
-   1 if found, 0 if not (or path names the root / "." / ".."), -1 on I/O
-   error. */
-static int find_entry(uint32_t dir_cluster, const char *path, uint32_t *parent,
-                      uint8_t name83[11], fat16_dirent_t *e, uint32_t *lba, uint32_t *idx) {
-    int r = resolve_path(dir_cluster, path, parent, name83);
+/* Resolves path to its entry: the parent directory and what dir_find()
+   found there. Returns 1 if found, 0 if not (or path names the root / "."
+   / ".."), -1 on I/O error. */
+static int find_entry(uint32_t dir_cluster, const char *path, uint32_t *parent, found_t *f) {
+    const char *name;
+    int r = resolve_path(dir_cluster, path, parent, &name);
     if (r != 1) return r;
-    if (name83_is_dot(name83)) return 0;
-    return dir_lookup(*parent, name83, e, lba, idx);
+    if (is_dot_name(name)) return 0;
+    return dir_find(*parent, name, f);
 }
 
-/* Asks busy() with interrupts off, then deletes: marks the dirent 0xE5
-   (re-reading its sector first, since dir_buf may have been reused since the
-   lookup, and checking the slot still holds the same name), then frees the
-   cluster chain and writes the FAT to every copy. The dirent goes first: a
-   crash between the two steps leaves lost clusters (space that is never
-   reused), never a live entry pointing at clusters marked free. */
-static int delete_entry(uint32_t parent, const uint8_t name83[11], const fat16_dirent_t *found,
-                        uint32_t lba, uint32_t idx, int is_dir, fat16_busy_fn busy) {
-    uint32_t first = de_first(found);
+/* Marks one slot deleted, re-reading its sector first (dir_buf may have
+   been reused since the lookup). want_lfn: the slot must still be a
+   long-name entry; otherwise its 8.3 name must still be n83. */
+static int mark_deleted(uint32_t lba, uint32_t idx, int want_lfn, const uint8_t n83[11]) {
+    if (block_read_sector(lba, dir_buf) < 0) return -NOS_EIO;
+    fat16_dirent_t *e = &((fat16_dirent_t *)dir_buf)[idx];
+    if (e->name[0] == DIRENT_EMPTY || e->name[0] == DIRENT_DELETED) return -NOS_ENOENT;
+    if (want_lfn) {
+        if (!is_lfn(e)) return -NOS_ENOENT;
+    } else {
+        uint8_t n[11];
+        entry_name83(e, n);
+        for (int j = 0; j < 11; j++) if (n[j] != n83[j]) return -NOS_ENOENT;
+    }
+    e->name[0] = DIRENT_DELETED;
+    return block_write_sector(lba, dir_buf) < 0 ? -NOS_EIO : 0;
+}
+
+/* Asks busy() with interrupts off, then deletes: marks the short entry
+   0xE5 (checking the slot still holds the same 8.3 name — it changed
+   under us otherwise), then its long-name entries, then frees the cluster
+   chain and writes the FAT to every copy. The entries go first: a crash
+   between the steps leaves lost clusters (space that is never reused),
+   never a live entry pointing at clusters marked free. Before 0.35 the
+   long-name entries of a name written by another system stayed behind. */
+static int delete_entry(uint32_t parent, const found_t *f, int is_dir, fat16_busy_fn busy) {
+    uint32_t first = de_first(&f->e);
 
     if (busy) {
         uint32_t flags = irq_save();
-        int in_use = busy(parent, name83, first, is_dir);
+        int in_use = busy(parent, f->n83, first, is_dir);
         irq_restore(flags);
         if (in_use) return -NOS_EBUSY;
     }
 
-    if (block_read_sector(lba, dir_buf) < 0) return -NOS_EIO;
-    fat16_dirent_t *e = &((fat16_dirent_t *)dir_buf)[idx];
-    if (e->name[0] == DIRENT_EMPTY || e->name[0] == DIRENT_DELETED || !name83_equal(e, name83))
-        return -NOS_ENOENT;   /* changed under us since the lookup */
-    e->name[0] = DIRENT_DELETED;
-    if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
+    int r = mark_deleted(f->lba, f->idx, 0, f->n83);
+    if (r < 0) return r;
+    for (uint32_t k = 0; k < f->nlfn; k++) {
+        r = mark_deleted(f->lfn_lba[k], f->lfn_idx[k], 1, f->n83);
+        if (r == -NOS_EIO) return r;    /* one already gone is no reason to stop */
+    }
 
     if (first < 2) return 0;   /* empty file: no chain */
     fat16_free_chain(first);
@@ -1362,14 +1695,13 @@ static int delete_entry(uint32_t parent, const uint8_t name83[11], const fat16_d
 static int fat16_unlink_l(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
     if (!g_ready) return -NOS_ENODEV;
 
-    uint32_t parent, lba, idx;
-    uint8_t name83[11];
-    fat16_dirent_t e;
-    int r = find_entry(dir_cluster, path, &parent, name83, &e, &lba, &idx);
+    uint32_t parent;
+    found_t f;
+    int r = find_entry(dir_cluster, path, &parent, &f);
     if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
-    if (e.attr & ATTR_DIRECTORY) return -NOS_EISDIR;   /* rmdir, not unlink */
+    if (f.e.attr & ATTR_DIRECTORY) return -NOS_EISDIR;   /* rmdir, not unlink */
 
-    return delete_entry(parent, name83, &e, lba, idx, 0, busy);
+    return delete_entry(parent, &f, 0, busy);
 }
 
 /* 1 if directory `cluster` holds nothing but "." / ".." and deleted or free
@@ -1387,8 +1719,7 @@ static int dir_is_empty(uint32_t cluster) {
             if (e->name[0] == DIRENT_EMPTY)   return 1;   /* end of directory */
             if (e->name[0] == DIRENT_DELETED) continue;
             uint8_t n[11];
-            for (int j = 0; j < 8; j++) n[j]     = e->name[j];
-            for (int j = 0; j < 3; j++) n[8 + j] = e->ext[j];
+            entry_name83(e, n);
             if ((e->attr & ATTR_DIRECTORY) && name83_is_dot(n)) continue;
             return 0;
         }
@@ -1399,19 +1730,18 @@ static int dir_is_empty(uint32_t cluster) {
 static int fat16_rmdir_l(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
     if (!g_ready) return -NOS_ENODEV;
 
-    uint32_t parent, lba, idx;
-    uint8_t name83[11];
-    fat16_dirent_t e;
-    int r = find_entry(dir_cluster, path, &parent, name83, &e, &lba, &idx);
+    uint32_t parent;
+    found_t f;
+    int r = find_entry(dir_cluster, path, &parent, &f);
     if (r != 1) return r < 0 ? -NOS_EIO : -NOS_ENOENT;
-    if (!(e.attr & ATTR_DIRECTORY)) return -NOS_ENOTDIR;   /* unlink, not rmdir */
-    if (de_first(&e) < 2) return -NOS_EINVAL;           /* a subdirectory always has a cluster */
+    if (!(f.e.attr & ATTR_DIRECTORY)) return -NOS_ENOTDIR;   /* unlink, not rmdir */
+    if (de_first(&f.e) < 2) return -NOS_EINVAL;           /* a subdirectory always has a cluster */
 
-    r = dir_is_empty(de_first(&e));
+    r = dir_is_empty(de_first(&f.e));
     if (r < 0) return -NOS_EIO;
     if (r == 0) return -NOS_ENOTEMPTY;
 
-    return delete_entry(parent, name83, &e, lba, idx, 1, busy);
+    return delete_entry(parent, &f, 1, busy);
 }
 
 /* ── One file system operation at a time (Phase 30) ─────────────────────
@@ -1464,15 +1794,16 @@ void fat16_process_exited(process_t *process) {
 #define FS_LOCKED(call) do { fs_lock(); int r_ = (call); fs_unlock(); return r_; } while (0)
 
 int fat16_find(uint32_t dir_cluster, const char *path, uint32_t *first_cluster,
-               uint32_t *size, uint32_t *out_parent_cluster) {
-    FS_LOCKED(fat16_find_l(dir_cluster, path, first_cluster, size, out_parent_cluster));
+               uint32_t *size, uint32_t *out_parent_cluster, char *out_short) {
+    FS_LOCKED(fat16_find_l(dir_cluster, path, first_cluster, size, out_parent_cluster, out_short));
 }
 int fat16_read_at(uint32_t first_cluster, uint32_t pos, char *buf, uint32_t len,
                   uint32_t file_size) {
     FS_LOCKED(fat16_read_at_l(first_cluster, pos, buf, len, file_size));
 }
-int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster) {
-    FS_LOCKED(fat16_create_l(dir_cluster, path, out_parent_cluster));
+int fat16_create(uint32_t dir_cluster, const char *path, uint32_t *out_parent_cluster,
+                 char *out_short) {
+    FS_LOCKED(fat16_create_l(dir_cluster, path, out_parent_cluster, out_short));
 }
 int fat16_mkdir(uint32_t dir_cluster, const char *path) {
     FS_LOCKED(fat16_mkdir_l(dir_cluster, path));
@@ -1485,9 +1816,9 @@ int fat16_write_at(uint32_t parent_cluster, const char *name, uint32_t pos,
                    uint32_t *out_first_cluster, uint32_t *out_size) {
     FS_LOCKED(fat16_write_at_l(parent_cluster, name, pos, buf, len, out_first_cluster, out_size));
 }
-int fat16_readdir(uint32_t dir_cluster, uint32_t idx, char name[13],
+int fat16_readdir(uint32_t dir_cluster, uint32_t idx, char *name, uint32_t name_size,
                   uint32_t *size, uint8_t *is_dir) {
-    FS_LOCKED(fat16_readdir_l(dir_cluster, idx, name, size, is_dir));
+    FS_LOCKED(fat16_readdir_l(dir_cluster, idx, name, name_size, size, is_dir));
 }
 int fat16_resolve_dir(uint32_t cwd_cluster, const char *path, uint32_t *out_cluster) {
     FS_LOCKED(fat16_resolve_dir_l(cwd_cluster, path, out_cluster));
