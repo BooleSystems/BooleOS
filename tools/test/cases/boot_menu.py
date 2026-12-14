@@ -140,8 +140,11 @@ def run(ctx):
         vm.type_text("2")
         vm.wait_screen(r"3\. GUI debug \(reset boot failure counter\)", 10)
         vm.type_text("3")
-        vm.wait_screen(r"Rebooting\.\.\.", 10)
+        # The reset follows the message at once, and a stopped machine fails
+        # a screen wait: read "Rebooting..." from serial after it stopped.
         _wait_stopped(vm)
+        if "Rebooting..." not in vm.serial():
+            raise TestFailure("Safe Mode's machine stopped without \"Rebooting...\"")
         vm.quit()
         shutil.copyfile(vm.disk_path, keep)
     ctx.note("Safe Mode > Reboot > 3 rebooted the machine")

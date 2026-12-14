@@ -30,6 +30,9 @@ at the time.
 - `README.md` is rewritten for people new to the project; the documentation index and the source layout moved to `docs/README.md`.
 - `ROADMAP.md` holds only what is left to do. `CLAUDE.md` and `release_checklist` follow.
 
+### Fixed
+- Test harness: the `boot_menu` case could fail when Safe Mode's reboot happened before the test had read "Rebooting..." from the screen; it now checks the serial log once the machine has stopped.
+
 ## [0.34.0] - 2026-12-13 - Phase 34: The DOOM port
 
 ### Added
