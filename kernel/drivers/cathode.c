@@ -23,7 +23,9 @@ int cathode_init(void) {
     g_fb.bpp    = b.bpp;
     g_fb.phys   = b.phys;
     g_rpos = b.red_pos; g_gpos = b.green_pos; g_bpos = b.blue_pos;
-    g_base = (uint8_t *)(uintptr_t)b.phys;   // paging is still off
+    /* Paging is still off: the physical address works below 4 GB. Above it
+       (UEFI on recent Intel laptops) nothing is drawn until cathode_map(). */
+    g_base = (b.phys >> 32) ? 0 : (uint8_t *)(uintptr_t)b.phys;
     g_present = 1;
     g_suspended = 0;
     return 1;
@@ -36,7 +38,7 @@ void cathode_suspend(void) { g_suspended = 1; }
 
 int cathode_map(void) {
     if (!g_present) return 0;
-    void *v = vmm_map_mmio(g_fb.phys, g_fb.pitch * g_fb.height);
+    void *v = vmm_map_mmio64(g_fb.phys, g_fb.pitch * g_fb.height);
     if (!v) return 0;
     g_base = (uint8_t *)v;
     g_suspended = 0;

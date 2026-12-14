@@ -18,8 +18,17 @@ carries a framebuffer tag that asks GRUB for 1024x768 at 32 bits per pixel,
 marked optional. GRUB switches the mode before it jumps to the kernel and
 passes the result in the boot information (tag 8). `boot_get_framebuffer()`
 (`arch/x86/boot_info.c`) accepts it only when it is a direct-color (RGB)
-framebuffer of 24 or 32 bits below 4 GB, with a sane pitch; anything else
-counts as "no framebuffer", and the kernel stays in text mode, as before.
+framebuffer of 24 or 32 bits with a sane pitch; anything else counts as
+"no framebuffer", and the kernel stays in text mode, as before.
+
+A framebuffer above 4 GB is accepted when the CPU has PSE-36 (CPUID.1:EDX
+bit 17): UEFI firmware on newer laptops can put the GOP framebuffer there,
+and before 0.35.0 the kernel refused it and fell back to VGA text mode,
+which under UEFI is a black screen. Such a framebuffer is not drawn before
+paging (its address does not fit a 32-bit pointer); the console cells are
+kept and drawn once `vmm_map_mmio64()` has mapped it with 4 MB pages whose
+PDE carries physical address bits 32-39 (up to 1 TB). QEMU cannot give a
+framebuffer above 4 GB, so that path is checked on real hardware only.
 
 GRUB entries (`tools/grub.cfg.in`):
 
@@ -27,12 +36,18 @@ GRUB entries (`tools/grub.cfg.in`):
 |---|---|
 | `BooleOS vX.Y.Z` (default) | framebuffer when GRUB can set one; the shell opens Raster first |
 | `BooleOS (GUI debug)` | nightly builds only: framebuffer, `debug` serial detail, the shell without Raster |
-| `BooleOS (Safe Mode)` | always VGA text mode (`gfxpayload=text`) |
-| `BooleOS (text mode)` | always VGA text mode, for a machine whose framebuffer does not work |
-| `BooleOS vX.Y.Z (previous release)` | VGA text mode, like every version before 0.28.0 |
+| `BooleOS (Safe Mode)` | VGA text mode (`gfxpayload=text`) on a BIOS; under UEFI the framebuffer |
+| `BooleOS (text mode)` | VGA text mode on a BIOS, for a machine whose framebuffer does not work; under UEFI the framebuffer |
+| `BooleOS vX.Y.Z (previous release)` | VGA text mode on a BIOS, like every version before 0.28.0; under UEFI the framebuffer |
 
-Safe Mode stays in text mode on purpose: it must work when the newest code
-does not, and the framebuffer console is new code.
+Safe Mode stays in text mode on a BIOS on purpose: it must work when the
+newest code does not, and the framebuffer console is new code. UEFI has no
+VGA text mode at all: `gfxpayload=text` there gives the kernel no usable
+screen, and 0.34.0 showed a black screen with GRUB's cursor on a real UEFI
+laptop. Since 0.35.0 those entries set `gfxpayload=text` only when
+`$grub_platform` is not `efi`; under UEFI they keep GRUB's framebuffer and
+the kernel draws the same 80x25 text console on it. The `uefi_boot` test
+case boots every entry under OVMF.
 
 ## Cathode
 

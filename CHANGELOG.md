@@ -34,7 +34,12 @@ at the time.
 - `docs/abi-review-1.0.md`: first pass of the ABI review before the freeze (Phase 35-A), over every system call handler; findings recorded, none fixed yet.
 - `ROADMAP.md`: what v1.0.0-rc.1 also carries for DOOM (a small censored Freedoom WAD, a demo ISO for the site, a loading screen, faster seeking).
 
+### Added
+- Test case `uefi_boot`: every GRUB entry boots under UEFI firmware (OVMF) to a screen with text on it. The harness can boot any case under UEFI (`Vm(uefi=True)`) and read GRUB's UEFI menu off the serial port.
+
 ### Fixed
+- Black screen after GRUB on UEFI machines (seen with 0.34.0 on a real laptop): the text mode, Safe Mode and previous release entries asked GRUB for VGA text mode, which UEFI does not have, so the kernel wrote to a screen nothing showed. Under UEFI they now keep GRUB's framebuffer and the kernel draws its text console on it.
+- A framebuffer above 4 GB, which UEFI firmware on newer machines can give, was refused and the kernel fell back to VGA text mode (black under UEFI). It is now mapped with PSE-36 4 MB pages (`vmm_map_mmio64()`) when the CPU has PSE-36.
 - ABI review, first fixes: a path or program name longer than 63 bytes is refused with `ENAMETOOLONG` instead of cut (it could act on another file); `exec` refuses a long or unreadable argument (`E2BIG`, `EFAULT`); `gotoxy` off the screen and `pci_find` with an id above 16 bits are `EINVAL`; a `read` of 0 bytes returns 0; a failed `reboot` or `shutdown` returns `EIO` or `ENODEV` instead of -1.
 - Test harness: the `boot_menu` case could fail when Safe Mode's reboot happened before the test had read "Rebooting..." from the screen; it now checks the serial log once the machine has stopped.
 - `docs/doom.md` listed `freedoom1.wad` as a usable name; BooleOS reads 8.3 names only.

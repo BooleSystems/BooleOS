@@ -17,11 +17,13 @@ typedef struct {
     uint32_t width, height;   // pixels
     uint32_t pitch;           // bytes per row
     uint32_t bpp;             // 32 or 24
-    uint32_t phys;            // physical address of the first pixel
+    uint64_t phys;            // physical address of the first pixel (may be above 4 GB)
 } cathode_info_t;
 
 // Takes the framebuffer the bootloader left, if any. Runs before paging:
-// draws through the physical address until cathode_map() is called.
+// draws through the physical address until cathode_map() is called. A
+// framebuffer above 4 GB cannot be reached before paging: nothing is drawn
+// until cathode_map(), and the console is repainted then (its cells are kept).
 // Returns 1 if there is a framebuffer Cathode can draw on, 0 otherwise.
 int  cathode_init(void);
 

@@ -59,17 +59,22 @@ menuentry "BooleOS (GUI debug)" {
 ## writes the kernel's framebuffer tag (1024x768x32) into gfxpayload when
 ## it loads the kernel, so a value set before it is overwritten and the
 ## entry would boot on the framebuffer anyway. The mode is set at boot.
+## UEFI has no VGA text mode: there GRUB leaves the screen in graphics and
+## the kernel's writes to 0xB8000 show nothing (a black screen with GRUB's
+## cursor left on it, seen on a real UEFI laptop with 0.34.0). So under
+## UEFI these entries keep the framebuffer, and the kernel draws its text
+## console on it, the same 80x25 console (docs/graphics.md).
 menuentry "BooleOS (text mode)" {
     multiboot2 /boot/booleos.elf
     module2    /boot/ramfs.img
-    set gfxpayload=text
+    if [ "$grub_platform" != "efi" ]; then set gfxpayload=text; fi
     boot
 }
 
 menuentry "BooleOS (Safe Mode)" {
     multiboot2 /boot/booleos.elf safemode
     module2    /boot/ramfs.img
-    set gfxpayload=text
+    if [ "$grub_platform" != "efi" ]; then set gfxpayload=text; fi
     boot
 }
 
@@ -77,7 +82,7 @@ menuentry "BooleOS (Safe Mode)" {
 menuentry "BooleOS v@PREV_VERSION@ (previous release)" {
     multiboot2 /boot/prev-booleos.elf
     module2    /boot/prev-ramfs.img
-    set gfxpayload=text
+    if [ "$grub_platform" != "efi" ]; then set gfxpayload=text; fi
     boot
 }
 ## PREV-END
