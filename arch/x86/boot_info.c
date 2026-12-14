@@ -8,6 +8,15 @@
 
 #define MULTIBOOT2_BOOT_MAGIC 0x36d76289
 
+/* PSE-36 (CPUID.1:EDX bit 17): a 4 MB page can point at a physical address
+   up to 40 bits, without PAE. vmm_map_mmio64() maps a framebuffer above 4 GB
+   with such pages. */
+static int cpu_has_pse36(void) {
+    uint32_t a = 1, b, c = 0, d;
+    __asm__ volatile ("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    return (d >> 17) & 1u;
+}
+
 static uintptr_t g_boot_info = 0;   // 0 = not initialized / invalid
 
 int hal_boot_init(uint32_t boot_magic, uintptr_t boot_info) {
@@ -73,10 +82,15 @@ int boot_get_framebuffer(boot_fb_t *fb) {
     if (!g_boot_info || !fb) return 0;
     mb2_tag_framebuffer_t *t = multiboot2_find_framebuffer((void *)g_boot_info);
     if (!t || t->fb_type != 1) return 0;               /* text or indexed */
-    if (t->addr == 0 || (t->addr >> 32) != 0) return 0; /* not reachable on i686 */
     if (t->bpp != 32 && t->bpp != 24) return 0;
     if (t->width == 0 || t->height == 0 || t->pitch < t->width * (t->bpp / 8)) return 0;
-    fb->phys   = (uint32_t)t->addr;
+    if (t->addr == 0) return 0;
+    uint64_t end = t->addr + (uint64_t)t->pitch * t->height;
+    if (end > 0x100000000ull) {
+        /* Above 4 GB (or crossing it): only through PSE-36 4 MB pages. */
+        if (!cpu_has_pse36() || end > (1ull << 40)) return 0;
+    }
+    fb->phys   = t->addr;
     fb->pitch  = t->pitch;
     fb->width  = t->width;
     fb->height = t->height;

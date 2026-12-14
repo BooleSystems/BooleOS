@@ -151,6 +151,14 @@ uint32_t vmm_get_user_phys_from_dir(uint32_t pd_phys, uint32_t virt);
 // are never taken back; a driver that gives up keeps its window slot.
 void *vmm_map_mmio(uint32_t phys, uint32_t size);
 
+// The same for a region that may lie above 4 GB (a UEFI framebuffer on recent
+// Intel laptops). Below 4 GB it is vmm_map_mmio(). Above, it maps 4 MB pages
+// with PSE-36 (physical address bits 32-39 in PDE bits 13-20), so it needs
+// a CPU with PSE-36 and an end below 2^40, and it must run before the first
+// process directory clones the kernel's (it replaces window PDEs). Returns 0
+// if it cannot.
+void *vmm_map_mmio64(uint64_t phys, uint32_t size);
+
 // Debug
 void vmm_dump(void);
 

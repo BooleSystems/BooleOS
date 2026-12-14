@@ -369,6 +369,30 @@ void *vmm_map_mmio(uint32_t phys, uint32_t size) {
     return (void *)(virt + (phys & 0xFFFu));
 }
 
+void *vmm_map_mmio64(uint64_t phys, uint32_t size) {
+    if (size == 0) return 0;
+    uint64_t end = phys + size;
+    if (end <= 0x100000000ull) return vmm_map_mmio((uint32_t)phys, size);
+    if (end > (1ull << 40)) return 0;
+    /* 4 MB pages: the window's next 4 MB-aligned slots. Their page tables
+       (made in vmm_init) are left unused; a PS PDE replaces each. */
+    uint32_t start = (mmio_next + 0x3FFFFFu) & ~0x3FFFFFu;
+    uint64_t first = phys & ~0x3FFFFFull;
+    uint32_t span  = (uint32_t)(((phys - first) + size + 0x3FFFFFu) & ~0x3FFFFFull);
+    if (start < mmio_next || span > VMM_MMIO_BASE + VMM_MMIO_SIZE - start) return 0;
+    pde_t *pd = (pde_t *)PAGE_DIR_ADDR;   /* the kernel's; no process directory yet */
+    for (uint32_t off = 0; off < span; off += 0x400000u) {
+        uint64_t pa = first + off;
+        uint32_t pde = ((uint32_t)pa & 0xFFC00000u)
+                     | ((uint32_t)(pa >> 32) & 0xFFu) << 13      /* PSE-36 */
+                     | VMM_PS | VMM_KERNEL | VMM_PCD | VMM_PWT;
+        pd[(start + off) >> 22] = pde;
+        __asm__ volatile ("invlpg (%0)" : : "r"(start + off) : "memory");
+    }
+    mmio_next = start + span;
+    return (void *)(start + (uint32_t)(phys - first));
+}
+
 void vmm_dump(void) {
     console_set_color(CONSOLE_CYAN, CONSOLE_BLACK);
     console_puts(msg(MSG_VMM_DUMP_TAG));

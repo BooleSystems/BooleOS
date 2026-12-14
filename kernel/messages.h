@@ -382,6 +382,7 @@ typedef enum {
     MSG_FAT_INVALID_FAT32,
     MSG_FAT_SINGLE_FAT,
     MSG_FAT_TOO_BIG,
+    MSG_BOOT_RAMFS_UNREACHABLE,
 
     MSG_COUNT
 } msg_id_t;

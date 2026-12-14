@@ -357,6 +357,7 @@ static const char *const g_msgs[] = {
     [MSG_TAG_MOUSE] = "[MOUSE]",
     [MSG_BOOT_MOUSE_INIT] = "PS/2 mouse... ",
     [MSG_BOOT_MOUSE_NONE] = "none\n",
+    [MSG_BOOT_RAMFS_UNREACHABLE] = "the ramfs module lies outside the memory the kernel can map\n",
 };
 
 // Compile-time check: the table must reach exactly MSG_COUNT entries (its

@@ -200,7 +200,8 @@ class QemuVm:
 
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
                  disk_files=(), mem="256M", gdb=False, disk="fat16", cdrom=True,
-                 disk_image=None, iso=None, framebuffer=False, hold_menu=False):
+                 disk_image=None, iso=None, framebuffer=False, hold_menu=False,
+                 uefi=False):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -237,7 +238,11 @@ class QemuVm:
         cdrom: False boots from the disk alone, with no install media
         (QEMU's -boot c and no -cdrom), as an installed machine does.
         iso: another ISO than the one under test (Phase 33: driver_check
-        boots its own tiny kernel to check the driver itself)."""
+        boots its own tiny kernel to check the driver itself).
+        uefi: boot under UEFI firmware (OVMF through qemu-system-x86_64
+        -machine pc, so the IDE disk is still there) instead of the BIOS.
+        GRUB then has no VGA text screen: its menu is read from the serial
+        port, where OVMF copies the firmware console (uefi_menu_*)."""
         # hold_menu is for Bochs (bochs_driver._held_iso); QEMU's GRUB menu
         # countdown is reliable and the ISO is booted as it is.
         self.iso = iso or ISO
@@ -249,6 +254,7 @@ class QemuVm:
         self.disk_kind = disk
         self.disk_image = disk_image
         self.cdrom = cdrom
+        self.uefi = uefi
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -299,7 +305,16 @@ class QemuVm:
         # QEMU_FLAGS of tools/Makefile, with -display none instead of sdl and
         # the serial port in a file instead of stdio.
         media = ["-boot", "d", "-cdrom", self.iso] if self.cdrom else ["-boot", "c"]
-        args = [QEMU,
+        firmware = []
+        qemu = QEMU
+        if self.uefi:
+            code, vars_ = find_ovmf()
+            shutil.copyfile(vars_, os.path.join(self.dir, "vars.fd"))
+            qemu = "qemu-system-x86_64"
+            firmware = ["-machine", "pc",
+                        "-drive", "if=pflash,format=raw,readonly=on,file=" + code,
+                        "-drive", "if=pflash,format=raw,file=" + os.path.join(self.dir, "vars.fd")]
+        args = [qemu, *firmware,
                 *media,
                 *self.disk_args(),
                 "-m", self.mem,
@@ -834,6 +849,66 @@ class GdbStub:
             self._packet(5)
         finally:
             self.sock.close()
+
+
+OVMF_CODE_CANDIDATES = [
+    "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/x64/OVMF_CODE.fd",
+    "/usr/share/qemu/OVMF_CODE.fd",
+]
+
+
+def find_ovmf():
+    """(code, vars) paths of the OVMF UEFI firmware (Debian/Ubuntu package
+    ovmf, Fedora edk2-ovmf, Arch edk2-ovmf)."""
+    for code in OVMF_CODE_CANDIDATES:
+        vars_ = code.replace("OVMF_CODE", "OVMF_VARS")
+        if os.path.exists(code) and os.path.exists(vars_):
+            return code, vars_
+    raise TestFailure("no OVMF firmware found (install ovmf / edk2-ovmf); tried %s"
+                      % ", ".join(OVMF_CODE_CANDIDATES))
+
+
+# GRUB under UEFI draws its menu on the firmware console, which OVMF copies
+# to the serial port as ANSI: the highlighted entry is written black on
+# white (ESC[30m ESC[47m), at column 3 of its row.
+_UEFI_HIGHLIGHT_RE = re.compile(r"\x1b\[30m\x1b\[47m\x1b\[\d+;03H\*?([^\x1b]+)")
+
+
+def uefi_menu_highlight(vm):
+    """The title of the GRUB entry highlighted last, read off the serial."""
+    hits = _UEFI_HIGHLIGHT_RE.findall(vm.serial())
+    return hits[-1].strip() if hits else None
+
+
+def uefi_grub_boot(vm, title_regex, timeout=60):
+    """grub_boot for a VM made with uefi=True: wait for the menu on serial,
+    walk down until the highlighted title matches title_regex (each step is
+    checked on serial before the next key, so a lost key fails here instead
+    of booting the wrong entry), then Enter. Returns the title."""
+    vm.wait_serial(r"The highlighted entry will be executed automatically", timeout,
+                   advance=False)
+    seen = []
+    for _ in range(12):
+        deadline = time.monotonic() + 10
+        title = uefi_menu_highlight(vm)
+        while title is None and time.monotonic() < deadline:
+            time.sleep(POLL)
+            title = uefi_menu_highlight(vm)
+        if title and re.search(title_regex, title):
+            vm.press("ret")
+            return title
+        if title in seen:
+            break                      # wrapped or stuck at the bottom
+        seen.append(title)
+        n = len(_UEFI_HIGHLIGHT_RE.findall(vm.serial()))
+        vm.press("down")
+        deadline = time.monotonic() + 10
+        while len(_UEFI_HIGHLIGHT_RE.findall(vm.serial())) == n:
+            if time.monotonic() > deadline:
+                raise Timeout("UEFI GRUB menu did not move after a Down key")
+            time.sleep(POLL)
+    raise TestFailure("no UEFI GRUB entry matches %r; saw %r" % (title_regex, seen))
 
 
 def Vm(case, **kw):

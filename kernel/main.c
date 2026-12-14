@@ -153,7 +153,11 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         console_put_dec(fi->width);  console_puts(msg(MSG_FB_X));
         console_put_dec(fi->height); console_puts(msg(MSG_FB_X));
         console_put_dec(fi->bpp);    console_puts(msg(MSG_FB_AT));
-        console_put_hex(fi->phys);
+        if (fi->phys >> 32) {   /* above 4 GB (UEFI GOP on recent Intel laptops) */
+            console_put_hex((uint32_t)(fi->phys >> 32));
+            console_puts(":");
+        }
+        console_put_hex((uint32_t)fi->phys);
         console_puts(msg(MSG_FB_SCALE));
         console_put_dec(vga_font_scale());
         console_puts("\n");
@@ -403,7 +407,18 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
     if (has_module) {
         print_tag(msg(MSG_TAG_RAMFS));
         console_puts(msg(MSG_BOOT_MOUNTING_IMAGE));
-        ramfs_init((void *)(uintptr_t)mod_start, mod_end - mod_start);
+        /* GRUB may put the module anywhere in RAM: under UEFI a large one
+           landed above the 0-8 MB identity map (a 30 MB ramfs at 23 MB
+           under OVMF, a page fault here). Read it through the direct map,
+           which covers all the RAM the PMM manages; past that, through the
+           device window (uncached, but a normal ramfs is small). */
+        void *ramfs_at = 0;
+        if (mod_end <= pmm_total_pages() * PAGE_SIZE)
+            ramfs_at = phys_to_virt(mod_start);
+        else
+            ramfs_at = vmm_map_mmio(mod_start, mod_end - mod_start);
+        if (!ramfs_at) console_puts(msg(MSG_BOOT_RAMFS_UNREACHABLE));
+        ramfs_init(ramfs_at, mod_end - mod_start);
         print_tag("       ");
         print_ok();
 

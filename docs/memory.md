@@ -42,6 +42,8 @@ A program that needs more than its static data asks once for a block with `SYS_M
 
 The image claims the memory from 1 MB to 4 MB (an empty section at the end of `arch/x86/boot/linker.ld`), so GRUB loads the ramfs module and the Multiboot2 information above 4 MB. Until 0.34 they were loaded right after the kernel, below the IDT at 2 MB; a ramfs that grew past it was overwritten during boot.
 
+GRUB is free to load the module anywhere above that. Under UEFI the low memory is mostly the firmware's, and a large ramfs (30 MB, a test build with a WAD inside) landed at 23 MB under OVMF, outside the 0-8 MB identity map, so mounting it page-faulted. Since 0.35.0 `kmain` reads the module through the direct map (`phys_to_virt()`, all the RAM the PMM manages) and, if it lies past that, maps it in the device window (`vmm_map_mmio()`); if neither works the boot says so and goes on without a ramfs.
+
 ## Physical memory (PMM)
 
 - Bitmap of 4 KB frames at `0x202000` (16 KB, enough for 512 MB) and a
