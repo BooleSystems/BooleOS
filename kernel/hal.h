@@ -125,7 +125,8 @@ int boot_get_memory_map(boot_mem_region_t *out, int max);
 // A linear framebuffer the bootloader set up (Phase 28-A, x86: the
 // Multiboot2 framebuffer tag). Only direct-color modes are reported.
 typedef struct {
-    uint32_t phys;      // physical address of the first pixel (below 4 GB)
+    uint64_t phys;      // physical address of the first pixel (above 4 GB only
+                        // when the CPU can map it, see boot_get_framebuffer)
     uint32_t pitch;     // bytes per row
     uint32_t width, height;
     uint32_t bpp;       // bits per pixel: 32 (24 is reported but not drawn on)
@@ -133,7 +134,10 @@ typedef struct {
 } boot_fb_t;
 
 // Fills *fb and returns 1 if the bootloader left a direct-color linear
-// framebuffer; 0 for text mode, an indexed mode, or one above 4 GB.
+// framebuffer; 0 for text mode, an indexed mode, or one above 4 GB that the
+// CPU cannot reach (x86: no PSE-36, or past the 40-bit physical limit of
+// PSE-36 4 MB pages). UEFI firmware on recent Intel laptops puts the GOP
+// framebuffer above 4 GB (0x4000000000 is common).
 int boot_get_framebuffer(boot_fb_t *fb);
 
 // The module the bootloader loaded next to the kernel (x86: the ramfs image

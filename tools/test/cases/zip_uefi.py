@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import time
 
-from qemu_driver import ROOT, ISO, TEST_DIR, TestFailure, Timeout, make_disk_template
+from qemu_driver import ROOT, ISO, TEST_DIR, TestFailure, Timeout, find_ovmf, make_disk_template
 
 
 def version():
@@ -21,20 +21,6 @@ def version():
 DRIVERS = ("qemu",)
 ORDER = 51
 STAGE = "stable"
-
-CODE_CANDIDATES = [
-    "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_CODE_4M.fd",
-    "/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/x64/OVMF_CODE.fd",
-    "/usr/share/qemu/OVMF_CODE.fd",
-]
-
-
-def find_ovmf():
-    for code in CODE_CANDIDATES:
-        vars_ = code.replace("OVMF_CODE", "OVMF_VARS")
-        if os.path.exists(code) and os.path.exists(vars_):
-            return code, vars_
-    raise TestFailure("no OVMF firmware found (install ovmf / edk2-ovmf); tried %s" % ", ".join(CODE_CANDIDATES))
 
 
 def run(ctx):

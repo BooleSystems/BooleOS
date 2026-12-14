@@ -22,6 +22,19 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.34.1] - 2026-12-14 - UEFI boot
+
+### Added
+- Test case `uefi_boot`: every GRUB entry boots under UEFI firmware (OVMF) to a screen with text on it. The harness can boot any case under UEFI (`Vm(uefi=True)`) and read GRUB's UEFI menu off the serial port.
+
+### Changed
+- `tools/prev/` holds the v0.34.0 snapshot, so the "previous release" GRUB entry is v0.34.0.
+
+### Fixed
+- Black screen after GRUB on UEFI machines (seen with 0.34.0 on a real laptop): the text mode, Safe Mode and previous release entries asked GRUB for VGA text mode, which UEFI does not have, so the kernel wrote to a screen nothing showed. Under UEFI they now keep GRUB's framebuffer and the kernel draws its text console on it.
+- A framebuffer above 4 GB, which UEFI firmware on newer machines can give, was refused and the kernel fell back to VGA text mode (black under UEFI). It is now mapped with PSE-36 4 MB pages (`vmm_map_mmio64()`) when the CPU has PSE-36.
+- A large ramfs that GRUB loaded above the first 8 MB (it happens under UEFI) crashed the boot with a page fault when it was mounted. The kernel now reads the module through the direct map of RAM, or the device window past it.
+
 ## [0.34.0] - 2026-12-13 - Phase 34: The DOOM port
 
 ### Added

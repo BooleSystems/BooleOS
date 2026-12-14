@@ -153,7 +153,11 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         console_put_dec(fi->width);  console_puts(msg(MSG_FB_X));
         console_put_dec(fi->height); console_puts(msg(MSG_FB_X));
         console_put_dec(fi->bpp);    console_puts(msg(MSG_FB_AT));
-        console_put_hex(fi->phys);
+        if (fi->phys >> 32) {   /* above 4 GB (UEFI GOP on recent Intel laptops) */
+            console_put_hex((uint32_t)(fi->phys >> 32));
+            console_puts(":");
+        }
+        console_put_hex((uint32_t)fi->phys);
         console_puts(msg(MSG_FB_SCALE));
         console_put_dec(vga_font_scale());
         console_puts("\n");
