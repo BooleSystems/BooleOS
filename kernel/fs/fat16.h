@@ -78,7 +78,8 @@ int fat16_mkdir(uint32_t dir_cluster, const char *path);
    component — no "/" — already resolved to live directly inside
    parent_cluster; 0 = root). Must already exist there.
    Frees the old chain, allocates a new one, writes the data, updates the FAT and dir entry.
-   Returns 0 on success, -1 on error.                                                        */
+   Returns 0 on success or a negative NOS_* code (nos_errno.h): ENODEV, EINVAL,
+   ENOENT (the file is gone), EISDIR, ENOSPC, EIO.                            */
 int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf, uint32_t len);
 
 /* Positional counterpart of fat16_read_at(): writes len bytes at byte offset
@@ -86,7 +87,8 @@ int fat16_write_file(uint32_t parent_cluster, const char *name, const char *buf,
    as fat16_write_file), WITHOUT replacing the rest of the file, extending the
    cluster chain and updating the dirent's size as needed. pos must be <= the
    current file size (no sparse files). Returns bytes written (== len, or
-   fewer if the disk filled up) or -1 if nothing was written. The optional
+   fewer if the disk filled up or failed part way) or, when nothing was
+   written, a negative NOS_* code as for fat16_write_file. The optional
    out params receive the file's first cluster and size afterward.           */
 int fat16_write_at(uint32_t parent_cluster, const char *name, uint32_t pos,
                    const char *buf, uint32_t len,

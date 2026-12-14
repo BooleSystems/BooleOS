@@ -40,7 +40,7 @@ since 0.29: see [Errors](#errors).
 | 13 | `SYS_READ_RAW` | 0.10 | testing | `read_raw() → scancode\|(ctrl<<8)\|(shift<<9)` (blocking, no echo; the Shift bit exists because the kernel consumes the Shift make/break scancodes itself) |
 | 14 | `SYS_GOTOXY` | 0.10 | testing | `gotoxy(col, row) → 0` |
 | 15 | `SYS_CLEAR` | 0.10 | testing | `clear() → 0` |
-| 16 | `SYS_GETARG` | 0.10 | testing | `getarg(buf, len) → bytes or -1` (argument passed by `SYS_EXEC`; since 0.31 each process keeps its own copy, and the same string is also split into `argv`, docs/sdk.md "Starting a program") |
+| 16 | `SYS_GETARG` | 0.10 | testing | `getarg(buf, len) → length, or -ERANGE (buffer too small for the argument and its 0; never cut since 0.35), -EFAULT` (argument passed by `SYS_EXEC`; since 0.31 each process keeps its own copy, and the same string is also split into `argv`, docs/sdk.md "Starting a program") |
 | 17 | `SYS_KBD_FLUSH` | 0.10 | testing | `kbd_flush() → 0` (flushes keyboard buffers) |
 | 18 | `SYS_SETCOLOR` | 0.10 | testing | `set_color(fg, bg) → 0` |
 | 19 | `SYS_SET_RAW_MODE` | 0.10 | testing | `set_raw_mode(1/0) → 0` (turns off `SYS_READ` echo) |
@@ -124,7 +124,8 @@ one that compares with `== -1` no longer sees most errors.
 | `NOS_EMFILE` | 24 | the process has no free file descriptor |
 | `NOS_ENOSPC` | 28 | the disk or the root directory is full |
 | `NOS_ESPIPE` | 29 | the fd has no position: a pipe, the keyboard or the screen (`SYS_SEEK`) |
-| `NOS_ERANGE` | 34 | the buffer is too small (`SYS_GETCWD`) |
+| `NOS_EPIPE` | 32 | a write to a pipe whose read ends are all closed (since 0.35) |
+| `NOS_ERANGE` | 34 | the buffer is too small (`SYS_GETCWD`, `SYS_GETARG`) |
 | `NOS_ENAMETOOLONG` | 36 | a path or program name is longer than 63 bytes |
 | `NOS_ENOSYS` | 38 | no such system call |
 | `NOS_ENOTEMPTY` | 39 | the directory is not empty |
@@ -138,6 +139,17 @@ pointer with `-EFAULT`) without starting the program. `gotoxy` outside the
 80 by 25 screen and `pci_find` with an id above `0xFFFF` are `-EINVAL`. A
 `read` or `write` of 0 bytes returns 0. `reboot` returns `-EIO` and
 `shutdown` `-ENODEV` when they cannot do it.
+
+Since 0.35 the errors from below the system calls keep their names too
+(ABI review pass 2). A full disk is `-ENOSPC` in `write` and `write_file`,
+not `-EIO`. A stream `write` that fills the disk part way returns the bytes
+that fit, and the next `write` returns `-ENOSPC`. A write to a file deleted
+since it was opened is `-ENOENT`. A write to a pipe with no reader left is
+`-EPIPE`; writing to a pipe's read end, reading from its write end and
+writing to a ramfs file are `-EBADF`. `getarg` copies the whole argument
+and its final 0 or nothing: a buffer too small is `-ERANGE` and a null or
+unwritable one `-EFAULT`. `write_file` of 0 bytes maps its errors like any
+other length.
 
 Two calls keep their old results until 1.0, because they are obsolete and
 nothing new uses them: `SYS_PING` still returns -1 to -5 (the table row), and

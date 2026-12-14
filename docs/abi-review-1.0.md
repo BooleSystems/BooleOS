@@ -12,7 +12,7 @@ freeze (35-C).
 | pass | scope | state |
 |------|-------|-------|
 | 1 | the dispatcher and every handler in `kernel/syscall.c` | done |
-| 2 | error paths below the dispatcher (`fs/`, `pipe`, `exec`, `elf`, `net`) | to do |
+| 2 | error paths below the dispatcher (`fs/`, `pipe`, `exec`, `elf`, `net`) | done |
 | 3 | shared headers, structure by structure, and the libnos API | to do |
 | 4 | `docs/syscalls.md` against the code (R11, R12) | to do |
 
@@ -40,9 +40,14 @@ freeze (35-C).
 | B2 | `gotoxy` accepts any value and keeps the low 8 bits. | `EINVAL` outside the screen. | fixed |
 | B3 | `pci_find` keeps the low 16 bits of the vendor and device ids. | `EINVAL` above `0xFFFF`. | fixed |
 | B4 | `read` of 0 bytes is `EINVAL` and `write` of 0 bytes is 0; a null buffer is `EINVAL` in `read` and `EFAULT` in `write`. | 0 bytes returns 0 in both; null is `EFAULT`. | fixed |
-| B5 | `getarg` cuts the argument without saying so, and returns success when only the final NUL could not be written. | `ERANGE` for a small buffer, `EFAULT` for a bad one. | open |
-| B6 | `write_file` of length 0 returns the file system's result as it is, unlike the other paths. | Check in pass 2 and map it the same way. | open |
-| B7 | The comments in `kernel/syscall.h` still say "-1" for calls that return error codes. The header is part of the interface. | Rewrite them from `docs/syscalls.md`. | open |
+| B5 | `getarg` cuts the argument without saying so, and returns success when only the final NUL could not be written. | `ERANGE` for a small buffer, `EFAULT` for a bad one. | fixed |
+| B6 | `write_file` of length 0 returns the file system's result as it is, unlike the other paths. | Check in pass 2 and map it the same way. | fixed |
+| B7 | The comments in `kernel/syscall.h` still say "-1" for calls that return error codes. The header is part of the interface. | Rewrite them from `docs/syscalls.md`. | fixed |
+| B8 | A full disk comes back from `write` and `write_file` as `EIO`: FAT16 answered a bare -1 for every failure. | `ENOSPC`, and named codes for every FAT16 write failure. | fixed |
+| B9 | A stream `write` that fills the disk part way loses the count of the bytes that did go to disk. | Return the bytes written; the next `write` returns `ENOSPC`. | fixed |
+| B10 | A write to a file deleted since it was opened is `EIO`. | `ENOENT` (`EISDIR` if a directory took its name). | fixed |
+| B11 | A write to a pipe with no reader left is `EIO`, the same as a disk error, so a program cannot tell the two apart. | A new code, `EPIPE` (32). | fixed |
+| B12 | A write to a pipe's read end or to a ramfs file, and a read from a pipe's write end, are `EIO`. | `EBADF`. | fixed |
 
 ### Behavior to write down or decide (R11)
 
@@ -63,6 +68,13 @@ freeze (35-C).
 - `clock`, `icmp_echo`, `seek`, `disk_info`, `disk_io`, `disk_format`,
   `mem_reserve`, `sleep`, `fb_take`, `set_color` and `set_raw_mode` reject
   what they do not know and return named errors.
+- Pass 2: `exec` and the ELF loader (`exec_err`) already give each refusal
+  its own code (`ENOENT`, `ENOEXEC`, `ENOMEM`, `EAGAIN`, `EMFILE`), and so
+  do FAT16's create, mkdir, unlink and rmdir and the network calls. A disk
+  read error is `EIO`, which is what it is.
+- The program ABI number stays 0.34 in `kernel/abi_note.h` for now: the
+  error code changes of 0.35 land before the ABI gets its own number
+  (decision 3 below), which replaces it.
 
 ### Not part of the ABI, noted for a port
 

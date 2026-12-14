@@ -87,7 +87,7 @@ static void copy_file(const char *src, const char *dst) {
         if (r < 0) say_err(src, r);
         if (r == 0) break;
         int w = nos_write(out, g_buf, (unsigned)r);
-        if (w != r) say_err(dst, w < 0 ? w : -NOS_EIO);
+        if (w != r) say_err(dst, w < 0 ? w : -NOS_ENOSPC);   /* short: the disk is full */
         total += (unsigned)r;
     }
     nos_close(in);
@@ -105,7 +105,7 @@ static void copy_boot_image(const char *dst) {
         if (r < 0) say_err("reading the ramfs image", r);
         if (r == 0) break;
         int w = nos_write(out, g_buf, (unsigned)r);
-        if (w != r) say_err(dst, w < 0 ? w : -NOS_EIO);
+        if (w != r) say_err(dst, w < 0 ? w : -NOS_ENOSPC);   /* short: the disk is full */
         off += (uint32_t)r;
     }
     nos_close(out);

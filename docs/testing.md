@@ -342,9 +342,10 @@ and the total is 48. The harness always gives it a marked test disk.
     TCG on a busy host can stretch it.
 41. **Disk full** (Phase 27, marked disk only): in a directory `stfull`
     it writes `keep.txt`, then 64 KB files until the disk is full, then
-    512-byte files until even those fail. Once full: another write fails,
-    a stream write to the failed file returns -1, rewriting `keep.txt` with
-    64 KB fails and leaves `keep.txt` as it was, and every file reads back
+    512-byte files until even those fail. Once full: another write fails
+    with `-ENOSPC`, a stream write to the failed file returns `-ENOSPC`,
+    rewriting `keep.txt` with 64 KB fails with `-ENOSPC` and leaves
+    `keep.txt` as it was, and every file reads back
     byte for byte. It then deletes everything and does it again; the
     second round must fit exactly as many files as the first, or space
     leaked. This test found a real bug: `fat16_write_file()` used to free
@@ -364,7 +365,10 @@ and the total is 48. The harness always gives it a marked test disk.
     `-ESRCH`, `set_raw_mode(2)` `-EINVAL`, the realtime clock `-ENODEV`, an
     unknown clock `-EINVAL`, and the clock or `icmp_echo()` with a kernel
     address `-EFAULT`; `icmp_echo()` with size 0 or sequence 70000 is
-    `-EINVAL`. Then it reads the monotonic clock across three ticks: it must
+    `-EINVAL`. Since 0.35 it also checks that names and arguments are not
+    cut (`-ENAMETOOLONG`, `-E2BIG`), that a write to a pipe with no reader
+    is `-EPIPE` and the wrong end of a pipe is `-EBADF`, and that `getarg()`
+    into 0 bytes is `-ERANGE` and into a null buffer `-EFAULT`. Then it reads the monotonic clock across three ticks: it must
     move forward and, divided down to ticks, agree with `nos_uptime()` within
     one. That division is a 64-bit one, so the test also fails to link if
     libgcc is not linked into programs.

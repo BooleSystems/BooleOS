@@ -900,7 +900,8 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
 /* ── fat16_write_file ───────────────────────────────────────── */
 
 static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const char *buf, uint32_t len) {
-    if (!g_ready || !name || (!buf && len > 0)) return -1;
+    if (!g_ready) return -NOS_ENODEV;
+    if (!name || (!buf && len > 0)) return -NOS_EINVAL;
 
     uint8_t name83[11];
     to_8_3(name, name83);
@@ -908,12 +909,12 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
     fat16_dirent_t existing;
     uint32_t lba, index;
     int found = dir_lookup(parent_cluster, name83, &existing, &lba, &index);
-    if (found != 1) return -1;
+    if (found != 1) return (found < 0) ? -NOS_EIO : -NOS_ENOENT;   /* gone since open */
 
     /* dir_lookup() matches files AND directories (see its comment); a
        plain-file write must never free a directory's cluster chain and
        overwrite its entry as if it were a file. */
-    if (existing.attr & ATTR_DIRECTORY) return -1;
+    if (existing.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
 
     /* dir_lookup() returned right after reading the matching sector
        into dir_buf, with no other disk access in between, so dir_buf
@@ -938,11 +939,11 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
          before the dirent write leaves the old file exactly as it was.
        - Not enough free, but enough once the old chain is freed: the old
          way (free first); the old content cannot be kept anyway.
-       - Not enough either way: -1 with nothing changed. */
+       - Not enough either way: -ENOSPC with nothing changed. */
     uint32_t free_now = fat16_free_cluster_count();
     int replace_in_place = 0;
     if (needed > free_now) {
-        if (needed > free_now + fat16_chain_length(old_first)) return -1;  /* disk full */
+        if (needed > free_now + fat16_chain_length(old_first)) return -NOS_ENOSPC;
         replace_in_place = 1;
         fat16_free_chain(old_first);
     }
@@ -951,10 +952,11 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
     uint32_t first_new = 0;
     uint32_t prev_cluster = 0;
     uint32_t written = 0;
+    int err = -NOS_EIO;      /* what fail: returns */
 
     while (written < len) {
         uint32_t c = fat16_alloc_cluster();
-        if (c == 0) goto fail;  /* only if another writer took the space meanwhile */
+        if (c == 0) { err = -NOS_ENOSPC; goto fail; }  /* another writer took the space meanwhile */
 
         if (prev_cluster == 0) first_new = c;
         else                   fat_set(prev_cluster, c);
@@ -985,14 +987,14 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
     if (!replace_in_place) fat16_free_chain(old_first);
 
     /* flush the FAT to disk */
-    return fat16_flush_fat();
+    return (fat16_flush_fat() < 0) ? -NOS_EIO : 0;
 
 fail:
     /* Give back the clusters of the new chain (nothing on disk refers to
        them; the FAT on disk was not written). Without replace_in_place the
        old chain was never touched, so the file reads as before. */
     fat16_free_chain(first_new);
-    return -1;
+    return err;
 }
 
 /* ── fat16_get_path (cluster -> path, for pwd) ──────────────── */
@@ -1107,21 +1109,23 @@ static int fat16_get_path_l(uint32_t dir_cluster, char *out, uint32_t out_size) 
 static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t pos,
                    const char *buf, uint32_t len,
                    uint32_t *out_first_cluster, uint32_t *out_size) {
-    if (!g_ready || !name || (!buf && len > 0)) return -1;
+    if (!g_ready) return -NOS_ENODEV;
+    if (!name || (!buf && len > 0)) return -NOS_EINVAL;
 
     uint8_t name83[11];
     to_8_3(name, name83);
 
     fat16_dirent_t existing;
-    if (dir_lookup(parent_cluster, name83, &existing, 0, 0) != 1) return -1;
-    if (existing.attr & ATTR_DIRECTORY) return -1;
+    int found = dir_lookup(parent_cluster, name83, &existing, 0, 0);
+    if (found != 1) return (found < 0) ? -NOS_EIO : -NOS_ENOENT;   /* gone since open */
+    if (existing.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
 
     uint32_t first = de_first(&existing);
     uint32_t size  = existing.size;
 
-    if (pos > size) return -1;                 /* no sparse files */
-    if (len > 0xFFFFFFFFu - pos) return -1;    /* pos + len would overflow */
-    if (first < 2 && pos != 0) return -1;      /* inconsistent: no chain but pos > 0 */
+    if (pos > size) return -NOS_EINVAL;               /* no sparse files */
+    if (len > 0xFFFFFFFFu - pos) return -NOS_EINVAL;  /* pos + len would overflow */
+    if (first < 2 && pos != 0) return -NOS_EIO;       /* inconsistent: no chain but pos > 0 */
 
     if (len == 0) {
         if (out_first_cluster) *out_first_cluster = first;
@@ -1135,11 +1139,13 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     int      fresh    = 0;   /* current cluster was allocated by THIS call, so
                                 its old on-disk content is stale garbage */
     uint32_t cluster;
+    int      stop_err = 0;   /* why step 2 stopped early: returned when
+                                nothing was written */
 
     /* ── 1. find (or allocate) the cluster that holds byte `pos` ── */
     if (first < 2) {
         cluster = fat16_alloc_cluster();
-        if (cluster == 0) return -1;           /* disk full, nothing changed */
+        if (cluster == 0) return -NOS_ENOSPC;  /* disk full, nothing changed */
         first     = cluster;
         fat_dirty = 1;
         fresh     = 1;
@@ -1154,7 +1160,7 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
                 next = fat16_alloc_cluster();
                 if (next == 0) {
                     if (fat_dirty) fat16_flush_fat();
-                    return -1;
+                    return -NOS_ENOSPC;
                 }
                 fat_set(cluster, next);
                 fat_dirty = 1;
@@ -1180,12 +1186,13 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
             if (fresh) {
                 for (int i = 0; i < 512; i++) sector_buf[i] = 0;
             } else if (block_read_sector(lba, sector_buf) < 0) {
+                stop_err = -NOS_EIO;
                 break;
             }
         }
         for (uint32_t i = 0; i < n; i++)
             sector_buf[sec_off + i] = (uint8_t)buf[written + i];
-        if (block_write_sector(lba, sector_buf) < 0) break;
+        if (block_write_sector(lba, sector_buf) < 0) { stop_err = -NOS_EIO; break; }
 
         written += n;
         off     += n;
@@ -1194,7 +1201,7 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
             uint32_t next = fat_get(cluster);
             if (next < 2 || fat_is_end(next)) {
                 next = fat16_alloc_cluster();
-                if (next == 0) break;          /* disk full: keep what we have */
+                if (next == 0) { stop_err = -NOS_ENOSPC; break; }  /* disk full: keep what we have */
                 fat_set(cluster, next);
                 fat_dirty = 1;
                 fresh     = 1;
@@ -1210,21 +1217,25 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     uint32_t new_size = size;
     if (pos + written > new_size) new_size = pos + written;
 
-    if (fat_dirty && fat16_flush_fat() < 0) return -1;
+    if (fat_dirty && fat16_flush_fat() < 0) return -NOS_EIO;
 
     if (new_size != size || first != de_first(&existing)) {
         fat16_dirent_t again;
         uint32_t dlba, dindex;
-        if (dir_lookup(parent_cluster, name83, &again, &dlba, &dindex) != 1) return -1;
+        int again_found = dir_lookup(parent_cluster, name83, &again, &dlba, &dindex);
+        if (again_found != 1) return (again_found < 0) ? -NOS_EIO : -NOS_ENOENT;
         fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + dindex;
         de_set_first(entry, first);
         entry->size          = new_size;
-        if (block_write_sector(dlba, dir_buf) < 0) return -1;
+        if (block_write_sector(dlba, dir_buf) < 0) return -NOS_EIO;
     }
 
     if (out_first_cluster) *out_first_cluster = first;
     if (out_size)          *out_size          = new_size;
-    return (written > 0) ? (int)written : -1;
+    /* A short count (some bytes, then the disk filled up or failed) is
+       returned as it is; the caller sees the reason on its next write. */
+    if (written > 0) return (int)written;
+    return stop_err ? stop_err : -NOS_EIO;
 }
 
 static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,

@@ -235,11 +235,11 @@ static int st_full_write(int i, uint32_t len) {
     char name[16];
     st_full_name(name, i);
     int fd = nos_create(name);
-    if (fd < 0) return -1;
+    if (fd < 0) return fd;
     st_full_fill(i, len);
     int r = nos_write_file(fd, g_full_buf, len);
     nos_close(fd);
-    return r == 0 ? 0 : -1;
+    return r;   /* 0, or the error code (ENOSPC once the disk is full) */
 }
 
 /* 1 if f<i>.bin holds exactly `len` bytes of pattern i. */
@@ -1806,12 +1806,16 @@ void _start(int argc, char **argv, char **envp) {
             if (round == 0) {
                 n1 = n; s1 = sm;
                 /* the disk is full now */
-                if (st_full_write(2000, 512) == 0) { why = "a write on a full disk succeeded"; break; }
+                int fw = st_full_write(2000, 512);
+                if (fw == 0) { why = "a write on a full disk succeeded"; break; }
+                if (fw != -NOS_ENOSPC) { why = "a write on a full disk did not return -ENOSPC"; break; }
                 char name[16];
                 st_full_name(name, n);       /* exists, empty, from the failed write */
                 int fd = nos_open(name);
+                int sw = fd < 0 ? 0 : nos_write(fd, "abcd", 4);
                 if (fd < 0)                           why = "the file of the failed write is gone";
-                else if (nos_write(fd, "abcd", 4) >= 0) why = "a stream write on a full disk succeeded";
+                else if (sw >= 0)                     why = "a stream write on a full disk succeeded";
+                else if (sw != -NOS_ENOSPC)           why = "a stream write on a full disk did not return -ENOSPC";
                 if (fd >= 0) nos_close(fd);
                 if (why) break;
                 /* rewrite keep.txt with 64 KB: does not fit, must change nothing */
@@ -1820,6 +1824,7 @@ void _start(int argc, char **argv, char **envp) {
                 int kr = kfd < 0 ? -1 : nos_write_file(kfd, g_full_buf, ST_FULL_CHUNK);
                 if (kfd >= 0) nos_close(kfd);
                 if (kr == 0) { why = "a 64 KB rewrite fit on a full disk"; break; }
+                if (kr != -NOS_ENOSPC) { why = "a 64 KB rewrite on a full disk did not return -ENOSPC"; break; }
                 int kfd2 = nos_open("keep.txt");
                 static char kb[sizeof(keep)];
                 int kn = kfd2 < 0 ? -1 : st_read_n(kfd2, kb, (int)sizeof(keep) - 1);
@@ -1936,6 +1941,25 @@ void _start(int argc, char **argv, char **envp) {
             else if (nos_syscall(SYS_GOTOXY, 80, 0, 0) != -NOS_EINVAL) why = "gotoxy off the screen did not return -EINVAL";
             else if (nos_pci_find(0x10000u, 0) != -NOS_EINVAL)   why = "pci_find of a 17 bit id did not return -EINVAL";
             else if (nos_read(0, &c, 0) != 0)                    why = "a read of 0 bytes did not return 0";
+        }
+        /* Phase 35-A pass 2: errors from below the dispatcher keep their
+           name. A pipe with no read end is EPIPE, the wrong end of a pipe
+           is EBADF, and getarg never cuts the argument (this copy has an
+           empty one, so a buffer of 0 bytes is ERANGE and 1 byte fits). */
+        if (!why) {
+            int p[2], q[2];
+            char gb[4];
+            if (nos_pipe(p) != 0 || nos_pipe(q) != 0)             why = "nos_pipe() failed";
+            else {
+                nos_close(p[0]);
+                if (nos_write(p[1], "x", 1) != -NOS_EPIPE)        why = "a write to a pipe with no reader did not return -EPIPE";
+                else if (nos_write(q[0], "x", 1) != -NOS_EBADF)   why = "a write to a pipe's read end did not return -EBADF";
+                else if (nos_read(q[1], &c, 1) != -NOS_EBADF)     why = "a read from a pipe's write end did not return -EBADF";
+                nos_close(p[1]); nos_close(q[0]); nos_close(q[1]);
+            }
+            if (!why && nos_getarg(gb, 0) != -NOS_ERANGE)          why = "getarg into 0 bytes did not return -ERANGE";
+            else if (!why && nos_getarg((char *)0, 4) != -NOS_EFAULT) why = "getarg into a null buffer did not return -EFAULT";
+            else if (!why && (nos_getarg(gb, 1) != 0 || gb[0] != 0)) why = "getarg of an empty argument into 1 byte failed";
         }
         if (!why) {
             uint32_t t0 = nos_uptime(), spins = 0;

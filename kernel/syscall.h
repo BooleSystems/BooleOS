@@ -4,49 +4,55 @@
 
 #include <stdint.h>
 
-#define SYS_WRITE   1  /* write(fd, buf, len)               → bytes         */
+/* Every call that can fail returns a negative code from nos_errno.h
+   (NOS_ERR(e) as a uint32_t; "an error" below). docs/syscalls.md lists the
+   codes of each call. The one exception is the obsolete SYS_PING, which
+   keeps its own -1 to -5. */
+
+#define SYS_WRITE   1  /* write(fd, buf, len)               → bytes, or an error */
 #define SYS_EXIT    2  /* exit(code)                        → does not return */
 #define SYS_YIELD   3  /* yield()                           → 0             */
 #define SYS_GETPID  4  /* getpid()                          → pid           */
-#define SYS_READ    5  /* read(fd, buf, len)                → bytes read    */
+#define SYS_READ    5  /* read(fd, buf, len)                → bytes read, or an error */
 #define SYS_UPTIME  6  /* uptime()                          → ticks         */
 #define SYS_MEMINFO 7  /* meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0     */
 #define SYS_PS      8  /* ps()   — prints process table via VGA → 0        */
-#define SYS_KILL    9  /* kill(pid)                         → 0 or -1       */
-#define SYS_EXEC   10  /* exec(name)                        → pid or -1     */
-#define SYS_OPEN     11  /* open(name)                      → fd or -1      */
-#define SYS_CLOSE    12  /* close(fd)                       → 0 or -1       */
+#define SYS_KILL    9  /* kill(pid)                         → 0, or an error */
+#define SYS_EXEC   10  /* exec(name, arg)                   → pid, or an error */
+#define SYS_OPEN     11  /* open(name)                      → fd, or an error */
+#define SYS_CLOSE    12  /* close(fd)                       → 0, or an error */
 #define SYS_READ_RAW  13  /* read_raw() → scancode|ctrl<<8 (blocking)       */
 #define SYS_GOTOXY    14  /* gotoxy(col, row)               → 0             */
 #define SYS_CLEAR     15  /* clear()                        → 0             */
-#define SYS_GETARG    16  /* getarg(buf, len)               → bytes or -1   */
+#define SYS_GETARG    16  /* getarg(buf, len)               → length, or an error;
+                                  the whole argument and its 0, never cut (-ERANGE) */
 #define SYS_KBD_FLUSH  17  /* kbd_flush() — flushes keyboard buffers → 0    */
 #define SYS_SETCOLOR      18  /* set_color(fg, bg)              → 0             */
 #define SYS_SET_RAW_MODE  19  /* set_raw_mode(1/0) — disables SYS_READ echo    */
 #define SYS_WAIT          20  /* wait(pid) — blocks until pid terminates → 0   */
 #define SYS_READDIR       21  /* readdir(path) — lists files (ramfs + FAT16) via VGA;
                                   path may be NULL/empty for the caller's cwd */
-#define SYS_WRITE_FILE    22  /* write_file(fd, buf, len) — saves to FAT16 → 0/-1 */
-#define SYS_CREATE        23  /* create(name) — opens or creates a FAT16 file → fd or -1 */
+#define SYS_WRITE_FILE    22  /* write_file(fd, buf, len) — saves to FAT16 → 0, or an error */
+#define SYS_CREATE        23  /* create(name) — opens or creates a FAT16 file → fd, or an error */
 #define SYS_PCI_LIST      24  /* pci_list() — prints the PCI device table via VGA → device count */
-#define SYS_FORK          25  /* fork() — duplicates the caller → child's pid (parent), 0 (child), -1 on failure */
-#define SYS_CHDIR         26  /* chdir(path) — changes the caller's FAT16 cwd → 0 or -1 (cwd unchanged on failure) */
-#define SYS_MKDIR         27  /* mkdir(path) — creates a directory on FAT16 → 0 or -1 */
-#define SYS_PIPE          28  /* pipe(fds[2]) — creates a pipe; fds[0]=read end, fds[1]=write end → 0 or -1 */
+#define SYS_FORK          25  /* fork() — duplicates the caller → child's pid (parent), 0 (child), or an error */
+#define SYS_CHDIR         26  /* chdir(path) — changes the caller's FAT16 cwd → 0, or an error (cwd unchanged) */
+#define SYS_MKDIR         27  /* mkdir(path) — creates a directory on FAT16 → 0, or an error */
+#define SYS_PIPE          28  /* pipe(fds[2]) — creates a pipe; fds[0]=read end, fds[1]=write end → 0, or an error */
 #define SYS_EXEC_PIPE     29  /* exec_pipe(name, stdin_fd, stdout_fd) — like exec(), but the new
                                   process's fd 0/1 are redirected to the caller's already-open
                                   stdin_fd/stdout_fd (each may be (uint32_t)-1 for "no redirect") →
-                                  pid or -1 */
+                                  pid, or an error */
 #define SYS_GETCWD        30  /* getcwd(buf, len) — writes the caller's cwd as an absolute
-                                  path ("/", "/FOO/BAR") into buf → path length, or -1 */
-#define SYS_REBOOT        31  /* reboot() — resets the machine → does not return; -1 if it failed */
-#define SYS_SHUTDOWN      32  /* shutdown() — powers the machine off → does not return; -1 if unsupported/failed */
+                                  path ("/", "/FOO/BAR") into buf → path length, or an error */
+#define SYS_REBOOT        31  /* reboot() — resets the machine → does not return; an error if it failed */
+#define SYS_SHUTDOWN      32  /* shutdown() — powers the machine off → does not return; an error if unsupported/failed */
 
 #define SYS_PCI_FIND      33  /* pci_find(vendor, device) — looks a device up in the PCI table → 1 if present, 0 if not */
 #define SYS_PAGEREF       34  /* pageref(addr) — reference count of the physical page behind the caller's
-                                  address addr (1 = private, N = shared copy-on-write by N processes) → count, or -1 */
-#define SYS_UNLINK        35  /* unlink(path) — deletes a FAT16 file → 0, or -1 (missing, a directory, open by any process) */
-#define SYS_RMDIR         36  /* rmdir(path) — deletes an empty FAT16 directory → 0, or -1 (missing, not empty, a file,
+                                  address addr (1 = private, N = shared copy-on-write by N processes) → count, or an error */
+#define SYS_UNLINK        35  /* unlink(path) — deletes a FAT16 file → 0, or an error (missing, a directory, open by any process) */
+#define SYS_RMDIR         36  /* rmdir(path) — deletes an empty FAT16 directory → 0, or an error (missing, not empty, a file,
                                   root/"."/"..", or some process's cwd) */
 #define SYS_PING          37  /* ping(ip, seq, timeout_ticks) — one ICMP echo request to ip (host order,
                                   10.0.2.2 = 0x0A000202), waits for its reply (timeout 0 = 100 ticks,
@@ -54,22 +60,22 @@
                                   -2 next hop did not answer ARP, -3 timeout, -4 another ping in
                                   flight, -5 send failed (kernel/net/icmp.h) */
 #define SYS_USB_LIST      38  /* usb_list() — prints the USB devices found at boot via VGA → device
-                                  count, or -1 if there is no running xHCI controller */
+                                  count, or an error if there is no running xHCI controller */
 #define SYS_INPUT_EVENT   39  /* input_event(ev, flags) — next Deflection event (input_event_t,
                                   kernel/input_event.h) copied to ev. flags: INPUT_EV_BLOCK waits
                                   for one, INPUT_EV_FLUSH first drops the events queued before
                                   the call. Reading an event also drops the typed characters,
                                   so they do not reach the shell later → 1, 0 if none and not
-                                  blocking, -1 bad pointer */
+                                  blocking, or an error */
 #define SYS_FB_INFO       40  /* fb_info(info) — the framebuffer's size (fb_info_t, kernel/fb_info.h)
-                                  → 0, or -1 in VGA text mode or on a bad pointer (Phase 28-B) */
+                                  → 0, or an error in VGA text mode or on a bad pointer (Phase 28-B) */
 #define SYS_FB_TAKE       41  /* fb_take(on) — on=1: this process takes the screen; the console
                                   stops drawing (it keeps its text). on=0: gives it back and the
-                                  console is drawn again; exiting gives it back too → 0, or -1
+                                  console is drawn again; exiting gives it back too → 0, or an error
                                   in text mode or when another process has it */
 #define SYS_FB_BLIT       42  /* fb_blit(rect, pixels) — copies 0x00RRGGBB pixels to the screen
                                   (fb_rect_t, kernel/fb_info.h); only while this process has the
-                                  screen → 0, or -1 (not the owner, bad pointer, bad size) */
+                                  screen → 0, or an error (not the owner, bad pointer, bad size) */
 #define SYS_CLOCK         43  /* clock(which, ns) — NOS_CLOCK_MONOTONIC: nanoseconds since boot into the
                                   uint64_t at ns (kernel/clock_ping.h) → 0, or -EINVAL (unknown which),
                                   -ENODEV (NOS_CLOCK_REALTIME: no RTC driver yet), -EFAULT (Phase 29) */

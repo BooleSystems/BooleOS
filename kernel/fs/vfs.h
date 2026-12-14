@@ -46,7 +46,9 @@ int  vfs_open (uint32_t cwd_cluster, const char *name, vfs_fd_t *fd);
    the containing directory has no free space. */
 int  vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd);
 
-/* Reads up to len bytes starting at fd->pos. Returns bytes read or -1. */
+/* Reads up to len bytes starting at fd->pos. Returns bytes read (0 at the
+   end) or a negative NOS_* code: EBADF (not open, or a pipe's write end),
+   EINVAL, ENODEV, EIO. */
 int  vfs_read (vfs_fd_t *fd, char *buf, uint32_t len);
 
 /* Closes the fd (marks it as unused). */
@@ -57,10 +59,12 @@ void vfs_close(vfs_fd_t *fd);
    needed, a pipe's write end appends to the pipe. Consecutive calls
    ACCUMULATE. For FAT16 this uses fd->parent_cluster/fd->name (captured
    at open/create time), NOT the caller's current cwd — independent of
-   any cd() between opening and writing. Returns 0 if all len bytes were
-   written, -1 otherwise (backend doesn't support writes, I/O error, disk
-   full — in which case the part that did fit is kept — or a pipe whose
-   read end has been fully closed, see kernel/pipe.h). */
+   any cd() between opening and writing. Returns the bytes written, which
+   is fewer than len when the disk filled up or failed part way (the part
+   that fit is kept and fd->pos moves past it), or, when nothing was
+   written, a negative NOS_* code: EBADF (not open, ramfs, a pipe's read
+   end), EPIPE (no read end left, see kernel/pipe.h), ENOSPC, EIO, ENOENT
+   (the file was deleted), EISDIR. */
 int  vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len);
 
 /* Whole-file replace (FAT16 only): the file's entire content becomes
@@ -69,7 +73,8 @@ int  vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len);
    is NOT a stream write. It leaves fd->pos where it was (clamped to the new
    size) and refreshes fd->first/fd->size, so the same fd can keep reading
    or writing the new content (since 0.31). Returns 0
-   on success, -1 on error or a non-FAT16 fd. */
+   on success or a negative NOS_* code as fat16_write_file(), EBADF for a
+   non-FAT16 fd. */
 int  vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len);
 
 /* Adds one reference to fd's underlying resource, if that resource is

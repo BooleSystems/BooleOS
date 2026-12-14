@@ -256,7 +256,10 @@ static uint32_t sys_write(uint32_t fd, const char *buf, uint32_t len) {
             int r = vfs_write(f, kchunk, want);
             if (r < 0) return (total > 0) ? total : (r < -1 ? (uint32_t)r : NOS_ERR(NOS_EIO));
 
-            total += want;
+            total += (uint32_t)r;
+            /* A short write (the disk filled up or failed part way) returns
+               the count so far; the next write reports why (ENOSPC, EIO). */
+            if ((uint32_t)r < want) break;
         }
         return total;
     }
@@ -783,19 +786,22 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     return pid;
 }
 
+/* Copies the whole argument and its final 0, or nothing: a buffer too small
+   for both is ERANGE (the argument is never cut, ABI review B5), and a
+   buffer that is not writable user memory, final byte included, is EFAULT. */
 static uint32_t sys_getarg(char *user_buf, uint32_t len) {
-    if (!user_buf || len == 0) return NOS_ERR(NOS_EINVAL);
+    if (!user_buf) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t n = 0;
-    while (n < len - 1 && cur->exec_arg[n]) {
-        char *kp = user_kptr_write(cur, (uaddr_t)user_buf + n);
+    while (n < PROCESS_ARG_MAX - 1 && cur->exec_arg[n]) n++;
+    if (len < n + 1) return NOS_ERR(NOS_ERANGE);
+    if (!user_ptr_valid(cur, (uaddr_t)user_buf, n + 1)) return NOS_ERR(NOS_EFAULT);
+    for (uint32_t i = 0; i <= n; i++) {
+        char *kp = user_kptr_write(cur, (uaddr_t)user_buf + i);
         if (!kp) return NOS_ERR(NOS_EFAULT);
-        *kp = cur->exec_arg[n];
-        n++;
+        *kp = (i < n) ? cur->exec_arg[i] : '\0';
     }
-    char *kp = user_kptr_write(cur, (uaddr_t)user_buf + n);
-    if (kp) *kp = '\0';
     return n;
 }
 
@@ -1068,7 +1074,10 @@ static uint32_t sys_write_file(uint32_t fd, uint32_t user_buf, uint32_t len) {
     vfs_fd_t *f = &fd_table[slot][idx];
     if (!f->used || f->backend != VFS_FAT16) return NOS_ERR(NOS_EBADF);
 
-    if (len == 0) return (uint32_t)vfs_write_all(f, (const char *)0, 0);
+    if (len == 0) {
+        int r0 = vfs_write_all(f, (const char *)0, 0);   /* truncate */
+        return (r0 < 0) ? (r0 < -1 ? (uint32_t)r0 : NOS_ERR(NOS_EIO)) : 0;
+    }
     if (len > SYS_WRITE_FILE_MAX_LEN) return NOS_ERR(NOS_EINVAL);
 
     process_t *cur = process_current();
