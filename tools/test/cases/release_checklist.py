@@ -56,11 +56,13 @@ def run(ctx):
     bad = []
     vh = read("kernel", "version.h")
     ver, phase, desc = (macro(vh, n) for n in ("BOOLEOS_VERSION", "BOOLEOS_PHASE", "BOOLEOS_PHASE_DESC"))
-    if not ver or not re.fullmatch(r"\d+\.\d+\.\d+", ver):
-        bad.append("kernel/version.h: BOOLEOS_VERSION is %r, want a clean X.Y.Z (no -nightly)" % ver)
+    # a release is X.Y.Z, or a release candidate X.Y.Z-rc.N (CLAUDE.md, 35-E)
+    if not ver or not re.fullmatch(r"\d+\.\d+\.\d+(-rc\.\d+)?", ver):
+        bad.append("kernel/version.h: BOOLEOS_VERSION is %r, want a clean X.Y.Z or X.Y.Z-rc.N (no -nightly)" % ver)
         raise TestFailure("; ".join(bad))
-    major, minor, patch = ver.split(".")
-    if phase and patch == "0" and phase != minor:
+    major, minor, patch = ver.split("-")[0].split(".")
+    # phases number the 0.x minors; 1.0 closes Phase 35
+    if phase and major == "0" and patch == "0" and phase != minor:
         bad.append("kernel/version.h: BOOLEOS_PHASE %s != MINOR %s" % (phase, minor))
 
     # CHANGELOG: nothing left under [Unreleased], newest heading is this version
@@ -92,8 +94,11 @@ def run(ctx):
 
     # every table row has *since* and *status* (docs/compatibility.md, R12):
     # since is a released minor not newer than this one, status is one of the
-    # three states, and nothing is stable before 1.0
+    # three states, and nothing is stable before the final 1.0: the release
+    # candidates (1.0.0-rc.N) still carry the ABI 1.0 candidate, which may
+    # change until v1.0.0 (docs/abi-review-1.0.md, "The freeze")
     vkey = tuple(int(x) for x in ver.split(".")[:2])
+    final = vkey >= (1, 0) and "-" not in ver
     for name, num in re.findall(r"#define\s+(SYS_\w+)\s+(\d+)", sysh):
         m = re.search(r"^\|\s*%s\s*\|\s*`%s`\s*\|\s*(\d+\.\d+)\s*\|\s*(\w+)" % (num, name), sdoc, re.M)
         if not m:
@@ -104,11 +109,11 @@ def run(ctx):
             bad.append("docs/syscalls.md: %s says since %s, newer than %s" % (name, since, ver))
         if status not in ("testing", "stable", "obsolete"):
             bad.append("docs/syscalls.md: %s has status %r" % (name, status))
-        elif status == "stable" and vkey < (1, 0):
+        elif status == "stable" and not final:
             bad.append("docs/syscalls.md: %s is stable before 1.0" % name)
-        # from 1.0 every call is promised or obsolete; pageref alone stays a
-        # test call outside the promise (docs/abi-review-1.0.md, C4)
-        elif status == "testing" and vkey >= (1, 0) and name != "SYS_PAGEREF":
+        # from v1.0.0 every call is promised or obsolete; pageref alone stays
+        # a test call outside the promise (docs/abi-review-1.0.md, C4)
+        elif status == "testing" and final and name != "SYS_PAGEREF":
             bad.append("docs/syscalls.md: %s is still testing at %s" % (name, ver))
 
     # this release keeps its abicheck for the compat case (tools/compat/README.md)
@@ -138,7 +143,7 @@ def run(ctx):
 
     # previous release snapshot is an earlier version
     pv = read("tools", "prev", "VERSION").strip()
-    key = lambda v: tuple(int(x) for x in v.split("."))
+    key = lambda v: tuple(int(x) for x in v.split("-")[0].split("."))
     if key(pv) >= key(ver):
         bad.append("tools/prev/VERSION is %s, want a version older than %s" % (pv, ver))
 

@@ -16,14 +16,16 @@ before the kernel touches it, see [security.md](security.md).
 
 *since* is the first release that has the call. *status* uses the three
 states of Linux's `Documentation/ABI` ([compatibility.md](compatibility.md)
-R12): `testing` may still change before 1.0, which freezes it as `stable`;
+R12): `testing` may still change before `v1.0.0`, which freezes it as `stable`;
 `obsolete` keeps working, unchanged, and names the call a new program uses
-instead. No call is `stable` before 1.0. The freeze (35-C) removed the two
+instead. No call is `stable` before `v1.0.0`. 35-C removed the two
 calls Phase 29 had marked to leave at 1.0, `SYS_UPTIME` (6) and `SYS_PING`
 (37): their rows say `removed in 1.0`, and their numbers are never given to
-another call. From the freeze on, a change follows Phase 29: a new number,
-the old call kept and marked `obsolete` (as `SYS_MEMINFO` is, for
-`SYS_SYSINFO`). The 1.0 release turns every `testing` row into `stable`,
+another call, and set the ABI to the 1.0 candidate. During the release
+candidates (`v1.0.0-rc.N`) the candidate may still change if testing finds a
+problem; from `v1.0.0` a change follows Phase 29: a new number, the old call
+kept and marked `obsolete` (as `SYS_MEMINFO` is, for `SYS_SYSINFO`). The
+`v1.0.0` release turns every `testing` row into `stable`,
 except `SYS_PAGEREF`, a test call kept outside the promise (`release_checklist`
 checks this).
 

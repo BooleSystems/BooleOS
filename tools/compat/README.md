@@ -33,11 +33,12 @@ order. Blank output lines are ignored.
 Before 1.0 the interface could still change on purpose; when it did, a stored
 `.out` was updated in the same commit, with a line in CHANGELOG.md.
 
-**Since the freeze (35-C)** the kernel takes only programs built for ABI 1.0
+**Since 35-C** the kernel takes only programs built for ABI 1.0
 or later. Every program stored here from before 1.0 (`0.27/` to `0.34/`) is
 expected to be refused with "this program is from an old version of BooleOS,
 recompile it", and must not start; its `.out` is kept as the record of what
 it printed but is no longer read. The release candidate's
-`1.0/ABICHECK.BAPP` is the first program the case runs as before, and from
-then on a stored `.out` never changes: those programs are the suite every 1.x
-kernel must pass.
+`1.0/ABICHECK.BAPP` is the first program the case runs as before. Until
+`v1.0.0` the 1.0 programs may be rebuilt, if testing a release candidate
+changes the ABI 1.0 candidate; from `v1.0.0` a stored `.out` never changes:
+those programs are the suite every 1.x kernel must pass.

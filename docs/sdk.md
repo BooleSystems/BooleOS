@@ -1,6 +1,6 @@
 # Writing programs for BooleOS
 
-The SDK is called **Anode**: the other pole of Cathode in the picture-tube names the project's parts use (Cathode draws the screen, Raster is the launcher, Deflection routes input, Balun runs BooleOS programs on another system), the side that receives what a program makes. Until 1.0 it lives in this repository (`sdk/`, `user/lib/` and this guide), because the ABI still changes with each version and the SDK has to move with the kernel. After 1.0 it becomes a package of its own (see ROADMAP, "After 1.0: Anode").
+The SDK is called **Anode**: the other pole of Cathode in the picture-tube names the project's parts use (Cathode draws the screen, Raster is the launcher, Deflection routes input, Balun runs BooleOS programs on another system), the side that receives what a program makes. It lives in this repository (`sdk/`, `user/lib/` and this guide). The ABI it targets is the 1.0 candidate, frozen for good at `v1.0.0`, so it can become a package of its own after 1.0 (see ROADMAP, "After 1.0: Anode"). For a walk through writing, shipping and keeping an app working, read [app-guide.md](app-guide.md) first.
 
 This guide is for **writing a BooleOS program from the outside**: you do not need to know how the kernel works, only what a program looks like, how to build it, how to get it onto a disk and run it, and what the small user library offers. (For how the system itself is built, see [kernel.md](kernel.md), [syscalls.md](syscalls.md) and the other technical documents.)
 
@@ -26,9 +26,9 @@ void _start(void) {
 The rules:
 
 - The entry point is **`_start`**. There is no `main()` and no C runtime. From 0.31 `_start` can take `int argc, char **argv, char **envp` (see "Starting a program" below); `void _start(void)` keeps working.
-- There is **no libc**. Use the small library that ships with the system (below): system-call wrappers (`nos_*`), the usual string/memory functions and a minimal `printf`.
+- There is no full libc. Use the library that ships with the system (below): system-call wrappers (`nos_*`), a minimal `printf`, and from 0.34 a small C library with the usual headers ("The C library").
 - The program **must end with `nos_exit()`**: `_start` has nowhere to return to.
-- No dynamic memory: there is no `malloc()`. Use fixed-size arrays (globals or locals). The stack is small (8 KB), so keep big buffers `static`.
+- Memory comes from `malloc` and `free` in the C library (from 0.34), or fixed-size arrays. The stack is small (8 KB), so keep big buffers `static` or allocated.
 - Programs are 32-bit x86 ELF executables linked at `0x01000000`; the `sdk/Makefile` produces exactly that, so you never deal with the format yourself.
 - Every program built with libnos carries a small note with the BooleOS ABI version it was built for (since 0.28, `kernel/abi_note.h`). You do nothing for it: linking libnos adds it. A program built for a newer BooleOS is refused with "needs a newer BooleOS (ABI X.Y)"; from 1.0, a program built before 1.0 is refused with "recompile it" (docs/compatibility.md R10).
 - A program that needs a graphical screen or SSE2 says so with one line in one of its source files, `NOS_APP_INFO("Name", "1.0", NOS_REQ_SCREEN);` (name up to 31 characters, version up to 15). It also gives the program's name and version. Without it a program on a text screen starts and its `fb_info` call fails; with it, `run` refuses it with "this program needs a graphical screen".
@@ -100,8 +100,8 @@ The edit-run loop is: change the `.c` file, `make inject PROG=...`, start QEMU, 
 - The disk keeps the file until you delete `build/disk.img` (`make clean` in `tools/` does), so you inject once per change, not once per run.
 - File names can be long since 0.35 (up to 255 characters, docs/filesystem.md "Long names"): `my_long_program.bapp` is fine. Names are case-insensitive and keep the case they were made with. Before 0.35 only 8.3 names worked (8 characters, a dot, 3).
 - A program on the disk can be run from any directory with a path (`run docs/hello.bapp`), relative to your current directory, like any file. Programs that ship inside the ISO (`shell`, `cat`, `edit`, ...) are looked up first and cannot be replaced by a file with the same name on the disk.
-- `run` starts the program and returns to the prompt immediately; the program's output appears on the same screen.
-- Programs launched with `run` get no arguments. (A program can start another one with an argument using `nos_exec(name, arg)` and read it with `nos_getarg()`.)
+- `run` starts the program and waits for it to end before the prompt comes back (since 0.35); Ctrl+C ends it early unless the program reads the keyboard itself (docs/shell.md). `run prog &` starts it in the background and returns at once.
+- `run prog a b` passes everything after the name as the program's arguments, split into `argv` (since 0.31). A program starts another one with `nos_spawn` (arguments and standard fds) and learns how it ended with `nos_wait_status`.
 - A program file can be at most 16 MB, and code, data and `.bss` together must fit below the user stack at 32 MB (programs are linked at 16 MB). The kernel reads the whole file into its heap before loading it.
 
 If the shell says `[EXEC] not found: name`, the file is not on the disk (or the name is wrong). `[EXEC] elf_load failed: name` means the file is not a valid BooleOS program (for example it was built with the wrong compiler or flags, or it is cut short).
@@ -140,11 +140,11 @@ The header `user/lib/booleos.h` is the reference; what each system call does is 
 
 **Process and time:** `nos_exit(code)`, `nos_getpid()`, `nos_yield()`, `nos_clock(NOS_CLOCK_MONOTONIC, &ns)` (nanoseconds since boot in a `uint64_t`, 0.29+; `nos_uptime()` was removed at 1.0), `nos_sleep(ms)`, `nos_fork()`, `nos_wait(pid)`, `nos_kill(pid)`, `nos_ps()`, `nos_sysinfo(&info)` (`nos_meminfo()` is obsolete since 1.0).
 
-**Running other programs:** `nos_exec(name, arg)`, `nos_exec_pipe(name, stdin_fd, stdout_fd)`, `nos_pipe(fds)`.
+**Running other programs:** `nos_spawn(&req)` and `nos_spawn_simple(name, arg, in_fd, out_fd)` (arguments and standard fds), `nos_wait_status(pid, &status, flags)` (how it ended), `nos_exec(name, arg)`, `nos_exec_pipe(name, stdin_fd, stdout_fd)`, `nos_pipe(fds)`.
 
 **Input and output:** `nos_write(fd, buf, len)` and `nos_read(fd, buf, len)` (fd 1 is the screen, fd 0 the keyboard), `nos_read_raw()`, `nos_set_raw_mode()`, `nos_kbd_flush()`, `nos_clear()`, `nos_gotoxy(col, row)`, `nos_setcolor(fg, bg)`.
 
-**Files and directories:** `nos_open(name)`, `nos_create(name)`, `nos_close(fd)`, `nos_read`/`nos_write` on file descriptors, `nos_write_file(fd, buf, len)` (replace the whole file), `nos_readdir(path)` (prints a listing), `nos_chdir(path)`, `nos_mkdir(path)`, `nos_unlink(path)` (delete a file; fails if it is open anywhere), `nos_rmdir(path)` (delete an empty directory; fails if it is some process's cwd), `nos_getcwd(buf, len)`.
+**Files and directories:** `nos_open(name)`, `nos_create(name)`, `nos_close(fd)`, `nos_read`/`nos_write` on file descriptors, `nos_write_file(fd, buf, len)` (replace the whole file), `nos_readdir(path)` (prints a listing), `nos_chdir(path)`, `nos_mkdir(path)`, `nos_unlink(path)` (delete a file; fails if it is open anywhere), `nos_rmdir(path)` (delete an empty directory; fails if it is some process's cwd), `nos_getcwd(buf, len)`, `nos_stat(path, &st)` (whether a name is a file or a directory, and its size), `nos_dir_read(path, index, &ent)` (one directory entry at a time, for programs; `nos_readdir` prints for people), `nos_rename(old, new)` (move or rename a file or directory, 0.35; never replaces an existing name).
 
 **Disk (0.32, for installers):** `nos_disk_info(&info)`, `nos_disk_io(&req)` (whole sectors by LBA, only while no volume is mounted), `nos_disk_format(&req)` (an empty FAT32 volume, then mounted), `nos_boot_image(offset, buf, len)` (the ramfs image the system booted with); the structures are in `kernel/disk_api.h`. `user/install.c` is the example.
 
@@ -186,6 +186,6 @@ From 0.34 a program can be written against the usual headers: `<stdio.h>`, `<std
 
 - **Memory.** `malloc` divides the program's one block of `SYS_MEM_RESERVE`, taken at the first call: 16 MB, or half of it again and again on a small machine. `nos_heap_size()` changes the size before that. A program that uses `malloc` must not call `nos_mem_reserve()` itself.
 - **Files.** `FILE` sits on the file system calls, with a 4 KB buffer per open file and at most 8 open. File names are what the FAT driver takes (long names since 0.35). Data still in the buffer is written by `fflush`, `fclose` and `exit`; `nos_exit()` and returning without them lose it.
-- **`rename`** copies the file and removes the old one, because there is no system call for it. A power loss in the middle can leave both, or only a partial new one.
+- **`rename`** moves or renames a file or directory with `nos_rename`, without copying it, and replaces an existing file at the new name as C expects (`nos_rename` alone never replaces one).
 - **`sscanf`** takes `%d %i %u %x %o %c %s` and a width, nothing else.
 - **`system`** always returns -1.

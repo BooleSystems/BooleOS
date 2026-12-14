@@ -139,10 +139,17 @@ sees, so they land before the ABI is frozen.
 ## The freeze (35-C)
 
 Done on the nightly after every finding above was fixed or kept: the ABI is
-1.0 (`kernel/abi_note.h`), the note is required and the oldest ABI taken is
-1.0, `uptime` and `ping` are removed (C5), `meminfo` is obsolete (A7), and
-the system call table and the structures are locked. From here a change
-follows Phase 29: a new number, and the old call kept and marked `obsolete`.
-The `compat` programs stored by the release candidate (`tools/compat/1.0/`)
-become the suite every 1.x kernel must pass; the ones from before 1.0 are
-checked to be refused.
+the 1.0 candidate (`kernel/abi_note.h`), the note is required and the oldest
+ABI taken is 1.0, `uptime` and `ping` are removed (C5), and `meminfo` is
+obsolete (A7).
+
+**It is a candidate, not yet final.** The owner tests the release
+candidates (`v1.0.0-rc.N`, DOOM and the rest) on real machines. If a test
+shows a problem in the interface, the candidate may still change, in place:
+the change is written in this file, `kernel/abi_note.h` stays at 1.0, and
+the stored 1.0 `compat` programs are rebuilt. The ABI is frozen for good at
+`v1.0.0`, which the owner tags after his own test. From then on a change
+follows Phase 29: a new number, and the old call kept and marked `obsolete`;
+the `compat` programs stored for 1.0 (`tools/compat/1.0/`) become the suite
+every 1.x kernel must pass, and the ones from before 1.0 are checked to be
+refused.

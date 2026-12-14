@@ -1771,11 +1771,9 @@ static int fat16_rename_l(uint32_t dir_cluster, const char *old_path, const char
     if (is_dot_name(nname)) return -NOS_EINVAL;
     if (!long_name_ok(nname)) return -NOS_EINVAL;
 
-    r = dir_find(nparent, nname, &g_ren_new);
-    if (r < 0) return -NOS_EIO;
-    if (r == 1 && (g_ren_new.lba != g_ren_old.lba || g_ren_new.idx != g_ren_old.idx))
-        return -NOS_EEXIST;   /* another entry has that name: never replaced */
-
+    /* The checks that would refuse the move whatever the new name is come
+       first, so a caller that removes an existing target on EEXIST and
+       tries again never loses that target to a move that then fails. */
     if (is_dir && nparent != oparent) {
         /* not into itself or one of its own subdirectories */
         uint32_t c = nparent;
@@ -1795,6 +1793,11 @@ static int fat16_rename_l(uint32_t dir_cluster, const char *old_path, const char
         irq_restore(flags);
         if (in_use) return -NOS_EBUSY;
     }
+
+    r = dir_find(nparent, nname, &g_ren_new);
+    if (r < 0) return -NOS_EIO;
+    if (r == 1 && (g_ren_new.lba != g_ren_old.lba || g_ren_new.idx != g_ren_old.idx))
+        return -NOS_EEXIST;   /* another entry has that name: never replaced */
 
     fat16_dirent_t e;
     int need_lfn;

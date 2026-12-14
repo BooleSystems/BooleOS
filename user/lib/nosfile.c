@@ -264,39 +264,21 @@ int remove(const char *name) {
     return 0;
 }
 
-/* There is no rename system call: the file is copied and the old one
-   removed, so this is not atomic. The old file stays open while the new name
-   is cleared: if both names are the same file, the kernel refuses to remove
-   it (EBUSY) and nothing is lost. */
+/* Moves or renames with SYS_RENAME, so the data is never copied and a power
+   loss leaves either the old name or the new one. The kernel never replaces
+   an existing name (EEXIST); C's rename() does, so the old target is removed
+   and the move tried once more. The kernel refuses the move for a reason that
+   does not depend on the target (open file, directory into itself) before it
+   looks at the target, so a target is only removed when the move can go on. */
 int rename(const char *from, const char *to) {
-    int in = nos_open(from);
-    if (in < 0) return fail(0, -in);
-    int r = nos_unlink(to);
-    if (r < 0 && r != -NOS_ENOENT) {
-        nos_close(in);
-        return fail(0, -r);
+    int r = nos_rename(from, to);
+    if (r == -NOS_EEXIST) {
+        r = nos_unlink(to);
+        if (r < 0) return fail(0, -r);
+        r = nos_rename(from, to);
     }
-    int out = nos_create(to);
-    if (out < 0) {
-        nos_close(in);
-        return fail(0, -out);
-    }
-    char chunk[512];
-    int code = 0;
-    for (;;) {
-        r = nos_read(in, chunk, sizeof chunk);
-        if (r == 0) break;
-        if (r > 0) r = nos_write(out, chunk, (unsigned)r);
-        if (r < 0) {
-            code = -r;
-            break;
-        }
-    }
-    nos_close(out);
-    nos_close(in);
-    r = nos_unlink(code ? to : from);
-    if (!code && r < 0) code = -r;
-    return code ? fail(0, code) : 0;
+    if (r < 0) return fail(0, -r);
+    return 0;
 }
 
 int mkdir(const char *name, mode_t mode) {

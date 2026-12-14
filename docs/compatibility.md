@@ -324,15 +324,16 @@ note damaged. Programs built from 0.28 to 0.34 carry the older note, type 1
 (`NT_BOOLEOS_ABI`, two 32-bit numbers); the kernel still reads it.
 
 The ABI version is its own number, not the release's (decided 2026-12-14).
-Before the freeze it was 0.<the release that last changed the interface>. The
-freeze (35-C) set it to 1.0. From then on a compatible addition (a system
-call, a note key, a `REQUIRES` bit) moves the minor number, and only a break
-moves the major one.
+Before 35-C it was 0.<the release that last changed the interface>. 35-C set
+it to 1.0, as a candidate: during the release candidates (`v1.0.0-rc.N`) 1.0
+may still change if testing finds a problem, and it is frozen only at
+`v1.0.0`. From then on a compatible addition (a system call, a note key, a
+`REQUIRES` bit) moves the minor number, and only a break moves the major one.
 
-**Required since the freeze (35-C).** `BOOLEOS_ABI_NOTE_REQUIRED` is 1 and the
+**Required since 35-C.** `BOOLEOS_ABI_NOTE_REQUIRED` is 1 and the
 oldest ABI the kernel takes is 1.0: a program with no BooleOS note (built
 before 0.28) or with a 0.x ABI (0.28 to 0.35) is refused with "this program
-is from an old version of BooleOS, recompile it". Before the freeze such a
+is from an old version of BooleOS, recompile it". Before 35-C such a
 program loaded with a warning on the serial log. Rebuilding it with the
 current SDK is all it needs.
 
@@ -349,8 +350,8 @@ current SDK is all it needs.
 | Damaged note | refused | refused |
 
 A refused program makes `exec` and `spawn` return `-ENOEXEC`. The warnings go
-to the serial log only, so a program's screen is never written over. At the
-freeze the policy constants in `kernel/abi_note.h` change
+to the serial log only, so a program's screen is never written over. In 35-C
+the policy constants in `kernel/abi_note.h` change
 (`BOOLEOS_ABI_NOTE_REQUIRED` 1, oldest accepted 1.0): BooleOS keeps no
 compatibility with programs built before 1.0.
 
