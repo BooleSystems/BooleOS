@@ -68,3 +68,26 @@ freeze (35-C).
 
 The handlers take user addresses as `uint32_t` (and `fb_blit` computes with
 them), which a 64-bit kernel must widen. Nothing a program sees changes.
+
+## Decided before the freeze, not implemented yet
+
+Approved by the owner on 2026-12-14. All three change what a program or a user
+sees, so they land before the ABI is frozen.
+
+1. **The ELF note becomes key/value entries.** The kernel ignores keys it does
+   not know. Only two things are added: the program's name and version, and the
+   features it requires (a graphical screen, CPU instructions), with a clear
+   refusal when one is missing. The rule that refuses pre-1.0 programs stays.
+   The SDK, the toolchain, Balun's loader (if it reads the note) and the
+   documentation follow.
+2. **Programs are renamed from `.elf` to `.bapp`** (still ELF inside): build
+   and SDK output, the installer, Raster (launcher, file associations, the DOOM
+   entry), the shell's `run`, Balun's loader, the tests, CI, the documentation
+   and the site's "Try It" where it names files. Still to decide: whether the
+   kernel also accepts the `.elf` names.
+3. **The ABI gets its own version number,** separate from the system's. ABI 1
+   is the one frozen at 1.0. The major number changes only on a break (2);
+   compatible additions, such as a new system call or note key, are 1.1, 1.2.
+   A program declares in the note the lowest ABI version it needs. Versions
+   before 1.0 keep their old names in the history. Balun's compatibility table
+   shows "ABI 1" from 1.0 on.

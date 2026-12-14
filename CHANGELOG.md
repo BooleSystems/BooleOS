@@ -33,6 +33,7 @@ at the time.
 - `CLAUDE.md`: a critical security fix is made in private and released with code, tag and ISO together.
 - `docs/abi-review-1.0.md`: first pass of the ABI review before the freeze (Phase 35-A), over every system call handler; findings recorded, none fixed yet.
 - `ROADMAP.md`: what v1.0.0-rc.1 also carries for DOOM (a small censored Freedoom WAD, a demo ISO for the site, a loading screen, faster seeking).
+- `docs/abi-review-1.0.md` records three changes decided before the freeze: a key/value ELF note, programs named `.bapp`, and an ABI version number of its own. `ROADMAP.md`: the loading screen shows the DOOM keys, and the demo disk may be downloaded in parts.
 
 ### Added
 - Selftest on a machine with no disk the kernel can use: every test that needs the FAT volume is skipped and not counted, instead of failing, and the summary says how many were skipped and why. A run with failures ends with a short list of the failed tests' names, so one photo of the screen shows them; nothing is printed after it, and from Raster it stays up until a key. The PCI 440FX check is skipped on real hardware (no hypervisor bit). New case `selftest_nodisk`.

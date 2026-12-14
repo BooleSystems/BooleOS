@@ -28,9 +28,9 @@ Asked by the owner on 2026-12-13, after playing DOOM with a Freedoom WAD. It all
 
 - **A cut-down Freedoom WAD** shipped with BooleOS, as small as it can be (even if the level is not the same as the original), and never most of the ISO. A CI test starts it and really plays.
 - **A censored build of Freedoom**, for that WAD and for the site's demo: blood, remains, corpses, gore decorations and very graphic deaths are removed or replaced, because a violent game does not belong next to an operating system. Sprites and textures the engine needs are replaced, not deleted. The licence notice (Freedoom is BSD) goes with it and says it is a modified version. A WAD the user brings is not touched.
-- **A demo ISO for the site's "Try It"**, separate from the release ISO, with the whole (censored) Freedoom.
+- **A demo ISO for the site's "Try It"**, separate from the release ISO, with the whole (censored) Freedoom. If it is easy, the site downloads it in parts as they are needed (v86 reads a disk image that way), so the page does not wait for the whole file.
 - If it can be done, Raster offers DOOM and lets the user choose the WAD.
-- A loading screen while the WAD is read, with progress if possible, instead of a black screen.
+- A loading screen while the WAD is read, with progress if possible, instead of a black screen. It shows the "Keys" table of [docs/doom.md](docs/doom.md), so the player knows the controls before the game starts.
 - Faster seeking in large files: today every seek walks the FAT chain from the start, and a 28 MB WAD takes about a minute to start.
 - DOOM checked playable on v86, the emulator the site uses.
 
