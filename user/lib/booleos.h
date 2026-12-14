@@ -22,7 +22,11 @@
    bare -1. Test for failure with `< 0`. The old -1 still reads as an error
    to a `< 0` test (it is -NOS_EPERM), so a program written that way keeps
    working; one that tests `== -1` no longer sees most errors. SYS_UPTIME and
-   SYS_PING are obsolete (removed at 1.0): use nos_clock and nos_icmp_echo. */
+   SYS_PING are obsolete (removed at 1.0): use nos_clock and nos_icmp_echo.
+   Since 0.35 every wrapper returns what the kernel returned (nos_exit aside):
+   the ones that were void (nos_meminfo, nos_ps, nos_gotoxy, nos_clear,
+   nos_kbd_flush, nos_wait, nos_readdir) now return 0 or the error, so a
+   program can see it. A program that ignores the result still compiles. */
 
 #ifndef BOOLEOS_LIB_H
 #define BOOLEOS_LIB_H
@@ -48,8 +52,8 @@ int nos_read(int fd, char *buf, unsigned len);
 int      nos_yield(void);
 uint32_t nos_getpid(void);
 uint32_t nos_uptime(void);
-void     nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs);
-void     nos_ps(void);
+int      nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs);
+int      nos_ps(void);
 int      nos_kill(uint32_t pid);
 
 /* SYS_EXEC — arg may be NULL ("no argument"), replacing the old
@@ -60,18 +64,18 @@ int nos_exec(const char *name, const char *arg);
 int      nos_open(const char *name);
 int      nos_close(int fd);
 unsigned nos_read_raw(void);
-void     nos_gotoxy(unsigned col, unsigned row);
-void     nos_clear(void);
+int      nos_gotoxy(unsigned col, unsigned row);
+int      nos_clear(void);
 int      nos_getarg(char *buf, unsigned len);
-void     nos_kbd_flush(void);
+int      nos_kbd_flush(void);
 /* Since 0.29 these two return 0, or -NOS_EINVAL for a color above 15 or
    a mode other than 0 and 1 (R5); they returned nothing before. */
 int      nos_setcolor(unsigned fg, unsigned bg);
 int      nos_set_raw_mode(unsigned enable);
-void     nos_wait(int pid);
+int      nos_wait(int pid);
 
 /* SYS_READDIR — path may be NULL/empty for the caller's cwd. */
-void nos_readdir(const char *path);
+int  nos_readdir(const char *path);
 
 int nos_write_file(int fd, const char *buf, unsigned len);
 int nos_create(const char *name);
@@ -82,7 +86,8 @@ int nos_mkdir(const char *path);
 
 /* SYS_PIPE (Phase 16) — creates a pipe; fds[0] becomes the read end,
    fds[1] the write end, both plain fds usable with nos_read()/
-   nos_write() like any other. Returns 0 on success, -1 on failure. */
+   nos_write() like any other. Returns 0, or a negative NOS_E* code. A write
+   to a pipe with no read end left is -NOS_EPIPE. */
 int nos_pipe(int fds[2]);
 
 /* SYS_EXEC_PIPE (Phase 16) — like nos_exec(name, 0), except the new
@@ -94,7 +99,7 @@ int nos_exec_pipe(const char *name, int stdin_fd, int stdout_fd);
 
 /* SYS_GETCWD — writes the caller's current directory as an absolute path
    ("/", "/FOO/BAR", 8.3 uppercase names) into buf. Returns the path length,
-   or -1 (buf too small, or the path couldn't be reconstructed). */
+   or a negative NOS_E* code (-ERANGE: buf too small). */
 int nos_getcwd(char *buf, unsigned len);
 
 /* SYS_PCI_FIND — 1 if a PCI device with this vendor/device ID was found
@@ -103,16 +108,16 @@ int nos_pci_find(unsigned vendor, unsigned device);
 
 /* SYS_PAGEREF — reference count of the physical page behind addr in this
    process: 1 = private, N = shared copy-on-write by N processes (after
-   fork(), until one of them writes to it). -1 if addr is not mapped. For
+   fork(), until one of them writes to it). -NOS_EFAULT if addr is not mapped. For
    tests (selftest checks copy-on-write sharing with it). */
 int nos_pageref(const void *addr);
 
 /* SYS_UNLINK / SYS_RMDIR (Phase 22) — path is relative to the caller's cwd,
-   like nos_create(). nos_unlink() deletes a file; it fails (-1) if the path
+   like nos_create(). nos_unlink() deletes a file; it fails if the path
    doesn't exist, is a directory, or the file is open in any process.
-   nos_rmdir() deletes an empty directory; it fails (-1) if the directory has
+   nos_rmdir() deletes an empty directory; it fails if the directory has
    entries, is a file, is the root, "." or "..", or is some process's cwd.
-   Both return 0 on success. */
+   Both return 0, or a negative NOS_E* code (docs/syscalls.md). */
 int nos_unlink(const char *path);
 int nos_rmdir(const char *path);
 
@@ -124,26 +129,29 @@ int nos_rmdir(const char *path);
 int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks);
 
 /* SYS_USB_LIST (Phase 26) — prints the USB devices found at boot on the
-   console. Returns the device count, or -1 if there is no running xHCI
-   controller. */
+   console. Returns the device count, or -NOS_ENODEV if there is no running
+   xHCI controller. */
 int nos_usb_list(void);
 
 /* SYS_INPUT_EVENT (Phase 26) — the next input event (kernel/input_event.h)
    into *ev. flags: INPUT_EV_BLOCK waits for one; INPUT_EV_FLUSH first drops
    the events queued before the call. Reading an event also drops the typed
    characters queued for nos_read(). Returns 1, 0 if none and not blocking,
-   -1 if ev is not a valid pointer. See docs/input.md. */
+   or a negative NOS_E* code (-EFAULT, -EINVAL for an unknown flag). See
+   docs/input.md. */
 int nos_input_event(input_event_t *ev, unsigned flags);
 
 /* SYS_FB_INFO / SYS_FB_TAKE / SYS_FB_BLIT (Phase 28-B) — drawing on the
    framebuffer, see docs/graphics.md. nos_fb_info() fills *info and returns 0,
-   or -1 in VGA text mode (no framebuffer). nos_fb_take(1) gives this process
+   or a negative NOS_E* code (-ENODEV in VGA text mode, no framebuffer). nos_fb_take(1) gives this process
    the screen (the console stops drawing, it keeps its text); nos_fb_take(0)
    gives it back and the console repaints. Exiting gives it back too. Returns
-   0, or -1 in text mode or when another process has the screen.
+   0, or a negative NOS_E* code in text mode or when another process has
+   the screen.
    nos_fb_blit() copies a block of 0x00RRGGBB pixels (fb_rect_t: x, y, w, h,
    pitch in pixels; pitch 0 repeats the first row, a fill), clipped to the
-   screen. Only while this process has the screen. 0, or -1. */
+   screen. Only while this process has the screen. 0, or a negative NOS_E*
+   code. */
 int nos_fb_info(fb_info_t *info);
 int nos_fb_take(int on);
 int nos_fb_blit(const fb_rect_t *rect, const uint32_t *pixels);
@@ -184,8 +192,8 @@ int nos_disk_io(nos_disk_io_t *req);
 int nos_disk_format(nos_disk_format_t *req);
 int nos_boot_image(uint32_t offset, void *buf, unsigned len);
 
-/* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -1 if the request
-   had no effect (the kernel prints why). */
+/* SYS_REBOOT / SYS_SHUTDOWN — do not return on success; -NOS_EIO or
+   -NOS_ENODEV if the request had no effect (the kernel prints why). */
 int nos_reboot(void);
 int nos_shutdown(void);
 

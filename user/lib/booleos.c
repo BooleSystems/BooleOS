@@ -61,16 +61,16 @@ uint32_t nos_uptime(void) {
     return ret;
 }
 
-void nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
-    uint32_t ret;
-    ret = (uint32_t)nos_arch_syscall(SYS_MEMINFO, (uintptr_t)(pmm_pages), (uintptr_t)(heap_bytes), (uintptr_t)(nprocs));
-    (void)ret;
+int nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_MEMINFO, (uintptr_t)(pmm_pages), (uintptr_t)(heap_bytes), (uintptr_t)(nprocs));
+    return ret;
 }
 
-void nos_ps(void) {
+int nos_ps(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_PS, 0, 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_kill(uint32_t pid) {
@@ -103,16 +103,16 @@ unsigned nos_read_raw(void) {
     return ret;
 }
 
-void nos_gotoxy(unsigned col, unsigned row) {
+int nos_gotoxy(unsigned col, unsigned row) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_GOTOXY, (uintptr_t)(col), (uintptr_t)(row), 0);
-    (void)ret;
+    return ret;
 }
 
-void nos_clear(void) {
+int nos_clear(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_CLEAR, 0, 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_getarg(char *buf, unsigned len) {
@@ -121,10 +121,10 @@ int nos_getarg(char *buf, unsigned len) {
     return ret;
 }
 
-void nos_kbd_flush(void) {
+int nos_kbd_flush(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_KBD_FLUSH, 0, 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_setcolor(unsigned fg, unsigned bg) {
@@ -139,16 +139,16 @@ int nos_set_raw_mode(unsigned enable) {
     return ret;
 }
 
-void nos_wait(int pid) {
+int nos_wait(int pid) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_WAIT, (uintptr_t)(pid), 0, 0);
-    (void)ret;
+    return ret;
 }
 
-void nos_readdir(const char *path) {
+int nos_readdir(const char *path) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_READDIR, (uintptr_t)(path), 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_write_file(int fd, const char *buf, unsigned len) {

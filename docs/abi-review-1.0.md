@@ -13,7 +13,7 @@ freeze (35-C).
 |------|-------|-------|
 | 1 | the dispatcher and every handler in `kernel/syscall.c` | done |
 | 2 | error paths below the dispatcher (`fs/`, `pipe`, `exec`, `elf`, `net`) | done |
-| 3 | shared headers, structure by structure, and the libnos API | to do |
+| 3 | shared headers, structure by structure, and the libnos API | done |
 | 4 | `docs/syscalls.md` against the code (R11, R12) | to do |
 
 ## Findings
@@ -30,7 +30,7 @@ freeze (35-C).
 | A6 | `exec` takes one argument string and `exec_pipe` takes none, because the three registers are used up. | A spawn call that takes a structure with a size field: name, arguments, the three standard fds. | open |
 | A7 | `meminfo` returns 32-bit counts in pages of a size it does not say, and heap bytes, through three pointers. It cannot grow (R2, R4, R5). | A new call with a sized structure and bytes in 64 bits; `meminfo` becomes obsolete. | open |
 | A8 | `read_raw` returns PS/2 scancodes, a property of one machine (R8). | Document which codes it returns on every keyboard, or mark it obsolete in favor of `input_event`; the shell and the editor must move first. | open |
-| A9 | `fb_info_t` and `input_event_t` have no size field and no reserved room. | Keep if they are complete; otherwise add the successor now. Decide in pass 3. | open |
+| A9 | `fb_info_t` and `input_event_t` have no size field and no reserved room. | Keep if they are complete; otherwise add the successor now. Decide in pass 3. | kept: `fb_info_t` says all a program needs to draw 32-bit pixels, and a screen with more to say gets a new call. `input_event_t` grows by new event types and key codes, not by new fields: [input.md](input.md) now says a program ignores a type or code it does not know, and reads the time with `clock` (pass 3) |
 
 ### Errors and unknown values (R5, R6)
 
@@ -48,6 +48,8 @@ freeze (35-C).
 | B10 | A write to a file deleted since it was opened is `EIO`. | `ENOENT` (`EISDIR` if a directory took its name). | fixed |
 | B11 | A write to a pipe with no reader left is `EIO`, the same as a disk error, so a program cannot tell the two apart. | A new code, `EPIPE` (32). | fixed |
 | B12 | A write to a pipe's read end or to a ramfs file, and a read from a pipe's write end, are `EIO`. | `EBADF`. | fixed |
+| D1 | Seven libnos wrappers (`nos_meminfo`, `nos_ps`, `nos_gotoxy`, `nos_clear`, `nos_kbd_flush`, `nos_wait`, `nos_readdir`) return `void` and drop the kernel's error, so `gotoxy` off the screen or `readdir` of a missing path cannot be seen by a program. libnos is frozen with the ABI. | Return `int`, what the kernel returned. A program that ignores the result still compiles. | fixed |
+| D2 | The comments in `user/lib/booleos.h` still say "-1" for calls that return error codes. | Name the codes. | fixed |
 
 ### Behavior to write down or decide (R11)
 
@@ -68,6 +70,13 @@ freeze (35-C).
 - `clock`, `icmp_echo`, `seek`, `disk_info`, `disk_io`, `disk_format`,
   `mem_reserve`, `sleep`, `fb_take`, `set_color` and `set_raw_mode` reject
   what they do not know and return named errors.
+- Pass 3: `nos_echo_t`, `nos_disk_info_t`, `nos_disk_io_t` and
+  `nos_disk_format_t` start with a size field and end with a reserved one
+  that must be 0, so each can grow; their 64-bit fields are 8-byte aligned
+  and `abi.h` checks every offset. `fb_rect_t` has its reserved field. The
+  limits that are constants in headers (`NOS_MEM_RESERVE_MAX`,
+  `NOS_DISK_IO_MAX`, `FB_BLIT_MAX_W`) only tell a program what it may ask
+  for; a later kernel may accept more without breaking an older program.
 - Pass 2: `exec` and the ELF loader (`exec_err`) already give each refusal
   its own code (`ENOENT`, `ENOEXEC`, `ENOMEM`, `EAGAIN`, `EMFILE`), and so
   do FAT16's create, mkdir, unlink and rmdir and the network calls. A disk
