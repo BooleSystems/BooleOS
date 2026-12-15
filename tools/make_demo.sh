@@ -11,10 +11,13 @@
 #                      the boot image's file would come first)
 #   freedoom-disk.img  80 MB FAT32: freedoom1.wad and freedoom2.wad, censored
 #                      by tools/freedoom/censor_wad.py, freedoom-license.txt
-#   parts/             freedoom-disk.img cut in 1 MB files, named the way
-#                      v86 asks for them with use_parts and fixed_chunk_size
-#                      (freedoom-disk-0-1048576.img, ...), for a site that
-#                      cannot answer HTTP range requests
+#   parts/             freedoom-disk.img cut in 1 MB files, each compressed
+#                      with zstd and named the way v86 asks for them with
+#                      use_parts and a url ending in .img.zst
+#                      (freedoom-disk-0-1048576.img.zst, ...)
+#   booleos-demo-X.Y.Z.zip
+#                      the ISO and parts/, the release asset the site builds
+#                      its "Try It" page from (X.Y.Z from kernel/version.h)
 #   SHA256SUMS
 #
 # The page boots the ISO as a CD and gives the disk as the first hard disk;
@@ -68,7 +71,8 @@ for f in freedoom1.wad freedoom2.wad freedoom-license.txt; do
     mcopy -i "$IMG" "$TMP/$f" "::/$f"
 done
 
-# The disk in 1 MB parts: the page downloads only the parts BooleOS reads.
+# The disk in 1 MB parts: the page downloads only the parts BooleOS reads,
+# and v86 unpacks zstd by itself, so an empty part costs a few bytes.
 rm -rf "$OUT/parts"
 mkdir "$OUT/parts"
 python3 - "$IMG" "$OUT/parts" <<'PY'
@@ -82,6 +86,12 @@ with open(img, "rb") as f:
         with open(os.path.join(out, "freedoom-disk-%d-%d.img" % (start, start + chunk)), "wb") as p:
             p.write(f.read(chunk))
 PY
+zstd -19 -q --rm "$OUT"/parts/*.img
 
-(cd "$OUT" && sha256sum booleos-demo.iso freedoom-disk.img > SHA256SUMS)
-echo "  demo: $OUT/booleos-demo.iso + $OUT/freedoom-disk.img"
+VERSION="$(sed -n 's/^#define BOOLEOS_VERSION *"\(.*\)"/\1/p' "$ROOT/kernel/version.h")"
+ZIP="$OUT/booleos-demo-$VERSION.zip"
+rm -f "$OUT"/booleos-demo-*.zip
+(cd "$OUT" && zip -q -X -r "$ZIP" booleos-demo.iso parts)
+
+(cd "$OUT" && sha256sum booleos-demo.iso freedoom-disk.img "${ZIP##*/}" > SHA256SUMS)
+echo "  demo: $ZIP"
