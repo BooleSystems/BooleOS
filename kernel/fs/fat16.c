@@ -118,6 +118,8 @@ static void fat_mark_dirty(uint32_t c) {
    cluster chain (fat16_read_at_l()) is only used while it is unchanged. */
 static uint32_t g_fat_gen = 1;
 
+uint32_t fat16_generation(void) { return g_fat_gen; }
+
 static void fat_set(uint32_t c, uint32_t v) {
     if (c >= g_total_clusters) return;   /* never write outside the cached FAT */
     g_fat_gen++;

@@ -10,7 +10,7 @@
 #define PROCESS_EXIT_LOG 64   /* how the last 64 processes ended, for SYS_WAIT_STATUS */
 #define PROCESS_NAME_MAX 24
 #define PROCESS_ARG_MAX  256  /* the exec() argument string and its 0, SYS_GETARG (Phase 31; 64 before 0.35) */
-#define PROCESS_STACK_SIZE 4096
+#define PROCESS_STACK_SIZE 8192   /* kernel stack of a process; 4096 before 1.0.0-rc.2 */
 
 typedef enum {
     PROCESS_UNUSED = 0,
@@ -65,6 +65,8 @@ typedef struct process {
                                before blocking, cleared by process_exit()
                                (or by the waiter itself right after waking)
                                — see docs/scheduler.md → "waitpid()". */
+    uint32_t pipe_wait;     /* 0, or 1 + pipe*2 + direction (0 read, 1 write) while blocked on a pipe;
+                               pipe.c wakes every process with the key, process_exit() clears it */
     uint32_t end_how;       /* NOS_END_* (wait_status.h) set by the exit path right before
                                process_exit(); 0 there means killed. Reset when the slot is claimed. */
     int32_t end_code;       /* the value given to exit(), with end_how == NOS_END_EXIT */
@@ -129,6 +131,10 @@ process_t *process_at(uint32_t index);
 process_t *process_current(void);
 void process_set_current(process_t *process);
 void process_exit(process_t *process);
+
+/* Like process_exit(), but does nothing unless the slot still holds expect_pid
+   (a kill that looked the pid up earlier, see sys_kill()). */
+void process_exit_pid(process_t *process, uint32_t expect_pid);
 /* How pid ended, from the last PROCESS_EXIT_LOG exits (SYS_WAIT_STATUS):
    1 with *how and *code filled, 0 if pid is not in the log. */
 int  process_exit_record(uint32_t pid, uint32_t *how, int32_t *code);

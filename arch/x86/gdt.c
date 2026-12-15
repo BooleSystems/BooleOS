@@ -78,7 +78,7 @@ void gdt_init(void) {
     // TSS
     tss_init(SEG_KERNEL_DATA, 0);
     uint32_t tss_addr = tss_get_addr();
-    gdt_set_entry(GDT_TSS, tss_addr, sizeof(tss_entry_t), 0x89, 0x40);
+    gdt_set_entry(GDT_TSS, tss_addr, sizeof(tss_entry_t) - 1, 0x89, 0x40);   /* a limit is the last valid byte, not the size */
 
     // Load the GDT and reload segments
     gdt_flush((uint32_t)&gdt_ptr);
