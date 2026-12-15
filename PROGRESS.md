@@ -17,7 +17,7 @@ Current version: **1.0.0-rc.1** (`kernel/version.h`), a pre-release on
 GitHub. Last closed phase: **Phase 35** (ABI review, the 1.0 candidate, DOOM
 ready to run in the boot image, the site demo). Next: the owner tests rc.1 on a
 real PC; fixes go out as `rc.2` and so on. `v1.0.0` is tagged only by the
-owner's word. The kernel image claims 1-4 MB (linker.ld), and a ramfs module
+owner's word. `nightly` is `1.0.0-nightly`. The kernel image claims 1-4 MB (linker.ld), and a ramfs module
 GRUB leaves below 8 MB is moved above it (docs/memory.md).
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,

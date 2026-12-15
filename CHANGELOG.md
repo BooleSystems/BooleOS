@@ -24,6 +24,13 @@ at the time.
 
 ## [Unreleased]
 
+### Changed
+- `kernel/version.h` is `1.0.0-nightly`.
+- `tools/prev/` holds the v1.0.0-rc.1 snapshot.
+
+### Fixed
+- `release_checklist` orders release candidates, so `rc.1` counts as older than `rc.2` when it checks the previous-release snapshot.
+
 ## [1.0.0-rc.1] - 2026-12-14 - Phase 35: ABI 1.0 release candidate
 
 This is a release candidate, not 1.0. The interface between programs and the kernel is set to ABI 1.0, but it can still change while the candidates are tested; it is frozen at `v1.0.0`.

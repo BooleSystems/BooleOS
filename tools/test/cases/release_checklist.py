@@ -143,7 +143,11 @@ def run(ctx):
 
     # previous release snapshot is an earlier version
     pv = read("tools", "prev", "VERSION").strip()
-    key = lambda v: tuple(int(x) for x in v.split("-")[0].split("."))
+    def key(v):
+        # X.Y.Z-rc.N comes before X.Y.Z, and rc.1 before rc.2
+        base, _, pre = v.partition("-")
+        rc = int(pre[3:]) if pre.startswith("rc.") else float("inf")
+        return tuple(int(x) for x in base.split(".")) + (rc,)
     if key(pv) >= key(ver):
         bad.append("tools/prev/VERSION is %s, want a version older than %s" % (pv, ver))
 
