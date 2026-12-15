@@ -7,6 +7,7 @@
 static uint8_t  g_sec[512];
 static int      g_known = 0;
 static uint32_t g_base  = 0;
+static uint32_t g_count = 0;   /* sectors the volume may use, 0 = unknown */
 
 static uint32_t le16(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
 static uint32_t le32(const uint8_t *p) {
@@ -34,21 +35,31 @@ uint32_t volume_base(void) {
     if (g_known) return g_base;
     if (block_read_sector(0, g_sec) < 0) return 0;   /* not cached: try again later */
     g_base = 0;
+    g_count = 0;
     if (!is_fat_boot_sector(g_sec) && g_sec[510] == 0x55 && g_sec[511] == 0xAA) {
-        uint32_t starts[4];
+        uint32_t starts[4], counts[4];
         int n = 0;
         for (int i = 0; i < 4; i++) {
             const uint8_t *e = &g_sec[446 + i * 16];
             uint32_t start = le32(&e[8]), count = le32(&e[12]);
-            if (volume_is_fat_type(e[4]) && start != 0 && count != 0) starts[n++] = start;
+            if (volume_is_fat_type(e[4]) && start != 0 && count != 0) { counts[n] = count; starts[n++] = start; }
         }
         for (int i = 0; i < n; i++) {
             if (block_read_sector(starts[i], g_sec) < 0) continue;
-            if (is_fat_boot_sector(g_sec)) { g_base = starts[i]; break; }
+            if (is_fat_boot_sector(g_sec)) { g_base = starts[i]; g_count = counts[i]; break; }
         }
     }
     g_known = 1;
     return g_base;
 }
 
-void volume_rescan(void) { g_known = 0; g_base = 0; }
+/* A partition ends where its table entry says; a whole-disk volume ends
+   with the disk (0 when the disk size is unknown). */
+uint32_t volume_sectors(void) {
+    uint32_t base = volume_base();
+    if (g_count) return g_count;
+    uint32_t disk = block_sector_count();
+    return disk > base ? disk - base : 0;
+}
+
+void volume_rescan(void) { g_known = 0; g_base = 0; g_count = 0; }

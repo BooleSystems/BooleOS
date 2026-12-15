@@ -108,7 +108,7 @@ void process_init(void);
    process_make_ready() once the process is fully formed — a process
    left PROCESS_BLOCKED forever is a permanent leak of a process-table
    slot. */
-process_t *process_spawn_user(const char *name, uint32_t user_entry, uint32_t user_esp, uint32_t cr3, uint32_t cwd_cluster, int start_blocked, void (*bootstrap)(void));
+process_t *process_spawn_user(const char *name, uint32_t user_entry, uint32_t user_esp, uint32_t cr3, uint32_t cwd_cluster, int start_blocked, const char *arg, void (*bootstrap)(void));
 
 /* Flips a process from PROCESS_BLOCKED to PROCESS_READY — the
    counterpart to process_spawn_user()'s start_blocked=1. A no-op if

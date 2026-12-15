@@ -127,13 +127,6 @@
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 
-/* The argument the next exec() from the kernel itself gets (SYS_GETARG). */
-void syscall_set_boot_arg(const char *s);
-
-/* The argument the exec() in progress passes on: process_spawn_user() copies
-   it into the new process and exec builds argv from it (Phase 31). */
-const char *syscall_exec_arg(void);
-
 /* A CPU fault in a program (ring 3) ends that program (Phase 30). Called
    from the architecture's exception handler; returns 0 when the fault must
    take the crash path (no process, or the boot shell), else never returns. */

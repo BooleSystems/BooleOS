@@ -96,7 +96,7 @@ void process_init(void) {
 process_t *process_spawn_user(const char *name, uint32_t user_entry,
                               uint32_t user_esp, uint32_t cr3,
                               uint32_t cwd_cluster, int start_blocked,
-                              void (*bootstrap)(void)) {
+                              const char *arg, void (*bootstrap)(void)) {
     if (!bootstrap) return 0;
 
     /* ── 1. atomically reserve a free slot ────────────────────────
@@ -149,7 +149,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     p->stdout_redirect = -1;
     arch_fpu_fresh(p->fpu);              /* a new program starts with a clean unit (R11) */
     {
-        const char *a = syscall_exec_arg();  /* this program's own copy (Phase 31) */
+        const char *a = arg;  /* this program's own copy (Phase 31), passed down by the caller */
         uint32_t n = 0;
         while (a && a[n] && n < PROCESS_ARG_MAX - 1) { p->exec_arg[n] = a[n]; n++; }
         p->exec_arg[n] = '\0';

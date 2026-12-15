@@ -529,20 +529,6 @@ static uint32_t sys_ps(void) {
     return 0;
 }
 
-/* the argument of the exec() in progress (e.g. filename for the editor);
-   every new process keeps its own copy in process_t.exec_arg (Phase 31) */
-static char exec_arg[PROCESS_ARG_MAX];
-
-const char *syscall_exec_arg(void) { return exec_arg; }
-
-/* The argument the next exec() from the kernel itself gets (kmain's shell,
-   the Super key's Raster): SYS_GETARG returns it. */
-void syscall_set_boot_arg(const char *s) {
-    uint32_t n = 0;
-    while (s && s[n] && n < sizeof(exec_arg) - 1) { exec_arg[n] = s[n]; n++; }
-    exec_arg[n] = '\0';
-}
-
 /* Paths and program names from a program: up to 255 bytes and the NUL
    (64 before 0.35, when the disk took only 8.3 names). */
 #define USER_STR_MAX (FAT16_PATH_MAX + 1)
@@ -679,10 +665,14 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
     int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
     if (bad) return (uint32_t)bad;
 
-    /* copies the optional argument (e.g. filename for the editor) */
-    exec_arg[0] = '\0';
+    /* copies the optional argument (e.g. filename for the editor). It lives
+       on this call's own stack and goes down to the new process as a
+       parameter: a global would be overwritten by another exec()/spawn()
+       while this one waits on the disk for the program file. */
+    char arg[PROCESS_ARG_MAX];
+    arg[0] = '\0';
     if (user_arg) {
-        int e = copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
+        int e = copy_user_str(cur, user_arg, arg, sizeof arg);
         if (e) return NOS_ERR(e == -NOS_ENAMETOOLONG ? NOS_E2BIG : NOS_EFAULT);
     }
 
@@ -691,7 +681,7 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
        its focus group, so exec() would report a failure for a program that
        ran, and the write would land on whatever reused the slot. */
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, arg, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
     uint32_t pid = p->pid;
@@ -713,7 +703,7 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
    preemptive timer tick landing in between could let the scheduler
    run it with a stdin/stdout redirect index that doesn't point at
    anything yet. */
-static uint32_t spawn_with_fds(const char *kname, uint32_t stdin_fd, uint32_t stdout_fd);
+static uint32_t spawn_with_fds(const char *kname, const char *arg, uint32_t stdin_fd, uint32_t stdout_fd);
 
 static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t stdout_fd) {
     if (!user_name) return NOS_ERR(NOS_EFAULT);
@@ -724,13 +714,8 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
     if (bad) return (uint32_t)bad;
 
-    /* SYS_EXEC_PIPE carries no argument, but exec_arg is one global that only
-       sys_exec() ever reset — without clearing it here, the new process's
-       SYS_GETARG would return whatever argument the LAST plain exec() left
-       behind (e.g. "cat" after "cat notes.txt" would then try to open
-       notes.txt instead of reading its redirected stdin). */
-    exec_arg[0] = '\0';
-    return spawn_with_fds(kname, stdin_fd, stdout_fd);
+    /* SYS_EXEC_PIPE carries no argument: the new process gets an empty one. */
+    return spawn_with_fds(kname, "", stdin_fd, stdout_fd);
 }
 
 /* spawn(req) (0.35, ABI review A6): exec() with an argument and the
@@ -753,19 +738,20 @@ static uint32_t sys_spawn(uint32_t ureq) {
     char kname[USER_STR_MAX];
     int bad = copy_user_str(cur, (uaddr_t)rq.name, kname, USER_STR_MAX);
     if (bad) return (uint32_t)bad;
-    exec_arg[0] = '\0';
+    char arg[PROCESS_ARG_MAX];
+    arg[0] = '\0';
     if (rq.arg) {
-        int e = copy_user_str(cur, (uaddr_t)rq.arg, exec_arg, sizeof(exec_arg));
-        if (e) { exec_arg[0] = '\0'; return NOS_ERR(e == -NOS_ENAMETOOLONG ? NOS_E2BIG : NOS_EFAULT); }
+        int e = copy_user_str(cur, (uaddr_t)rq.arg, arg, sizeof arg);
+        if (e) return NOS_ERR(e == -NOS_ENAMETOOLONG ? NOS_E2BIG : NOS_EFAULT);
     }
-    return spawn_with_fds(kname, (uint32_t)rq.stdin_fd, (uint32_t)rq.stdout_fd);
+    return spawn_with_fds(kname, arg, (uint32_t)rq.stdin_fd, (uint32_t)rq.stdout_fd);
 }
 
-/* Starts kname with the argument already in exec_arg, fd 0 and fd 1/2 read
+/* Starts kname with the argument arg, fd 0 and fd 1/2 read
    from and written to the caller's own fds stdin_fd and stdout_fd
    ((uint32_t)-1: the keyboard and the screen, as usual). The pid, or an
    error. Shared by SYS_EXEC_PIPE and SYS_SPAWN. */
-static uint32_t spawn_with_fds(const char *kname, uint32_t stdin_fd, uint32_t stdout_fd) {
+static uint32_t spawn_with_fds(const char *kname, const char *arg, uint32_t stdin_fd, uint32_t stdout_fd) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     int slot = proc_slot();
@@ -789,7 +775,7 @@ static uint32_t spawn_with_fds(const char *kname, uint32_t stdin_fd, uint32_t st
     }
 
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, arg, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;
 

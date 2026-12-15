@@ -34,11 +34,11 @@
  * ramfs_init() must have been called before exec(); FAT16 programs also
  * need the heap and fat16_init().
  */
-process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked);
+process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked, const char *arg);
 
 /* exec() that also says why it failed: *err is 0, or minus a NOS_E* code
    (kernel/nos_errno.h) when it returns 0. err may be 0. */
-process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, int *err);
+process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, const char *arg, int *err);
 
 /* The next exec() writes its "[EXEC] spawned" line to the serial log only
    (the Super key's Raster, kernel/launcher.c). */

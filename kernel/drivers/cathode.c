@@ -17,6 +17,12 @@ static uint8_t  g_rpos, g_gpos, g_bpos;
 int cathode_init(void) {
     boot_fb_t b;
     if (!boot_get_framebuffer(&b)) return 0;
+    /* A mode the driver cannot draw into (or whose size overflows 32 bits)
+       counts as no framebuffer at all: the text console stays. */
+    if ((b.bpp != 24 && b.bpp != 32) || b.width == 0 || b.height == 0
+        || (uint64_t)b.pitch < (uint64_t)b.width * (b.bpp / 8)
+        || (uint64_t)b.pitch * b.height > 0x10000000ull)
+        return 0;
     g_fb.width  = b.width;
     g_fb.height = b.height;
     g_fb.pitch  = b.pitch;
@@ -71,11 +77,17 @@ void cathode_put_pixel(int x, int y, uint32_t rgb) {
 
 void cathode_fill_rect(int x, int y, int w, int h, uint32_t rgb) {
     if (!cathode_active() || w <= 0 || h <= 0) return;
-    if (x < 0) { w += x; x = 0; }
-    if (y < 0) { h += y; y = 0; }
+    /* 64-bit arithmetic: x + w must not wrap, and a rectangle that ends left
+       of or above the screen is empty (checked before w/h are trusted). */
+    int64_t x1 = (int64_t)x + w, y1 = (int64_t)y + h;
+    if (x1 <= 0 || y1 <= 0) return;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
     if ((uint32_t)x >= g_fb.width || (uint32_t)y >= g_fb.height) return;
-    if ((uint32_t)(x + w) > g_fb.width)  w = (int)g_fb.width - x;
-    if ((uint32_t)(y + h) > g_fb.height) h = (int)g_fb.height - y;
+    if (x1 > (int64_t)g_fb.width)  x1 = g_fb.width;
+    if (y1 > (int64_t)g_fb.height) y1 = g_fb.height;
+    w = (int)(x1 - x);
+    h = (int)(y1 - y);
     if (w <= 0 || h <= 0) return;
     uint32_t n = to_native(rgb), bpp = g_fb.bpp / 8;
     for (int r = 0; r < h; r++) {
@@ -104,9 +116,15 @@ void cathode_draw_glyph(int x, int y, unsigned char ch, int scale, uint32_t fg, 
 void cathode_blit_row(int x, int y, const uint32_t *src, int w) {
     if (!cathode_active() || !src || w <= 0) return;
     if (y < 0 || (uint32_t)y >= g_fb.height) return;
-    if (x < 0) { src -= x; w += x; x = 0; }
+    /* A row that ends left of the screen is empty: leave before w is trusted
+       (x < -w used to leave w negative, which then widened to a full row
+       read from past the end of src). 64-bit so x + w cannot wrap. */
+    int64_t x1 = (int64_t)x + w;
+    if (x1 <= 0) return;
+    if (x < 0) { src += -(int64_t)x; x = 0; }
     if ((uint32_t)x >= g_fb.width) return;
-    if ((uint32_t)(x + w) > g_fb.width) w = (int)g_fb.width - x;
+    if (x1 > (int64_t)g_fb.width) x1 = g_fb.width;
+    w = (int)(x1 - x);
     if (w <= 0) return;
     uint32_t bpp = g_fb.bpp / 8;
     uint8_t *p = g_base + (uint32_t)y * g_fb.pitch + (uint32_t)x * bpp;

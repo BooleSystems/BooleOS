@@ -96,8 +96,16 @@ static int       g_init_error       = -1;  /* msg id of why the last mount faile
    the 16/32-bit difference lives here only. FAT32 entries are 28 bits: the
    top 4 are reserved and kept as they are on a write (FAT spec). */
 static uint32_t fat_get(uint32_t c) {
-    if (g_fat_type == 32) return ((uint32_t *)g_fat)[c] & 0x0FFFFFFFu;
-    return ((uint16_t *)g_fat)[c];
+    /* An index outside the table, or a link that points outside the volume,
+       reads as an end-of-chain mark, so a damaged or hostile FAT cannot send
+       a caller to a cluster (and a sector) that does not exist. Values 0
+       (free), 1 and the reserved/end range are returned as they are. */
+    if (c >= g_total_clusters) return g_eoc;
+    uint32_t v = g_fat_type == 32 ? ((uint32_t *)g_fat)[c] & 0x0FFFFFFFu
+                                  : ((uint16_t *)g_fat)[c];
+    uint32_t end = g_fat_type == 32 ? 0x0FFFFFF7u : 0xFFF7u;
+    if (v >= g_total_clusters && v < end) return g_eoc;
+    return v;
 }
 
 static void fat_mark_dirty(uint32_t c) {
@@ -111,6 +119,7 @@ static void fat_mark_dirty(uint32_t c) {
 static uint32_t g_fat_gen = 1;
 
 static void fat_set(uint32_t c, uint32_t v) {
+    if (c >= g_total_clusters) return;   /* never write outside the cached FAT */
     g_fat_gen++;
     if (g_fat_type == 32) {
         uint32_t *e = &((uint32_t *)g_fat)[c];
@@ -247,12 +256,26 @@ int fat16_init(void) {
         return 0;
     }
 
+    if (bpb->sectors_per_cluster & (bpb->sectors_per_cluster - 1)) {   /* not a power of two */
+        g_init_error = MSG_FAT16_INVALID_BPB;
+        return 0;
+    }
     uint32_t fat_size = bpb->fat_size_sectors ? bpb->fat_size_sectors : bpb32->fat_size_32;
     if (fat_size == 0) return 0;
     uint32_t total_sec = bpb->total_sectors_16 ? bpb->total_sectors_16 : bpb->total_sectors_32;
     uint32_t root_sectors = ((uint32_t)bpb->root_entry_count * 32 + 511) / 512;
-    uint32_t meta = (uint32_t)bpb->reserved_sectors + (uint32_t)bpb->num_fats * fat_size + root_sectors;
-    if (total_sec <= meta) return 0;
+    /* 64-bit: a hostile BPB (fat_size near 2^32, 255 FATs) must not wrap the
+       size of the metadata or of the FAT cache below. */
+    uint64_t meta64 = (uint64_t)bpb->reserved_sectors + (uint64_t)bpb->num_fats * fat_size + root_sectors;
+    if (bpb->reserved_sectors == 0 || meta64 >= total_sec) return 0;
+    uint32_t meta = (uint32_t)meta64;
+    /* The volume must lie inside its partition (or the disk): every sector
+       number computed from this BPB is then inside it as well. */
+    uint32_t vol_limit = volume_sectors();
+    if (vol_limit && total_sec > vol_limit) {
+        g_init_error = MSG_FAT16_INVALID_BPB;
+        return 0;
+    }
     uint32_t data_clusters = (total_sec - meta) / bpb->sectors_per_cluster;
 
     /* The FAT type comes from the cluster count alone, as the FAT spec says
@@ -279,11 +302,11 @@ int fat16_init(void) {
     }
 
     uint32_t entry_bytes = type == 32 ? 4 : 2;
-    uint32_t fat_bytes = fat_size * 512;
-    if (fat_bytes > FAT_CACHE_MAX_BYTES) {
+    if ((uint64_t)fat_size * 512 > FAT_CACHE_MAX_BYTES) {
         g_init_error = MSG_FAT_TOO_BIG;
         return 0;
     }
+    uint32_t fat_bytes = fat_size * 512;
 
     g_fat_type            = type;
     g_eoc                 = type == 32 ? 0x0FFFFFFFu : 0xFFFFu;
@@ -470,6 +493,7 @@ typedef struct {
     uint32_t root_sector;     /* next root sector index (root only) */
     uint32_t cluster;         /* current cluster (subdirectory only) */
     uint32_t cluster_sector;  /* next sector within the current cluster */
+    uint32_t hops;            /* clusters walked: a looping chain stops at the volume size */
 } dir_iter_t;
 
 static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
@@ -479,6 +503,7 @@ static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
        only FAT16 has the fixed root region. */
     it->cluster        = (dir_cluster == 0 && g_fat_type == 32) ? g_root_clus : dir_cluster;
     it->cluster_sector = 0;
+    it->hops           = 0;
 }
 
 /* Loads the next 512-byte sector of dirents into buf. Returns 1 on
@@ -496,10 +521,11 @@ static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba)
         return 1;
     }
 
-    if (it->cluster < 2 || fat_is_end(it->cluster)) return 0;
+    if (it->cluster < 2 || it->cluster >= g_total_clusters || fat_is_end(it->cluster)) return 0;
     if (it->cluster_sector >= g_sectors_per_cluster) {
         uint32_t next = fat16_next_cluster(it->cluster);
-        if (next < 2 || fat_is_end(next)) return 0;
+        if (next < 2 || next >= g_total_clusters || fat_is_end(next)) return 0;
+        if (++it->hops > g_total_clusters) return 0;   /* the chain loops */
         it->cluster = next;
         it->cluster_sector = 0;
     }
@@ -1457,6 +1483,7 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     if (pos > size) return -NOS_EINVAL;               /* no sparse files */
     if (len > 0xFFFFFFFFu - pos) return -NOS_EINVAL;  /* pos + len would overflow */
     if (first < 2 && pos != 0) return -NOS_EIO;       /* inconsistent: no chain but pos > 0 */
+    if (first >= g_total_clusters) return -NOS_EIO;   /* a dirent that points outside the volume */
 
     if (len == 0) {
         if (out_first_cluster) *out_first_cluster = first;
@@ -1618,7 +1645,7 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
                   char *buf, uint32_t len, uint32_t file_size) {
     if (!g_ready || !buf || len == 0) return -1;
     if (pos >= file_size) return 0;
-    if (pos + len > file_size) len = file_size - pos;
+    if (len > file_size - pos) len = file_size - pos;   /* not pos + len: that wraps near 4 GB */
 
     uint32_t bpc = fat16_bytes_per_cluster();
     uint32_t read = 0;
@@ -1650,7 +1677,7 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
     }
     while (cluster_idx < target_idx) {
         uint32_t next = fat16_next_cluster(cluster);
-        if (fat_is_end(next)) return (int)read;  /* premature end */
+        if (next < 2 || fat_is_end(next)) return (int)read;  /* premature end */
         cluster = next;
         cluster_idx++;
         if (rp && cluster_idx % READ_POS_STRIDE == 0) {

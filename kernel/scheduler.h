@@ -7,7 +7,7 @@
 #include "process.h"
 
 void scheduler_init(void);
-process_t *scheduler_spawn_user(const char *name, uint32_t user_entry, uint32_t user_esp, uint32_t cr3, uint32_t cwd_cluster, int start_blocked);
+process_t *scheduler_spawn_user(const char *name, uint32_t user_entry, uint32_t user_esp, uint32_t cr3, uint32_t cwd_cluster, int start_blocked, const char *arg);
 void scheduler_tick(uint32_t tick);
 void scheduler_run_once(void);
 /* 1 if some process is READY (the same choice scheduler_run_once() makes).

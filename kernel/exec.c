@@ -218,11 +218,11 @@ static void exec_fail(msg_id_t id, const char *name) {
     console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
 }
 
-process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked) {
-    return exec_err(name, cwd_cluster, start_blocked, 0);
+process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked, const char *arg) {
+    return exec_err(name, cwd_cluster, start_blocked, arg, 0);
 }
 
-process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, int *err) {
+process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, const char *arg, int *err) {
     int dummy_err;
     if (!err) err = &dummy_err;
     *err = 0;
@@ -376,9 +376,9 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
 
     uint32_t user_esp = exec_build_start_stack(top_page,
                                                USER_STACK_VIRT + USER_STACK_PAGES * PAGE_SIZE,
-                                               name, syscall_exec_arg());
+                                               name, arg);
 
-    process_t *p = scheduler_spawn_user(name, entry, user_esp, cr3, cwd_cluster, start_blocked);
+    process_t *p = scheduler_spawn_user(name, entry, user_esp, cr3, cwd_cluster, start_blocked, arg);
     if (!p) {
         *err = -NOS_EAGAIN;               /* the process table is full */
         vmm_destroy_directory(cr3);       /* no process ever saw this directory */
