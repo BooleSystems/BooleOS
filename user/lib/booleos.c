@@ -19,9 +19,9 @@
    user/link.ld keeps the section and the linker puts it in a PT_NOTE
    segment. */
 __attribute__((section(".note.booleos"), aligned(4), used))
-static const booleos_abi_note_t nos_abi_note = {
-    sizeof(BOOLEOS_NOTE_NAME), 8, NT_BOOLEOS_ABI, BOOLEOS_NOTE_NAME,
-    BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR
+static const booleos_note_abi_t nos_abi_note = {
+    sizeof(BOOLEOS_NOTE_NAME), 8, NT_BOOLEOS_APP, BOOLEOS_NOTE_NAME,
+    NOS_NOTE_ABI, 4, BOOLEOS_ABI_MAJOR, BOOLEOS_ABI_MINOR
 };
 
 void nos_exit(int code) {
@@ -55,22 +55,16 @@ uint32_t nos_getpid(void) {
     return ret;
 }
 
-uint32_t nos_uptime(void) {
-    uint32_t ret;
-    ret = (uint32_t)nos_arch_syscall(SYS_UPTIME, 0, 0, 0);
+int nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
+    int ret;
+    ret = (int)nos_arch_syscall(SYS_MEMINFO, (uintptr_t)(pmm_pages), (uintptr_t)(heap_bytes), (uintptr_t)(nprocs));
     return ret;
 }
 
-void nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
-    uint32_t ret;
-    ret = (uint32_t)nos_arch_syscall(SYS_MEMINFO, (uintptr_t)(pmm_pages), (uintptr_t)(heap_bytes), (uintptr_t)(nprocs));
-    (void)ret;
-}
-
-void nos_ps(void) {
+int nos_ps(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_PS, 0, 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_kill(uint32_t pid) {
@@ -103,16 +97,16 @@ unsigned nos_read_raw(void) {
     return ret;
 }
 
-void nos_gotoxy(unsigned col, unsigned row) {
+int nos_gotoxy(unsigned col, unsigned row) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_GOTOXY, (uintptr_t)(col), (uintptr_t)(row), 0);
-    (void)ret;
+    return ret;
 }
 
-void nos_clear(void) {
+int nos_clear(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_CLEAR, 0, 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_getarg(char *buf, unsigned len) {
@@ -121,10 +115,10 @@ int nos_getarg(char *buf, unsigned len) {
     return ret;
 }
 
-void nos_kbd_flush(void) {
+int nos_kbd_flush(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_KBD_FLUSH, 0, 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_setcolor(unsigned fg, unsigned bg) {
@@ -139,16 +133,49 @@ int nos_set_raw_mode(unsigned enable) {
     return ret;
 }
 
-void nos_wait(int pid) {
+int nos_wait(int pid) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_WAIT, (uintptr_t)(pid), 0, 0);
-    (void)ret;
+    return ret;
 }
 
-void nos_readdir(const char *path) {
+int nos_wait_status(int pid, nos_wait_status_t *st, uint32_t flags) {
+    return (int)nos_arch_syscall(SYS_WAIT_STATUS, (uintptr_t)pid, (uintptr_t)st, (uintptr_t)flags);
+}
+
+int nos_stat(const char *path, nos_stat_t *st) {
+    return (int)nos_arch_syscall(SYS_STAT, (uintptr_t)path, (uintptr_t)st, 0);
+}
+
+int nos_dir_read(const char *path, uint32_t index, nos_dirent_t *ent) {
+    return (int)nos_arch_syscall(SYS_DIR_READ, (uintptr_t)path, (uintptr_t)index, (uintptr_t)ent);
+}
+
+int nos_sysinfo(nos_sysinfo_t *info) {
+    return (int)nos_arch_syscall(SYS_SYSINFO, (uintptr_t)info, 0, 0);
+}
+
+int nos_spawn(const nos_spawn_t *req) {
+    return (int)nos_arch_syscall(SYS_SPAWN, (uintptr_t)req, 0, 0);
+}
+
+int nos_spawn_simple(const char *name, const char *arg, int in_fd, int out_fd) {
+    nos_spawn_t r;
+    r.size = sizeof r;
+    r.flags = 0;
+    r.name = (uint64_t)(uintptr_t)name;
+    r.arg = (uint64_t)(uintptr_t)arg;
+    r.stdin_fd = in_fd;
+    r.stdout_fd = out_fd;
+    r.stderr_fd = out_fd;
+    r.reserved = 0;
+    return nos_spawn(&r);
+}
+
+int nos_readdir(const char *path) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_READDIR, (uintptr_t)(path), 0, 0);
-    (void)ret;
+    return ret;
 }
 
 int nos_write_file(int fd, const char *buf, unsigned len) {
@@ -229,10 +256,8 @@ int nos_rmdir(const char *path) {
     return ret;
 }
 
-int nos_ping(uint32_t ip, unsigned seq, unsigned timeout_ticks) {
-    int ret;
-    ret = (int)nos_arch_syscall(SYS_PING, (uintptr_t)(ip), (uintptr_t)(seq), (uintptr_t)(timeout_ticks));
-    return ret;
+int nos_rename(const char *old_path, const char *new_path) {
+    return (int)nos_arch_syscall(SYS_RENAME, (uintptr_t)old_path, (uintptr_t)new_path, 0);
 }
 
 int nos_usb_list(void) {

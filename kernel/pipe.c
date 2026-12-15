@@ -9,6 +9,7 @@
    a wakeup that becomes available between the check and the block
    can never be lost. */
 #include "pipe.h"
+#include "nos_errno.h"
 #include "process.h"
 #include "scheduler.h"
 #include "arch/cpu.h"
@@ -84,7 +85,7 @@ int pipe_read(uint32_t pipe_idx, char *buf, uint32_t len) {
 }
 
 int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
-    if (pipe_idx >= PIPE_MAX || !buf) return -1;
+    if (pipe_idx >= PIPE_MAX || !buf) return -NOS_EINVAL;
     pipe_t *p = &pipe_table[pipe_idx];
 
     uint32_t written = 0;
@@ -93,7 +94,7 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
 
         if (p->read_refs == 0) {
             cpu_irq_enable();
-            return -1;   /* broken pipe: no reader left, even mid-write */
+            return -NOS_EPIPE;   /* broken pipe: no reader left, even mid-write */
         }
 
         uint32_t free_space = PIPE_BUF_SIZE - p->count;
@@ -120,7 +121,7 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
         }
 
         process_t *self = process_current();
-        if (!self) { cpu_irq_enable(); return -1; }
+        if (!self) { cpu_irq_enable(); return -NOS_ESRCH; }
 
         p->write_waiter = self;
         self->state = PROCESS_BLOCKED;

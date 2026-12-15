@@ -83,7 +83,15 @@ int nos_input_event(input_event_t *ev, unsigned flags);
 time) until an event arrives; `INPUT_EV_FLUSH` first drops the events queued
 before the call, so a program does not start with keys pressed earlier.
 Returns 1 with `*ev` filled, 0 when there is no event and the call does not
-block, -1 when `ev` is not a valid user pointer.
+block, `-EFAULT` when `ev` is not a valid user pointer and `-EINVAL` for a
+flag bit it does not know.
+
+**What a program must expect (frozen at 1.0).** `input_event_t` stays 16
+bytes. New event types and new key codes can be added in a compatible
+release (a scroll wheel or an absolute pointer, for example), so a program
+ignores an event whose `type` it does not know, and a key code it does not
+know. An event carries no time: a program that needs one reads
+`nos_clock(NOS_CLOCK_MONOTONIC, ...)` when it reads the event.
 
 The character queues and the event queue fill from the same keys. A program
 that reads events owns the keyboard while it runs, so each successful

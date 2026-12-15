@@ -28,6 +28,9 @@ int  input_read_legacy_raw(void);        /* PS/2 set-1 make code | bit 8 Ctrl | 
 int  input_read_event(input_event_t *ev);/* 1 and *ev filled, or 0 */
 void input_flush_all(void);              /* drops everything buffered */
 void input_flush_text(void);             /* drops the character and legacy raw queues */
+int  input_take_ctrl_c(void);            /* 1 if a Ctrl+C (0x03) is waiting: then drops both
+                                            text queues, what was typed before it included.
+                                            Call with interrupts off. */
 void input_flush_events(void);           /* drops the event queue */
 uint32_t input_event_count(void);        /* events pushed since boot (diagnostics) */
 

@@ -97,19 +97,32 @@ ALL_OBJS = $(ASM_OBJS) $(C_OBJS)
 
 KERNEL_ELF = $(BUILD)/booleos.elf
 KERNEL_ISO = $(BUILD)/booleos.iso
-INIT_ELF     = $(BUILD)/user/init.elf
-SPINTEST_ELF = $(BUILD)/user/spintest.elf
-SHELL_ELF    = $(BUILD)/user/shell.elf
-EDIT_ELF     = $(BUILD)/user/edit.elf
-FORKTEST_ELF = $(BUILD)/user/forktest.elf
-SELFTEST_ELF = $(BUILD)/user/selftest.elf
-CAT_ELF      = $(BUILD)/user/cat.elf
-INPUTMON_ELF = $(BUILD)/user/inputmon.elf
-RASTER_ELF = $(BUILD)/user/raster.elf
-BIGMEM_ELF   = $(BUILD)/user/bigmem.elf
-INSTALL_ELF  = $(BUILD)/user/install.elf
-DOOM_ELF     = $(BUILD)/user/doom.elf
+INIT_ELF     = $(BUILD)/user/init.bapp
+SPINTEST_ELF = $(BUILD)/user/spintest.bapp
+SHELL_ELF    = $(BUILD)/user/shell.bapp
+EDIT_ELF     = $(BUILD)/user/edit.bapp
+FORKTEST_ELF = $(BUILD)/user/forktest.bapp
+SELFTEST_ELF = $(BUILD)/user/selftest.bapp
+CAT_ELF      = $(BUILD)/user/cat.bapp
+INPUTMON_ELF = $(BUILD)/user/inputmon.bapp
+RASTER_ELF = $(BUILD)/user/raster.bapp
+BIGMEM_ELF   = $(BUILD)/user/bigmem.bapp
+INSTALL_ELF  = $(BUILD)/user/install.bapp
+DOOM_ELF     = $(BUILD)/user/doom.bapp
 RAMFS_IMG    = $(BUILD)/ramfs.img
+# The game file DOOM starts with: Freedoom Phase 1, censored and cut down to
+# one level (tools/freedoom/README.md), with Freedoom's licence beside it.
+# NO_FREEDOOM=1 leaves it out: the Try It demo (tools/make_demo.sh) brings the
+# whole game on a disk of its own, under the same file name.
+ifeq ($(NO_FREEDOOM),1)
+FREEDOOM_DEPS =
+FREEDOOM_ARGS =
+else
+FREEDOOM_WAD = $(ROOT)/tools/freedoom/freedoom1.wad
+FREEDOOM_TXT = $(ROOT)/tools/freedoom/freedoom-license.txt
+FREEDOOM_DEPS = $(FREEDOOM_WAD) $(FREEDOOM_TXT)
+FREEDOOM_ARGS = freedoom1.wad=$(FREEDOOM_WAD) freedoom-license.txt=$(FREEDOOM_TXT)
+endif
 DISK_IMG     = $(BUILD)/disk.img
 GRUB_CFG_IN  = $(ROOT)/tools/grub.cfg.in
 
@@ -191,19 +204,19 @@ $(KERNEL_ELF): $(ALL_OBJS)
 	$(LD) $(LDFLAGS) -o $@ $(ALL_OBJS)
 
 # The user programs are built by the `user` target (a recursive make in user/).
-# Without a rule for the .elf files, a target that needs them but is not
+# Without a rule for the .bapp files, a target that needs them but is not
 # preceded by `user` in the command line (`make clean && make run`) fails with
-# "No rule to make target ../build/user/init.elf". `user` is an ORDER-ONLY
+# "No rule to make target ../build/user/init.bapp". `user` is an ORDER-ONLY
 # prerequisite (after the |) on purpose: it always runs first, but being phony it
-# does not make the .elf files look "changed" — what triggers a ramfs/ISO rebuild
-# is still an .elf that user/ actually rewrote.
+# does not make the .bapp files look "changed" — what triggers a ramfs/ISO rebuild
+# is still an .bapp that user/ actually rewrote.
 USER_ELFS = $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(DOOM_ELF)
 $(USER_ELFS): | user
 	@true
 
-$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(DOOM_ELF) $(KERNEL_ELF) $(INSTALL_BOOT_IMG) $(INSTALL_CORE_IMG) $(INSTALL_GRUB_CFG) $(ROOT)/user/raster.apps
+$(RAMFS_IMG): $(INIT_ELF) $(SPINTEST_ELF) $(SHELL_ELF) $(EDIT_ELF) $(FORKTEST_ELF) $(SELFTEST_ELF) $(CAT_ELF) $(INPUTMON_ELF) $(RASTER_ELF) $(BIGMEM_ELF) $(INSTALL_ELF) $(DOOM_ELF) $(KERNEL_ELF) $(INSTALL_BOOT_IMG) $(INSTALL_CORE_IMG) $(INSTALL_GRUB_CFG) $(ROOT)/user/raster.apps $(FREEDOOM_DEPS)
 	@echo "  RAMFS $@"
-	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps install=$(INSTALL_ELF) doom=$(DOOM_ELF) install-kernel=$(KERNEL_ELF) install-boot.img=$(INSTALL_BOOT_IMG) install-core.img=$(INSTALL_CORE_IMG) install-grub.cfg=$(INSTALL_GRUB_CFG)
+	python3 $(ROOT)/tools/make_ramfs.py $@ init=$(INIT_ELF) spintest=$(SPINTEST_ELF) shell=$(SHELL_ELF) edit=$(EDIT_ELF) forktest=$(FORKTEST_ELF) selftest=$(SELFTEST_ELF) cat=$(CAT_ELF) inputmon=$(INPUTMON_ELF) raster=$(RASTER_ELF) bigmem=$(BIGMEM_ELF) raster.apps=$(ROOT)/user/raster.apps install=$(INSTALL_ELF) doom=$(DOOM_ELF) install-kernel=$(KERNEL_ELF) install-boot.img=$(INSTALL_BOOT_IMG) install-core.img=$(INSTALL_CORE_IMG) install-grub.cfg=$(INSTALL_GRUB_CFG) $(FREEDOOM_ARGS)
 
 $(INSTALL_BOOT_IMG):
 	@echo "  GRUB $@"
@@ -275,7 +288,7 @@ test-elf: user
 	gcc -std=gnu99 -O1 -Wall -Wextra -Wno-int-to-pointer-cast -DVMM_HOST_TEST -I$(ROOT)/kernel \
 	    -I$(ROOT)/include -I$(ROOT)/arch/x86/include \
 	    -o $(BUILD)/test_elf_load $(ROOT)/tools/test_elf_load.c $(ROOT)/kernel/elf.c
-	$(BUILD)/test_elf_load $(wildcard $(BUILD)/user/*.elf)
+	$(BUILD)/test_elf_load $(wildcard $(BUILD)/user/*.bapp)
 
 # make test-input
 # Host-side test of Deflection, the kernel's input queue: builds the real
@@ -362,7 +375,7 @@ snapshot: $(KERNEL_ELF) $(RAMFS_IMG)
 	@echo "$(VERSION_STR)" > $(PREV_VERSION_FILE)
 	@echo "  SNAPSHOT $(VERSION_STR) -> $(PREV_DIR)"
 
-# make inject FILE=path/to/algo.elf [NAME=algo.elf]
+# make inject FILE=path/to/algo.bapp [NAME=algo.bapp]
 # Copies an arbitrary file into the root of build/disk.img with mcopy
 # (mtools, the same host tool make_disk.sh uses), without rebuilding the
 # ISO. HOST-SIDE INFRASTRUCTURE ONLY: it does NOT mean the kernel can

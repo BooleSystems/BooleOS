@@ -56,7 +56,7 @@ static char     buf[BUF_SIZE];
 static unsigned buf_len  = 0;
 static unsigned cur      = 0;
 static unsigned top_line = 0;
-static char     filename[64];
+static char     filename[256];   /* a path of up to 255 bytes (0.35) */
 static char     status[64];
 static int      file_fd = -1;   /* fd kept open for writing */
 

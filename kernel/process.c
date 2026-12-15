@@ -12,12 +12,36 @@
 #include "memory/heap.h"
 #include "drivers/ata.h"
 #include "drivers/vga.h"
+#include "wait_status.h"
 #include <stdint.h>
 
 static process_t process_table[PROCESS_MAX];
 static uint8_t process_stacks[PROCESS_MAX][PROCESS_STACK_SIZE] __attribute__((aligned(16)));
 static process_t *current_process = 0;
 static uint32_t next_pid = 1;
+
+/* How the last PROCESS_EXIT_LOG processes ended (SYS_WAIT_STATUS). There is
+   no zombie state (see process_exit()), so this ring is the only place the
+   exit code survives the slot. pids are never reused, so a pid finds at most
+   one entry; the oldest entry is overwritten first. Written only inside
+   process_exit()'s interrupt-off section. */
+static struct { uint32_t pid; uint32_t how; int32_t code; } exit_log[PROCESS_EXIT_LOG];
+static uint32_t exit_log_next;
+
+int process_exit_record(uint32_t pid, uint32_t *how, int32_t *code) {
+    if (!pid) return 0;
+    uint32_t flags = irq_save();
+    for (uint32_t i = 0; i < PROCESS_EXIT_LOG; i++) {
+        if (exit_log[i].pid == pid) {
+            *how = exit_log[i].how;
+            *code = exit_log[i].code;
+            irq_restore(flags);
+            return 1;
+        }
+    }
+    irq_restore(flags);
+    return 0;
+}
 
 /* Atomic "return the next pid and increment". The increment is a
    read-modify-write, so a timer tick landing in the middle of it could
@@ -96,6 +120,9 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].pid = alloc_pid();
             process_table[i].waiting_for_pid = 0;
             process_table[i].focus_group = 0;
+            process_table[i].end_how = 0;
+            process_table[i].end_code = 0;
+            process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
             break;
         }
@@ -176,6 +203,9 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
                PROCESS_READY once the child is fully formed, so
                scheduler_run_once() can't pick it up half-built. */
             process_table[i].state = PROCESS_BLOCKED;
+            process_table[i].end_how = 0;
+            process_table[i].end_code = 0;
+            process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
             break;
         }
@@ -339,6 +369,10 @@ void process_exit(process_t *process) {
         vmm_destroy_directory(cr3);
 
     uint32_t exited_pid = process->pid;
+    exit_log[exit_log_next].pid  = exited_pid;
+    exit_log[exit_log_next].how  = process->end_how ? process->end_how : NOS_END_KILLED;
+    exit_log[exit_log_next].code = process->end_how == NOS_END_EXIT ? process->end_code : 0;
+    exit_log_next = (exit_log_next + 1) % PROCESS_EXIT_LOG;
     void *kbuf0 = process->kbuf[0], *kbuf1 = process->kbuf[1];
     process->kbuf[0] = 0;
     process->kbuf[1] = 0;

@@ -2,7 +2,7 @@
 /* booleos/user/abicheck.c - the program the `compat` test keeps from every
    release (Phase 29, docs/compatibility.md, docs/testing.md "compat").
 
-   Each release stores the abicheck.elf it built in tools/compat/<X.Y>/,
+   Each release stores the abicheck program it built in tools/compat/<X.Y>/,
    with the libnos of that release linked in. The compat case runs every
    stored copy on the current kernel and compares what it prints with the
    .out file stored next to it, so a change that breaks an old program fails

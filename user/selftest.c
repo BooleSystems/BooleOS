@@ -6,10 +6,11 @@
    tool, and expected to grow as more subsystems get their own test. */
 
 #include "lib/booleos.h"
+#include "syscall.h"      /* SYS_GOTOXY, for a raw call the wrapper cannot report */
 #if defined(__i386__) || defined(__x86_64__)
 #include <cpuid.h>
 
-const char *selftest_libc(void);   /* selftest_libc.c */
+const char *selftest_libc(int have_disk);   /* selftest_libc.c */
 #endif
 
 /* ── tiny helpers (no libc) ───────────────────────────────────────── */
@@ -29,13 +30,47 @@ static void st_pass(const char *name) {
     g_tests_passed++;
 }
 
+/* The names of the failed tests, repeated in a short list after the summary
+   line: on a real machine the whole run scrolls past, and that list is what
+   fits in one photo of the screen. Names longer than ST_NAME_MAX are cut. */
+#define ST_FAILED_MAX 32
+#define ST_NAME_MAX   96
+static char g_failed[ST_FAILED_MAX][ST_NAME_MAX];
+static int g_failed_count = 0;
+static int g_tests_skipped = 0;
+
 static void st_fail(const char *name, const char *reason) {
     st_puts("[FAIL] "); st_puts(name); st_puts(": "); st_puts(reason); st_puts("\n");
+    if (g_failed_count < ST_FAILED_MAX) {
+        unsigned int i = 0;
+        while (name[i] && i < ST_NAME_MAX - 1) { g_failed[g_failed_count][i] = name[i]; i++; }
+        g_failed[g_failed_count][i] = '\0';
+    }
+    g_failed_count++;
     g_tests_run++;
 }
 
+/* 1 when a FAT volume is mounted (SYS_DISK_INFO), set once at start. A
+   machine can have none: a laptop whose only disk is NVMe or sits behind a
+   RAID controller (Intel VMD), or a live USB stick the kernel has no driver
+   for. The file tests then cannot run at all. */
+static int g_have_disk = 0;
+
+static void st_skip(const char *name, const char *reason) {
+    st_puts("[SKIP] "); st_puts(name); st_puts(": "); st_puts(reason); st_puts(" (not counted)\n");
+    g_tests_skipped++;
+}
+
+/* For a test that needs the FAT volume: a failure is a SKIP when there is
+   no volume, so a machine with no disk the kernel can use shows only the
+   failures that matter. With a volume mounted it is st_fail(). */
+static void st_fail_disk(const char *name, const char *reason) {
+    if (g_have_disk) st_fail(name, reason);
+    else             st_skip(name, "no FAT disk mounted");
+}
+
 /* True if the caller's current directory is exactly `want`
-   ("/" or e.g. "/ST_D1/ST_D2" — 8.3 uppercase, see SYS_GETCWD). */
+   ("/" or e.g. "/st_d1/st_d2": names as they were made, see SYS_GETCWD). */
 static int st_cwd_is(const char *want) {
     char b[64];
     int n = nos_getcwd(b, sizeof(b));
@@ -68,6 +103,13 @@ static volatile char g_cow_multi[4][4096] __attribute__((aligned(4096)));
 
 static int st_pageref(volatile const void *p) {
     return nos_pageref((const void *)p);
+}
+
+/* Timer ticks (10 ms) from the monotonic clock: uptime() left at 1.0. */
+static uint32_t st_ticks(void) {
+    uint64_t ns = 0;
+    nos_clock(NOS_CLOCK_MONOTONIC, &ns);
+    return (uint32_t)(ns / 10000000u);
 }
 
 /* A pipe read may return fewer bytes than asked for. */
@@ -200,11 +242,11 @@ static int st_full_write(int i, uint32_t len) {
     char name[16];
     st_full_name(name, i);
     int fd = nos_create(name);
-    if (fd < 0) return -1;
+    if (fd < 0) return fd;
     st_full_fill(i, len);
     int r = nos_write_file(fd, g_full_buf, len);
     nos_close(fd);
-    return r == 0 ? 0 : -1;
+    return r;   /* 0, or the error code (ENOSPC once the disk is full) */
 }
 
 /* 1 if f<i>.bin holds exactly `len` bytes of pattern i. */
@@ -278,10 +320,28 @@ static int st_has_sse2(void) {
 #endif
 }
 
+/* 1 when CPUID says a hypervisor runs this machine (leaf 1, ECX bit 31):
+   QEMU sets it, real hardware never does. */
+static int st_under_hypervisor(void) {
+#if defined(__i386__) || defined(__x86_64__)
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return 0;
+    return (c >> 31) & 1u;
+#else
+    return 0;
+#endif
+}
+
 /* Phase 31 start state (docs/sdk.md "Starting a program"): the kernel lays
    out argc, argv and envp as if _start had been called with them. */
 void _start(int argc, char **argv, char **envp) {
     uint32_t start_flags = nos_debug_flags();
+    {
+        nos_disk_info_t info;
+        memset(&info, 0, sizeof info);
+        info.size = sizeof info;
+        g_have_disk = nos_disk_info(&info) == 0 && (info.flags & NOS_DISK_MOUNTED);
+    }
 
     /* Test 47 starts a second copy of this program with the argument
        "argcheck a  b": that copy only checks its argv, leaves a file saying
@@ -295,7 +355,7 @@ void _start(int argc, char **argv, char **envp) {
         if (fd >= 0) nos_close(fd);
         fd = nos_open("st_argv.txt");
         if (fd >= 0) { nos_write_file(fd, note, 1); nos_close(fd); }
-        nos_exit(0);
+        nos_exit(note[0] == 'y' ? 7 : 8);   /* test 43 reads the code through spawn() and wait_status() */
     }
 
     st_puts("=== BooleOS selftest ===\n");
@@ -342,7 +402,7 @@ void _start(int argc, char **argv, char **envp) {
         /* 3. creation */
         int fd = nos_create(fname);
         if (fd < 0) {
-            st_fail("file create (st_root.txt)", "nos_create() returned -1 (no disk?)");
+            st_fail_disk("file create (st_root.txt)", "nos_create() returned -1 (no disk?)");
             file_ok = 0;
         } else {
             st_pass("file create (st_root.txt)");
@@ -351,13 +411,13 @@ void _start(int argc, char **argv, char **envp) {
 
         /* 4. write known content, close, reopen, read back, compare */
         if (!file_ok) {
-            st_fail("file write/read roundtrip", "skipped: create already failed");
+            st_fail_disk("file write/read roundtrip", "skipped: create already failed");
         } else {
             int ok = 1;
             int wfd = nos_open(fname);
-            if (wfd < 0) { st_fail("file write/read roundtrip", "nos_open() for write failed"); ok = 0; }
+            if (wfd < 0) { st_fail_disk("file write/read roundtrip", "nos_open() for write failed"); ok = 0; }
             if (ok && nos_write_file(wfd, content, clen) != 0) {
-                st_fail("file write/read roundtrip", "nos_write_file() failed");
+                st_fail_disk("file write/read roundtrip", "nos_write_file() failed");
                 ok = 0;
             }
             if (wfd >= 0) nos_close(wfd);
@@ -370,7 +430,7 @@ void _start(int argc, char **argv, char **envp) {
                 if (rfd >= 0) nos_close(rfd);
 
                 if (rfd < 0 || n != (int)clen || memcmp(rbuf, content, clen) != 0) {
-                    st_fail("file write/read roundtrip", "content read back does not match what was written");
+                    st_fail_disk("file write/read roundtrip", "content read back does not match what was written");
                     ok = 0;
                 } else {
                     st_pass("file write/read roundtrip");
@@ -389,11 +449,11 @@ void _start(int argc, char **argv, char **envp) {
            afterward (a duplicate/reset entry would show up as the file
            losing its content or fat16_create() erroring out). */
         if (!file_ok) {
-            st_fail("file duplicate-create regression (Phase 10)", "skipped: an earlier file test already failed");
+            st_fail_disk("file duplicate-create regression (Phase 10)", "skipped: an earlier file test already failed");
         } else {
             int fd2 = nos_create(fname);
             if (fd2 < 0) {
-                st_fail("file duplicate-create regression (Phase 10)", "nos_create() on an existing file returned -1");
+                st_fail_disk("file duplicate-create regression (Phase 10)", "nos_create() on an existing file returned -1");
             } else {
                 nos_close(fd2);
                 int rfd2 = nos_open(fname);
@@ -403,7 +463,7 @@ void _start(int argc, char **argv, char **envp) {
                 if (rfd2 >= 0) nos_close(rfd2);
 
                 if (rfd2 < 0 || n2 != (int)clen || memcmp(rbuf2, content, clen) != 0)
-                    st_fail("file duplicate-create regression (Phase 10)",
+                    st_fail_disk("file duplicate-create regression (Phase 10)",
                              "content changed/lost after re-create (possible duplicate entry)");
                 else
                     st_pass("file duplicate-create regression (Phase 10)");
@@ -448,10 +508,15 @@ void _start(int argc, char **argv, char **envp) {
        switch the harness to q35: the AHCI controller is added to the pc
        machine, so the check keeps passing. Under `-machine q35` the host
        bridge is a different chip (Intel 82G33, 8086:29c0) and this check
-       fails by design; the generic ">= 1 device" test above stays valid. */
+       fails by design; the generic ">= 1 device" test above stays valid.
+       On real hardware (no hypervisor bit in CPUID) there is no 440FX to
+       find, so the check is skipped there instead of failing. */
     {
         if (nos_pci_find(0x8086, 0x1237))
             st_pass("PCI: Intel 440FX host bridge (8086:1237) present [QEMU -machine pc only]");
+        else if (!st_under_hypervisor())
+            st_skip("PCI: Intel 440FX host bridge (8086:1237) present [QEMU -machine pc only]",
+                    "real hardware, not a QEMU -machine pc");
         else
             st_fail("PCI: Intel 440FX host bridge (8086:1237) present [QEMU -machine pc only]",
                      "not found (expected if QEMU does not run -machine pc, e.g. -machine q35)");
@@ -487,7 +552,7 @@ void _start(int argc, char **argv, char **envp) {
 
         /* 8. mkdir */
         if (nos_mkdir(dname) != 0) {
-            st_fail("mkdir (selftest_dir)", "nos_mkdir() returned nonzero (no disk?)");
+            st_fail_disk("mkdir (selftest_dir)", "nos_mkdir() returned nonzero (no disk?)");
             dir_ok = 0;
         } else {
             st_pass("mkdir (selftest_dir)");
@@ -495,7 +560,7 @@ void _start(int argc, char **argv, char **envp) {
 
         /* cd into it — gates every step below, same as dir_ok itself */
         if (dir_ok && nos_chdir(dname) != 0) {
-            st_fail("cd into selftest_dir", "nos_chdir() returned nonzero right after a successful mkdir");
+            st_fail_disk("cd into selftest_dir", "nos_chdir() returned nonzero right after a successful mkdir");
             dir_ok = 0;
         }
 
@@ -507,17 +572,17 @@ void _start(int argc, char **argv, char **envp) {
            vfs side: that a relative create/write/read all land inside
            selftest_dir, not silently at the root). */
         if (!dir_ok) {
-            st_fail("file write/read roundtrip inside selftest_dir", "skipped: mkdir/cd already failed");
+            st_fail_disk("file write/read roundtrip inside selftest_dir", "skipped: mkdir/cd already failed");
         } else {
             int ok = 1;
             int fd = nos_create(subfname);
-            if (fd < 0) { st_fail("file write/read roundtrip inside selftest_dir", "nos_create() failed"); ok = 0; }
+            if (fd < 0) { st_fail_disk("file write/read roundtrip inside selftest_dir", "nos_create() failed"); ok = 0; }
             if (ok) nos_close(fd);
 
             int wfd = ok ? nos_open(subfname) : -1;
-            if (ok && wfd < 0) { st_fail("file write/read roundtrip inside selftest_dir", "nos_open() for write failed"); ok = 0; }
+            if (ok && wfd < 0) { st_fail_disk("file write/read roundtrip inside selftest_dir", "nos_open() for write failed"); ok = 0; }
             if (ok && nos_write_file(wfd, subcontent, subclen) != 0) {
-                st_fail("file write/read roundtrip inside selftest_dir", "nos_write_file() failed");
+                st_fail_disk("file write/read roundtrip inside selftest_dir", "nos_write_file() failed");
                 ok = 0;
             }
             if (wfd >= 0) nos_close(wfd);
@@ -530,7 +595,7 @@ void _start(int argc, char **argv, char **envp) {
                 if (rfd >= 0) nos_close(rfd);
 
                 if (rfd < 0 || n != (int)subclen || memcmp(rbuf, subcontent, subclen) != 0)
-                    st_fail("file write/read roundtrip inside selftest_dir",
+                    st_fail_disk("file write/read roundtrip inside selftest_dir",
                              "content read back does not match what was written");
                 else
                     st_pass("file write/read roundtrip inside selftest_dir");
@@ -551,7 +616,7 @@ void _start(int argc, char **argv, char **envp) {
            covered by an actual regression test here rather than only
            by forktest.c's separate, exec-launched check. */
         if (!dir_ok) {
-            st_fail("fork() child inherits cwd_cluster", "skipped: mkdir/cd already failed");
+            st_fail_disk("fork() child inherits cwd_cluster", "skipped: mkdir/cd already failed");
         } else {
             int fret = nos_fork();
             if (fret == 0) {
@@ -565,11 +630,11 @@ void _start(int argc, char **argv, char **envp) {
                     nos_close(mfd2);
                     st_pass("fork() child inherits cwd_cluster (marker created by child found in selftest_dir)");
                 } else {
-                    st_fail("fork() child inherits cwd_cluster",
+                    st_fail_disk("fork() child inherits cwd_cluster",
                              "marker file not found in selftest_dir after the child exited");
                 }
             } else {
-                st_fail("fork() child inherits cwd_cluster", "fork() returned a negative value");
+                st_fail_disk("fork() child inherits cwd_cluster", "fork() returned a negative value");
             }
         }
 
@@ -582,14 +647,14 @@ void _start(int argc, char **argv, char **envp) {
            only prints via VGA), so "can't be opened by this name at the
            root" is the next best observable proof of isolation. */
         if (!dir_ok) {
-            st_fail("subdirectory files do not leak into the root", "skipped: mkdir/cd already failed");
+            st_fail_disk("subdirectory files do not leak into the root", "skipped: mkdir/cd already failed");
         } else if (nos_chdir("..") != 0) {
-            st_fail("subdirectory files do not leak into the root", "nos_chdir(\"..\") back to the root failed");
+            st_fail_disk("subdirectory files do not leak into the root", "nos_chdir(\"..\") back to the root failed");
         } else {
             int leaked_sub  = (nos_open(subfname) >= 0);
             int leaked_mark = (nos_open(markname) >= 0);
             if (leaked_sub || leaked_mark)
-                st_fail("subdirectory files do not leak into the root",
+                st_fail_disk("subdirectory files do not leak into the root",
                          "a file created inside selftest_dir was openable by name at the root");
             else
                 st_pass("subdirectory files do not leak into the root");
@@ -679,7 +744,7 @@ void _start(int argc, char **argv, char **envp) {
         if (fd >= 0) nos_close(fd);
 
         if (why) {
-            st_fail("SYS_WRITE >128 bytes accumulates in a FAT16 file", why);
+            st_fail_disk("SYS_WRITE >128 bytes accumulates in a FAT16 file", why);
         } else {
             unsigned int got = 0;
             int rfd = nos_open(name);
@@ -694,7 +759,7 @@ void _start(int argc, char **argv, char **envp) {
             }
 
             if (rfd < 0) {
-                st_fail("SYS_WRITE >128 bytes accumulates in a FAT16 file",
+                st_fail_disk("SYS_WRITE >128 bytes accumulates in a FAT16 file",
                          "could not reopen the file");
             } else if (got != total) {
                 static char msg[64];
@@ -706,9 +771,9 @@ void _start(int argc, char **argv, char **envp) {
                 memcpy(msg + at, p1, strlen(p1));   at += strlen(p1);
                 memcpy(msg + at, num, strlen(num)); at += strlen(num);
                 memcpy(msg + at, p2, strlen(p2) + 1);
-                st_fail("SYS_WRITE >128 bytes accumulates in a FAT16 file", msg);
+                st_fail_disk("SYS_WRITE >128 bytes accumulates in a FAT16 file", msg);
             } else if (memcmp(rbuf, wbuf, total) != 0) {
-                st_fail("SYS_WRITE >128 bytes accumulates in a FAT16 file",
+                st_fail_disk("SYS_WRITE >128 bytes accumulates in a FAT16 file",
                          "size is right but the content differs");
             } else {
                 st_pass("SYS_WRITE >128 bytes accumulates in a FAT16 file");
@@ -851,7 +916,7 @@ void _start(int argc, char **argv, char **envp) {
         }
     }
 
-    /* 18. mkdir/cd three levels deep (Phase 17-D): /ST_D1/ST_D2/ST_D3.
+    /* 18. mkdir/cd three levels deep (Phase 17-D): /st_d1/st_d2/st_d3.
        Checks pwd after every step, a file created and read at the
        deepest level, that a multi-component path from the root resolves
        to it, and that "cd .." walks back up to "/" one level at a time.
@@ -865,7 +930,7 @@ void _start(int argc, char **argv, char **envp) {
         int depth = 0;   /* successful cd's below the root, for cleanup */
 
         static const char *dirs[3]  = { "st_d1", "st_d2", "st_d3" };
-        static const char *paths[4] = { "/", "/ST_D1", "/ST_D1/ST_D2", "/ST_D1/ST_D2/ST_D3" };
+        static const char *paths[4] = { "/", "/st_d1", "/st_d1/st_d2", "/st_d1/st_d2/st_d3" };
 
         if (!st_cwd_is("/")) why = "cwd is not the root before the test starts";
 
@@ -917,13 +982,13 @@ void _start(int argc, char **argv, char **envp) {
                 why = "the deep file leaked into the root";
         }
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
     /* 19. exec() from FAT16 (Phase 19). Until now exec() only loaded programs
        from the ramfs baked into the ISO. Here the ramfs program "cat" is
-       COPIED to a FAT16 file (st_cat.elf) and then launched from there with
+       COPIED to a FAT16 file (st_cat.bapp) and then launched from there with
        SYS_EXEC_PIPE, stdin <- pipe 1, stdout -> pipe 2: the parent feeds a
        known string in and checks the same string comes back. That proves the
        whole path: exec()'s lookup finds a program that exists only on disk,
@@ -937,16 +1002,16 @@ void _start(int argc, char **argv, char **envp) {
         const char *why = 0;
 
         int src = nos_open("cat");                   /* ramfs */
-        int dst = nos_create("st_cat.elf");          /* FAT16 */
+        int dst = nos_create("st_cat.bapp");          /* FAT16 */
         if (src < 0)      why = "could not open the ramfs program \"cat\"";
-        else if (dst < 0) why = "could not create st_cat.elf on FAT16 (no disk?)";
-        else if (nos_write_file(dst, "", 0) != 0) why = "could not truncate st_cat.elf";
+        else if (dst < 0) why = "could not create st_cat.bapp on FAT16 (no disk?)";
+        else if (nos_write_file(dst, "", 0) != 0) why = "could not truncate st_cat.bapp";
         else {
             for (;;) {
                 int r = nos_read(src, chunk, sizeof(chunk));
                 if (r < 0) { why = "reading the ramfs program failed"; break; }
                 if (r == 0) break;
-                if (nos_write(dst, chunk, (unsigned)r) != r) { why = "writing st_cat.elf failed"; break; }
+                if (nos_write(dst, chunk, (unsigned)r) != r) { why = "writing st_cat.bapp failed"; break; }
             }
         }
         if (src >= 0) nos_close(src);
@@ -960,8 +1025,8 @@ void _start(int argc, char **argv, char **envp) {
                 why = "nos_pipe() #2 failed";
                 nos_close(p1[0]); nos_close(p1[1]);
             } else {
-                int pid = nos_exec_pipe("st_cat.elf", p1[0], p2[1]);
-                if (pid < 0) why = "exec of st_cat.elf (FAT16) failed";
+                int pid = nos_exec_pipe("st_cat.bapp", p1[0], p2[1]);
+                if (pid < 0) why = "exec of st_cat.bapp (FAT16) failed";
                 else if (nos_write(p1[1], msg, mlen) != (int)mlen) why = "writing to the program's stdin failed";
                 nos_close(p1[0]); nos_close(p1[1]); nos_close(p2[1]);
 
@@ -983,7 +1048,7 @@ void _start(int argc, char **argv, char **envp) {
             }
         }
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1009,21 +1074,21 @@ void _start(int argc, char **argv, char **envp) {
         /* (b) the first 100 bytes of a real ELF: valid header, program
            headers pointing past the end of the file */
         int src = nos_open("cat");
-        int tf  = nos_create("st_trunc.elf");
+        int tf  = nos_create("st_trunc.bapp");
         if (!why && (src < 0 || tf < 0 || nos_write_file(tf, "", 0) != 0))
-            why = "could not create st_trunc.elf";
+            why = "could not create st_trunc.bapp";
         if (!why) {
             int r = nos_read(src, hdr, 100);
-            if (r != 100 || nos_write(tf, hdr, 100) != 100) why = "could not write st_trunc.elf";
+            if (r != 100 || nos_write(tf, hdr, 100) != 100) why = "could not write st_trunc.bapp";
         }
         if (src >= 0) nos_close(src);
         if (tf >= 0)  nos_close(tf);
-        if (!why && nos_exec("st_trunc.elf", 0) >= 0) why = "a truncated ELF was accepted by exec()";
+        if (!why && nos_exec("st_trunc.bapp", 0) >= 0) why = "a truncated ELF was accepted by exec()";
 
         /* (c) a name that does not exist anywhere */
-        if (!why && nos_exec("st_nothere.elf", 0) >= 0) why = "a missing program was reported as launched";
+        if (!why && nos_exec("st_nothere.bapp", 0) >= 0) why = "a missing program was reported as launched";
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1219,11 +1284,11 @@ void _start(int argc, char **argv, char **envp) {
             int r = nos_fork();
             if (r == 0) {
                 char id = (char)('0' + i), res = 'y';
-                uint32_t end = nos_uptime() + 30;
+                uint32_t end = st_ticks() + 30;
                 do {
                     for (p = 0; p < 4; p++)
                         for (k = 0; k < 4096; k += 64) g_cow_multi[p][k] = id;
-                } while (nos_uptime() < end);
+                } while (st_ticks() < end);
                 for (p = 0; p < 4; p++) {
                     for (k = 0; k < 4096; k++) {
                         char want = (k % 64 == 0) ? id : 'p';
@@ -1289,7 +1354,7 @@ void _start(int argc, char **argv, char **envp) {
             }
         }
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1313,7 +1378,7 @@ void _start(int argc, char **argv, char **envp) {
         if (!why && nos_unlink("st_open.txt") != 0) why = "unlink() after close failed";
         if (!why && st_file_exists("st_open.txt"))  why = "the file still exists after unlink()";
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1328,7 +1393,7 @@ void _start(int argc, char **argv, char **envp) {
         else if (st_dir_exists("st_rmd"))    why = "cd into the directory still works after rmdir()";
         else if (nos_rmdir("st_rmd") >= 0)  why = "a second rmdir() of the same name did not fail";
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1354,7 +1419,7 @@ void _start(int argc, char **argv, char **envp) {
         else if (st_dir_exists("st_full"))
             why = "the directory still exists after rmdir()";
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1377,7 +1442,7 @@ void _start(int argc, char **argv, char **envp) {
         if (nos_unlink("st_kind.txt") != 0 && !why)          why = "cleanup: unlink(st_kind.txt) failed";
         if (nos_rmdir("st_kind") != 0 && !why)               why = "cleanup: rmdir(st_kind) failed";
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1425,7 +1490,7 @@ void _start(int argc, char **argv, char **envp) {
 
         if (up[0] >= 0)   { nos_close(up[0]);   nos_close(up[1]); }
         if (down[0] >= 0) { nos_close(down[0]); nos_close(down[1]); }
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1438,7 +1503,7 @@ void _start(int argc, char **argv, char **envp) {
     {
         const char *tname = "cleanup: every test file and directory deleted";
         static const char *files[] = {
-            "st_root.txt", "st_big.txt", "st_cat.elf", "st_bad.bin", "st_trunc.elf",
+            "st_root.txt", "st_big.txt", "st_cat.bapp", "st_bad.bin", "st_trunc.bapp",
             "selftest_dir/st_sub.txt", "selftest_dir/st_mark.txt",
             "st_d1/st_d2/st_d3/st_deep.txt",
             "st_unl.txt", "st_open.txt", "st_full/st_in.txt", "st_kind.txt",
@@ -1460,7 +1525,7 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && st_dir_exists(dirs[i])) why = "a test directory still exists";
         }
 
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -1689,7 +1754,7 @@ void _start(int argc, char **argv, char **envp) {
     }
     {
         const char *tname = "exec() of a missing or empty program name fails";
-        if (nos_exec("nosuchprog", 0) >= 0 || nos_exec("", 0) >= 0 || nos_exec_pipe("nosuch.elf", -1, -1) >= 0)
+        if (nos_exec("nosuchprog", 0) >= 0 || nos_exec("", 0) >= 0 || nos_exec_pipe("nosuch.bapp", -1, -1) >= 0)
             st_fail(tname, "exec() returned a pid");
         else
             st_pass(tname);
@@ -1702,16 +1767,16 @@ void _start(int argc, char **argv, char **envp) {
     {
         const char *tname = "timer: a 50-tick wait ends (500 ms, timed by the harness)";
         st_puts("timer: waiting 50 ticks\n");
-        uint32_t t0 = nos_uptime();
+        uint32_t t0 = st_ticks();
         uint32_t last = t0, spins = 0;
         const char *why = 0;
-        while (nos_uptime() - t0 < 50) {
+        while (st_ticks() - t0 < 50) {
             nos_yield();
-            uint32_t now = nos_uptime();
+            uint32_t now = st_ticks();
             if (now != last) { last = now; spins = 0; }
             else if (++spins > 2000000u) { why = "the tick count stopped advancing"; break; }
         }
-        uint32_t waited = nos_uptime() - t0;
+        uint32_t waited = st_ticks() - t0;
         st_puts("timer: 50 ticks done\n");
         if (!why && waited > 60) why = "the wait overshot by more than 10 ticks";
         if (why) st_fail(tname, why);
@@ -1748,12 +1813,16 @@ void _start(int argc, char **argv, char **envp) {
             if (round == 0) {
                 n1 = n; s1 = sm;
                 /* the disk is full now */
-                if (st_full_write(2000, 512) == 0) { why = "a write on a full disk succeeded"; break; }
+                int fw = st_full_write(2000, 512);
+                if (fw == 0) { why = "a write on a full disk succeeded"; break; }
+                if (fw != -NOS_ENOSPC) { why = "a write on a full disk did not return -ENOSPC"; break; }
                 char name[16];
                 st_full_name(name, n);       /* exists, empty, from the failed write */
                 int fd = nos_open(name);
+                int sw = fd < 0 ? 0 : nos_write(fd, "abcd", 4);
                 if (fd < 0)                           why = "the file of the failed write is gone";
-                else if (nos_write(fd, "abcd", 4) >= 0) why = "a stream write on a full disk succeeded";
+                else if (sw >= 0)                     why = "a stream write on a full disk succeeded";
+                else if (sw != -NOS_ENOSPC)           why = "a stream write on a full disk did not return -ENOSPC";
                 if (fd >= 0) nos_close(fd);
                 if (why) break;
                 /* rewrite keep.txt with 64 KB: does not fit, must change nothing */
@@ -1762,6 +1831,7 @@ void _start(int argc, char **argv, char **envp) {
                 int kr = kfd < 0 ? -1 : nos_write_file(kfd, g_full_buf, ST_FULL_CHUNK);
                 if (kfd >= 0) nos_close(kfd);
                 if (kr == 0) { why = "a 64 KB rewrite fit on a full disk"; break; }
+                if (kr != -NOS_ENOSPC) { why = "a 64 KB rewrite on a full disk did not return -ENOSPC"; break; }
                 int kfd2 = nos_open("keep.txt");
                 static char kb[sizeof(keep)];
                 int kn = kfd2 < 0 ? -1 : st_read_n(kfd2, kb, (int)sizeof(keep) - 1);
@@ -1848,7 +1918,7 @@ void _start(int argc, char **argv, char **envp) {
         uint64_t a = 0, b = 0;
         nos_echo_t e;
         if (nos_open("st_none29.txt") != -NOS_ENOENT)            why = "open() of a missing file did not return -ENOENT";
-        else if (nos_exec("st_none29.elf", 0) != -NOS_ENOENT)     why = "exec() of a missing program did not return -ENOENT";
+        else if (nos_exec("st_none29.bapp", 0) != -NOS_ENOENT)     why = "exec() of a missing program did not return -ENOENT";
         else if (nos_close(77) != -NOS_EBADF)                     why = "close() of a bad fd did not return -EBADF";
         else if (nos_read(77, &c, 1) != -NOS_EBADF)               why = "read() of a bad fd did not return -EBADF";
         else if (nos_kill(99999u) != -NOS_ESRCH)                  why = "kill() of a missing pid did not return -ESRCH";
@@ -1865,21 +1935,206 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && nos_icmp_echo((nos_echo_t *)0x1000) != -NOS_EFAULT)
                 why = "icmp_echo from a kernel address did not return -EFAULT";
         }
+        /* Phase 35-A: nothing is cut short or silently accepted. */
         if (!why) {
-            uint32_t t0 = nos_uptime(), spins = 0;
-            if (nos_clock(NOS_CLOCK_MONOTONIC, &a) != 0) why = "the monotonic clock failed";
-            while (!why && nos_uptime() - t0 < 3) {
-                nos_yield();
-                if (++spins > 2000000u) why = "the tick count stopped advancing";
+            static char longn[301];   /* past the 255-byte path limit (0.35) */
+            for (int i = 0; i < 300; i++) longn[i] = 'a';
+            longn[300] = 0;
+            if (nos_open(longn) != -NOS_ENAMETOOLONG)            why = "open() of a 300 byte name did not return -ENAMETOOLONG";
+            else if (nos_unlink(longn) != -NOS_ENAMETOOLONG)     why = "unlink() of a 300 byte name did not return -ENAMETOOLONG";
+            else if (nos_exec("cat", longn) != -NOS_E2BIG)       why = "exec() with a 300 byte argument did not return -E2BIG";
+            else if (nos_exec("cat", (const char *)0x1000) != -NOS_EFAULT)
+                why = "exec() with a bad argument pointer did not return -EFAULT";
+            else if (nos_syscall(SYS_GOTOXY, 80, 0, 0) != -NOS_EINVAL) why = "gotoxy off the screen did not return -EINVAL";
+            else if (nos_pci_find(0x10000u, 0) != -NOS_EINVAL)   why = "pci_find of a 17 bit id did not return -EINVAL";
+            else if (nos_read(0, &c, 0) != 0)                    why = "a read of 0 bytes did not return 0";
+        }
+        /* Phase 35-A pass 2: errors from below the dispatcher keep their
+           name. A pipe with no read end is EPIPE, the wrong end of a pipe
+           is EBADF, and getarg never cuts the argument (this copy has an
+           empty one, so a buffer of 0 bytes is ERANGE and 1 byte fits). */
+        if (!why) {
+            int p[2], q[2];
+            char gb[4];
+            if (nos_pipe(p) != 0 || nos_pipe(q) != 0)             why = "nos_pipe() failed";
+            else {
+                nos_close(p[0]);
+                if (nos_write(p[1], "x", 1) != -NOS_EPIPE)        why = "a write to a pipe with no reader did not return -EPIPE";
+                else if (nos_write(q[0], "x", 1) != -NOS_EBADF)   why = "a write to a pipe's read end did not return -EBADF";
+                else if (nos_read(q[1], &c, 1) != -NOS_EBADF)     why = "a read from a pipe's write end did not return -EBADF";
+                nos_close(p[1]); nos_close(q[0]); nos_close(q[1]);
             }
-            uint32_t t1 = nos_uptime();
-            if (!why && nos_clock(NOS_CLOCK_MONOTONIC, &b) != 0) why = "the monotonic clock failed the second time";
-            if (!why && b <= a) why = "the monotonic clock did not move forward";
-            /* ticks are 10 ms: the two readings agree to within one tick */
+            if (!why && nos_getarg(gb, 0) != -NOS_ERANGE)          why = "getarg into 0 bytes did not return -ERANGE";
+            else if (!why && nos_getarg((char *)0, 4) != -NOS_EFAULT) why = "getarg into a null buffer did not return -EFAULT";
+            else if (!why && (nos_getarg(gb, 1) != 0 || gb[0] != 0)) why = "getarg of an empty argument into 1 byte failed";
+        }
+        /* wait_status (0.35, ABI review A3/A4): the exit code reaches the
+           waiter, a kill is told apart, NOHANG does not block, a pid that
+           never ran is -ESRCH and bad arguments are refused. */
+        if (!why) {
+            nos_wait_status_t ws;
+            int c = nos_fork();
+            if (c == 0) nos_exit(42);
+            if (c < 0) why = "fork() failed for the wait_status check";
+            ws.size = sizeof ws;
+            if (!why && nos_wait_status(c, &ws, 0) != 1)          why = "wait_status of an ended child did not return 1";
+            else if (!why && (ws.pid != (uint32_t)c || ws.how != NOS_END_EXIT || ws.code != 42))
+                why = "wait_status did not report exit(42)";
             if (!why) {
-                uint32_t tb = (uint32_t)(b / 10000000u);
-                if (tb + 1 < t1 || tb > t1 + 1) why = "the clock and the tick count disagree";
+                int k = nos_fork();
+                if (k == 0) { for (;;) nos_sleep(10); }
+                if (k < 0) why = "fork() failed for the kill check";
+                ws.size = sizeof ws;
+                if (!why && nos_wait_status(k, &ws, NOS_WAIT_NOHANG) != 0) why = "wait_status with NOHANG on a running child did not return 0";
+                if (k > 0) nos_kill((uint32_t)k);
+                ws.size = sizeof ws;
+                if (!why && (nos_wait_status(k, &ws, 0) != 1 || ws.how != NOS_END_KILLED || ws.code != 0))
+                    why = "wait_status did not report a killed child";
             }
+            ws.size = sizeof ws;
+            if (!why && (nos_wait_status(c, &ws, NOS_WAIT_CTRL_C) != 1 || ws.how != NOS_END_EXIT))
+                why = "wait_status with CTRL_C on an ended child did not return its record";
+            if (!why && nos_wait_status(0x7fffff00, &ws, 0) != -NOS_ESRCH)  why = "wait_status of a pid that never ran did not return -ESRCH";
+            else if (!why && nos_wait_status(c, &ws, 4) != -NOS_EINVAL)     why = "wait_status with an unknown flag did not return -EINVAL";
+            else if (!why && nos_wait_status(nos_getpid(), &ws, 0) != -NOS_EINVAL) why = "wait_status of itself did not return -EINVAL";
+            else if (!why && nos_wait_status(c, (nos_wait_status_t *)0, 0) != -NOS_EFAULT) why = "wait_status into a null pointer did not return -EFAULT";
+            if (!why) { ws.size = 8; if (nos_wait_status(c, &ws, 0) != -NOS_EINVAL) why = "wait_status with a short size did not return -EINVAL"; }
+        }
+        /* spawn (0.35, ABI review A6): a second copy of this program gets
+           its argument (it ends with 7 when its argv is right), and cat runs
+           between two pipes given as its fd 0 and fd 1. */
+        if (!why) {
+            nos_wait_status_t ws;
+            int pid = nos_spawn_simple(argv[0], "argcheck a  b", -1, -1);
+            ws.size = sizeof ws;
+            if (pid <= 0) why = "spawn of a second copy failed";
+            else if (nos_wait_status(pid, &ws, 0) != 1 || ws.how != NOS_END_EXIT || ws.code != 7)
+                why = "the copy started by spawn did not get its argument";
+            nos_unlink("st_argv.txt");
+        }
+        if (!why) {
+            int in[2], out[2];
+            char got[16];
+            int n = 0, r;
+            if (nos_pipe(in) != 0 || nos_pipe(out) != 0) why = "pipe() failed for the spawn check";
+            else {
+                int pid = nos_spawn_simple("cat", 0, in[0], out[1]);
+                nos_close(in[0]); nos_close(out[1]);
+                if (pid <= 0) why = "spawn of cat between two pipes failed";
+                else {
+                    nos_write(in[1], "hello", 5);
+                    nos_close(in[1]);
+                    while (n < (int)sizeof got - 1 && (r = nos_read(out[0], got + n, sizeof got - 1 - n)) > 0) n += r;
+                    got[n] = 0;
+                    nos_wait(pid);
+                    if (n != 5 || strcmp(got, "hello") != 0) why = "cat started by spawn did not copy its stdin to its stdout";
+                }
+                if (pid <= 0) nos_close(in[1]);
+                nos_close(out[0]);
+            }
+        }
+        if (!why) {
+            nos_spawn_t rq;
+            rq.size = sizeof rq; rq.flags = 0; rq.name = (uint64_t)(uintptr_t)"cat"; rq.arg = 0;
+            rq.stdin_fd = -1; rq.stdout_fd = -1; rq.stderr_fd = -1; rq.reserved = 0;
+            rq.flags = 1;
+            if (nos_spawn(&rq) != -NOS_EINVAL) why = "spawn with an unknown flag did not return -EINVAL";
+            rq.flags = 0; rq.size = 8;
+            if (!why && nos_spawn(&rq) != -NOS_EINVAL) why = "spawn with a short size did not return -EINVAL";
+            rq.size = sizeof rq; rq.name = 0;
+            if (!why && nos_spawn(&rq) != -NOS_EFAULT) why = "spawn with no name did not return -EFAULT";
+            rq.name = (uint64_t)(uintptr_t)"st_none35.bapp";
+            if (!why && nos_spawn(&rq) != -NOS_ENOENT) why = "spawn of a missing program did not return -ENOENT";
+            rq.name = (uint64_t)(uintptr_t)"cat"; rq.stdin_fd = 77;
+            if (!why && nos_spawn(&rq) != -NOS_EBADF) why = "spawn with a bad fd did not return -EBADF";
+            if (!why && nos_spawn((const nos_spawn_t *)0) != -NOS_EFAULT) why = "spawn from a null pointer did not return -EFAULT";
+        }
+        /* sysinfo (0.35, ABI review A7): the same counts as meminfo, in bytes. */
+        if (!why) {
+            nos_sysinfo_t si;
+            uint32_t pages = 0, heap = 0, procs = 0;
+            si.size = sizeof si;
+            if (nos_sysinfo(&si) != 0) why = "sysinfo failed";
+            else if (nos_meminfo(&pages, &heap, &procs) != 0) why = "meminfo failed";
+            else if (si.page_size != 4096 || si.procs == 0 || si.procs > si.procs_max || si.mem_total == 0 ||
+                     si.mem_free > si.mem_total || si.mem_free / si.page_size + 64 < pages || si.mem_free / si.page_size > pages + 64)
+                why = "sysinfo does not agree with meminfo";
+            si.size = 4;
+            if (!why && nos_sysinfo(&si) != -NOS_EINVAL) why = "sysinfo with a short size did not return -EINVAL";
+            if (!why && nos_sysinfo((nos_sysinfo_t *)0) != -NOS_EFAULT) why = "sysinfo into a null pointer did not return -EFAULT";
+        }
+        /* stat and dir_read (0.35, ABI review A5): a file's size and type
+           as data. "/" lists the boot image's programs first; one of them
+           must stat the same. On a disk, a 1234-byte file and a directory
+           must show as such, both by stat and in the listing. */
+        if (!why) {
+            static nos_dirent_t de;
+            nos_stat_t sb;
+            uint32_t i = 0;
+            int r, boot = 0;
+            de.size = sizeof de;
+            while ((r = nos_dir_read("/", i, &de)) == 1 && !boot) {
+                if (de.flags & NOS_FILE_BOOT) boot = 1; else i++;
+                de.size = sizeof de;
+            }
+            if (r < 0)  why = "dir_read of / failed";
+            else if (!boot) why = "dir_read of / listed no file of the boot image";
+            if (!why) {
+                sb.size = sizeof sb;
+                if (nos_stat(de.name, &sb) != 0 || sb.type != NOS_FILE_REGULAR || !(sb.flags & NOS_FILE_BOOT) || sb.bytes != de.bytes || sb.bytes == 0)
+                    why = "stat of a boot image file did not match its dir_read entry";
+            }
+            sb.size = sizeof sb;
+            if (!why && nos_stat("st_nothere35.txt", &sb) != -NOS_ENOENT)   why = "stat of a missing file did not return -ENOENT";
+            else if (!why && nos_stat(de.name, (nos_stat_t *)0) != -NOS_EFAULT) why = "stat into a null pointer did not return -EFAULT";
+            else if (!why) { sb.size = 4; if (nos_stat(de.name, &sb) != -NOS_EINVAL) why = "stat with a short size did not return -EINVAL"; }
+            de.size = sizeof de;
+            if (!why && nos_dir_read("/", 0x7fffffff, &de) != 0)          why = "dir_read past the last entry did not return 0";
+            else if (!why && nos_dir_read("/st_nothere35", 0, &de) != -NOS_ENOENT && g_have_disk)
+                why = "dir_read of a missing directory did not return -ENOENT";
+            if (!why && g_have_disk) {
+                static char buf[1234];
+                int fd = nos_create("st_a5.txt");
+                if (fd < 0) why = "could not create st_a5.txt";
+                else {
+                    int wr = nos_write_file(fd, buf, sizeof buf);
+                    if (wr != 0) { static char wm[48]; snprintf(wm, sizeof wm, "could not write st_a5.txt (%d)", wr); why = wm; }
+                    nos_close(fd);
+                }
+                nos_rmdir("st_a5d");
+                if (!why && nos_mkdir("st_a5d") != 0) why = "could not make st_a5d";
+                sb.size = sizeof sb;
+                if (!why && (nos_stat("st_a5.txt", &sb) != 0 || sb.type != NOS_FILE_REGULAR || sb.bytes != 1234 || sb.flags != 0))
+                    why = "stat of a 1234-byte file was wrong";
+                sb.size = sizeof sb;
+                if (!why && (nos_stat("st_a5d", &sb) != 0 || sb.type != NOS_FILE_DIR || sb.bytes != 0))
+                    why = "stat of a directory was wrong";
+                de.size = sizeof de;
+                if (!why && nos_dir_read("st_a5.txt", 0, &de) != -NOS_ENOTDIR) why = "dir_read of a file did not return -ENOTDIR";
+                if (!why) {
+                    int seen_f = 0, seen_d = 0;
+                    for (i = 0; ; i++) {
+                        de.size = sizeof de;
+                        r = nos_dir_read("", i, &de);
+                        if (r != 1) break;
+                        if (!strcmp(de.name, "st_a5.txt") && de.type == NOS_FILE_REGULAR && de.bytes == 1234) seen_f = 1;
+                        if (!strcmp(de.name, "st_a5d") && de.type == NOS_FILE_DIR) seen_d = 1;
+                    }
+                    if (r < 0) why = "dir_read of the current directory failed";
+                    else if (!seen_f || !seen_d) why = "dir_read did not list the new file and directory";
+                }
+                nos_unlink("st_a5.txt");
+                nos_rmdir("st_a5d");
+            }
+        }
+        if (!why) {
+            /* uptime() left at 1.0, so the clock is checked against a
+               30 ms sleep instead of the tick count */
+            if (nos_clock(NOS_CLOCK_MONOTONIC, &a) != 0) why = "the monotonic clock failed";
+            else if (nos_sleep(30) != 0) why = "sleep(30) failed";
+            else if (nos_clock(NOS_CLOCK_MONOTONIC, &b) != 0) why = "the monotonic clock failed the second time";
+            if (!why && b <= a) why = "the monotonic clock did not move forward";
+            if (!why && b - a < 30000000u) why = "the clock moved less than a 30 ms sleep";
         }
         if (why) st_fail(tname, why);
         else     st_pass(tname);
@@ -1902,8 +2157,10 @@ void _start(int argc, char **argv, char **envp) {
                 nos_exit(0);   /* not reached: the fault ends this child */
             }
             if (pid < 0) { why = "fork() failed"; break; }
-            nos_wait(pid);
-            if (nos_kill((uint32_t)pid) != -NOS_ESRCH) why = "the faulting child is still in the process table";
+            nos_wait_status_t ws;
+            ws.size = sizeof ws;
+            if (nos_wait_status(pid, &ws, 0) != 1 || ws.how != NOS_END_FAULT) why = "wait_status did not report the fault";
+            else if (nos_kill((uint32_t)pid) != -NOS_ESRCH) why = "the faulting child is still in the process table";
         }
         if (why) st_fail(tname, why);
         else     st_pass(tname);
@@ -1972,7 +2229,7 @@ void _start(int argc, char **argv, char **envp) {
                 name[6] = (char)('0' + i);
                 nos_unlink(name);
             }
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -2041,6 +2298,9 @@ void _start(int argc, char **argv, char **envp) {
     {
         const char *tname = "a program starts with argc, argv and clean flags";
         const char *why = 0;
+        /* The second copy reports through a file, so with no FAT volume
+           only that part is skipped; the checks of this copy still count. */
+        const char *no_result = "the second copy left no result";
         if (argc != 1 || !argv || !argv[0] || !argv[0][0] || argv[1] != 0)
             why = "argc/argv of this program are not { name, NULL }";
         else if (!envp || envp[0] != 0)
@@ -2055,7 +2315,7 @@ void _start(int argc, char **argv, char **envp) {
             else {
                 nos_wait(pid);
                 int fd = nos_open("st_argv.txt");
-                if (fd < 0) why = "the second copy left no result";
+                if (fd < 0) why = no_result;
                 else {
                     nos_read(fd, got, 1);
                     nos_close(fd);
@@ -2064,8 +2324,9 @@ void _start(int argc, char **argv, char **envp) {
                 nos_unlink("st_argv.txt");
             }
         }
-        if (why) st_fail(tname, why);
-        else     st_pass(tname);
+        if (why == no_result) st_fail_disk(tname, why);
+        else if (why)         st_fail(tname, why);
+        else                  st_pass(tname);
     }
 
     /* 48. Seeking in a file (Phase 31, docs/syscalls.md SYS_SEEK). A
@@ -2145,7 +2406,7 @@ void _start(int argc, char **argv, char **envp) {
             }
         }
         nos_unlink("st_seek.txt");
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -2210,7 +2471,7 @@ void _start(int argc, char **argv, char **envp) {
             else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0)
                 why = "the ramfs image copied by boot_image has no files";
         }
-        if (why) st_fail(tname, why);
+        if (why) st_fail_disk(tname, why);
         else     st_pass(tname);
     }
 
@@ -2226,7 +2487,7 @@ void _start(int argc, char **argv, char **envp) {
         else {
             int pid = nos_fork();
             if (pid == 0) {
-                const char *r = selftest_libc();
+                const char *r = selftest_libc(g_have_disk);
                 nos_close(fds[0]);
                 nos_write(fds[1], r ? r : "ok", (unsigned)strlen(r ? r : "ok") + 1);
                 nos_exit(0);
@@ -2242,7 +2503,14 @@ void _start(int argc, char **argv, char **envp) {
             nos_close(fds[0]);
         }
         if (failed) st_fail(tname, failed);
-        else        st_pass(tname);
+        else if (g_have_disk) st_pass(tname);
+        else {
+            /* Counted as a pass for the parts that ran; the name says FILE,
+               so the line says it was left out. */
+            st_puts("[PASS] C library: strings, numbers, malloc (FILE skipped: no FAT disk mounted)\n");
+            g_tests_run++;
+            g_tests_passed++;
+        }
     }
 
     /* 51. One block of memory and a millisecond sleep (Phase 34-B). */
@@ -2290,12 +2558,174 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
+    /* 52. rename() (0.35, docs/syscalls.md SYS_RENAME): in place, a change of
+       case only, to a long name, into a subdirectory, and a whole directory
+       to another parent (its ".." must follow, so getcwd() from inside it
+       names the new place). Refused: a taken name (-EEXIST, nothing
+       replaced), a missing file, a directory into itself, an open file. */
+    {
+        const char *tname = "rename(): files, case, long names, directories, and refusals (35)";
+        const char *why = 0;
+        static char got[16];
+        int fd;
+
+        nos_unlink("st_ren.txt"); nos_unlink("st_ren2.txt"); nos_unlink("st_rx.txt");
+        nos_unlink("st_ry.txt"); nos_unlink("St-Rename-Long-Name.text");
+        nos_unlink("st_rd/moved.txt"); nos_unlink("st_rd2/inner/moved.txt");
+        nos_rmdir("st_rd2/inner"); nos_rmdir("st_rd2"); nos_rmdir("st_rd");
+
+        if (st_make_file("st_ren.txt", "ren\n") != 0)                       why = "could not create st_ren.txt (no disk?)";
+        else if (nos_rename("st_ren.txt", "st_ren2.txt") != 0)              why = "rename(st_ren.txt, st_ren2.txt) failed";
+        else if (st_file_exists("st_ren.txt"))                              why = "the old name still opens after rename()";
+        else if (!st_file_exists("st_ren2.txt"))                            why = "the new name does not open after rename()";
+        else if (nos_rename("st_ren2.txt", "ST_REN2.TXT") != 0)             why = "a rename that only changes case failed";
+        else if (nos_rename("ST_REN2.TXT", "St-Rename-Long-Name.text") != 0) why = "rename() to a long name failed";
+        else if (nos_mkdir("st_rd") != 0)                                   why = "mkdir(st_rd) failed";
+        else if (nos_rename("St-Rename-Long-Name.text", "st_rd/moved.txt") != 0) why = "rename() into a subdirectory failed";
+        else if (st_file_exists("St-Rename-Long-Name.text"))                why = "the long name still opens after the move";
+        if (!why) {
+            memset(got, 0, sizeof got);
+            fd = nos_open("st_rd/moved.txt");
+            if (fd < 0) why = "st_rd/moved.txt does not open";
+            else {
+                if (nos_read(fd, got, sizeof got - 1) != 4 || strcmp(got, "ren\n") != 0)
+                    why = "the moved file does not hold its data";
+                nos_close(fd);
+            }
+        }
+        if (!why) {
+            if (st_make_file("st_rx.txt", "x\n") != 0)                       why = "could not create st_rx.txt";
+            else if (nos_rename("st_rx.txt", "st_rd/moved.txt") != -NOS_EEXIST) why = "rename() onto a taken name did not return -EEXIST";
+            else if (!st_file_exists("st_rx.txt"))                          why = "a refused rename() deleted its source";
+            else if (nos_rename("st_nope.txt", "st_nope2.txt") != -NOS_ENOENT) why = "rename() of a missing file did not return -ENOENT";
+            else if (nos_rename("st_rd", "st_rd/sub") != -NOS_EINVAL)      why = "rename() of a directory into itself did not return -EINVAL";
+        }
+        if (!why) {
+            fd = nos_open("st_rx.txt");
+            if (fd < 0) why = "st_rx.txt does not open";
+            else {
+                if (nos_rename("st_rx.txt", "st_ry.txt") != -NOS_EBUSY) why = "rename() of an open file did not return -EBUSY";
+                nos_close(fd);
+            }
+        }
+        if (!why) {
+            if (nos_mkdir("st_rd2") != 0)                                   why = "mkdir(st_rd2) failed";
+            else if (nos_rename("st_rd", "st_rd2/inner") != 0)              why = "rename() of a directory to another parent failed";
+            else if (st_dir_exists("st_rd"))                                why = "the old directory name still exists";
+            else if (nos_chdir("st_rd2/inner") != 0)                        why = "cd into the moved directory failed";
+            else {
+                if (!st_cwd_is("/st_rd2/inner"))                             why = "getcwd() inside the moved directory is wrong (stale \"..\")";
+                else if (!st_file_exists("moved.txt"))                       why = "the moved directory lost its file";
+                nos_chdir("/");
+            }
+        }
+        nos_unlink("st_rx.txt"); nos_unlink("st_ry.txt"); nos_unlink("st_ren.txt"); nos_unlink("st_ren2.txt");
+        nos_unlink("St-Rename-Long-Name.text"); nos_unlink("st_rd/moved.txt");
+        if (nos_unlink("st_rd2/inner/moved.txt") != 0 && !why)               why = "cleanup: unlink(st_rd2/inner/moved.txt) failed";
+        if (nos_rmdir("st_rd2/inner") != 0 && !why)                          why = "cleanup: rmdir(st_rd2/inner) failed";
+        if (nos_rmdir("st_rd2") != 0 && !why)                                why = "cleanup: rmdir(st_rd2) failed";
+        nos_rmdir("st_rd");
+
+        if (why) st_fail_disk(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 53. Reading a big file out of order (rc.1): the FAT driver remembers
+       where the last reads of a chain stopped and every 128th cluster of it,
+       so a seek no longer walks the chain from its start. A file of 320 KB
+       (more than 128 clusters on the test disk) is read backwards in 4 KB
+       steps, then at scattered offsets, then again after the file grew and
+       after another file took clusters: every byte must be the one written
+       there, so a stale remembered position shows as wrong data. */
+    {
+        const char *tname = "reading a big file out of order and after it changes";
+        const char *why = 0;
+        static unsigned char blk[4096];
+        const uint32_t nblk = 80;              /* 320 KB */
+        nos_unlink("st_big.bin");
+        nos_unlink("st_big2.bin");
+        int fd = nos_create("st_big.bin");
+        for (uint32_t b = 0; !why && fd >= 0 && b < nblk; b++) {
+            for (uint32_t j = 0; j < sizeof blk; j++)
+                blk[j] = (unsigned char)((b * 4096u + j) * 7u + b);
+            if (nos_write(fd, (const char *)blk, sizeof blk) != (int)sizeof blk)
+                why = "writing the 320 KB file failed";
+        }
+        if (fd < 0) why = "could not create st_big.bin";
+        else nos_close(fd);
+
+        /* reads len bytes at off and checks them against the pattern */
+        #define ST_BIG_CHECK(fd_, off_, len_, msg_) do {                         \
+            int64_t o_ = (int64_t)(off_);                                        \
+            uint32_t l_ = (len_);                                                \
+            if (nos_seek((fd_), &o_, NOS_SEEK_SET) != 0) { why = msg_; break; }  \
+            if (nos_read((fd_), (char *)blk, l_) != (int)l_) { why = msg_; break; } \
+            for (uint32_t j_ = 0; j_ < l_; j_++) {                               \
+                uint32_t p_ = (uint32_t)(off_) + j_;                             \
+                uint32_t b_ = p_ / 4096u;                                        \
+                if (blk[j_] != (unsigned char)(p_ * 7u + b_)) { why = msg_; break; } \
+            }                                                                    \
+        } while (0)
+
+        if (!why) {
+            fd = nos_open("st_big.bin");
+            if (fd < 0) why = "could not open st_big.bin";
+            for (int b = (int)nblk - 1; !why && b >= 0; b--)
+                ST_BIG_CHECK(fd, (uint32_t)b * 4096u + 100u, 3000u, "reading backwards gave wrong data");
+            static const uint32_t offs[] = { 300000u, 5u, 200000u, 70000u, 326900u, 4095u, 131072u, 0u };
+            for (unsigned k = 0; !why && k < sizeof offs / sizeof offs[0]; k++)
+                ST_BIG_CHECK(fd, offs[k], 700u, "reading at scattered offsets gave wrong data");
+            if (fd >= 0) nos_close(fd);
+        }
+        /* another file takes clusters, then the big one grows: the chain
+           changes, and what was remembered about it must not be used */
+        if (!why) {
+            int fd2 = nos_create("st_big2.bin");
+            if (fd2 < 0 || nos_write(fd2, "x", 1) != 1) why = "could not write st_big2.bin";
+            if (fd2 >= 0) nos_close(fd2);
+        }
+        if (!why) {
+            fd = nos_open("st_big.bin");
+            int64_t end = 0;
+            if (fd < 0 || nos_seek(fd, &end, NOS_SEEK_END) != 0) why = "could not reopen st_big.bin";
+            for (uint32_t b = nblk; !why && b < nblk + 4; b++) {
+                for (uint32_t j = 0; j < sizeof blk; j++)
+                    blk[j] = (unsigned char)((b * 4096u + j) * 7u + b);
+                if (nos_write(fd, (const char *)blk, sizeof blk) != (int)sizeof blk)
+                    why = "growing st_big.bin failed";
+            }
+            for (int b = (int)nblk + 3; !why && b >= 0; b -= 7)
+                ST_BIG_CHECK(fd, (uint32_t)b * 4096u, 4096u, "reading after the file grew gave wrong data");
+            if (fd >= 0) nos_close(fd);
+        }
+        #undef ST_BIG_CHECK
+        if (nos_unlink("st_big.bin") != 0 && !why) why = "cleanup: unlink(st_big.bin) failed";
+        nos_unlink("st_big2.bin");
+
+        if (why) st_fail_disk(tname, why);
+        else     st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));
     st_puts("/");
     st_puts(nos_uitoa((unsigned int)g_tests_run, nbuf, sizeof(nbuf)));
     st_puts(" passed\n");
+    if (g_tests_skipped) {
+        st_puts(nos_uitoa((unsigned int)g_tests_skipped, nbuf, sizeof(nbuf)));
+        st_puts(g_have_disk ? " skipped\n" : " skipped: no FAT disk mounted, file tests not run\n");
+    }
+    if (g_failed_count) {
+        st_puts("Failed:\n");
+        for (int i = 0; i < g_failed_count && i < ST_FAILED_MAX; i++) {
+            st_puts("  "); st_puts(g_failed[i]); st_puts("\n");
+        }
+        if (g_failed_count > ST_FAILED_MAX) st_puts("  (and more, see above)\n");
+        /* Nothing is printed after this list, so it is what stays on the
+           screen: the shell gave its prompt back when `run` started us, and
+           Raster shows "press a key to go back" under it and waits. */
+    }
 
     nos_exit(0);
 }

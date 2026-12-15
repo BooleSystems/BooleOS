@@ -15,9 +15,34 @@ through that virtual address and keeps the physical one only for its log line.
 The scratchpad buffers come from `pmm_alloc_page_low()`, below 8 MB, so their
 physical address is also the one the kernel writes through.
 `xhci_init()` never fails the boot. With no controller the serial log says
-`[USB] no xHCI controller`; when the bring-up fails it says why, the console
-says `[USB] xHCI init failed, continuing with PS/2 input only`, and the PS/2
-keyboard keeps working.
+`[USB] no xHCI controller`. When a controller's bring-up fails, the console
+(screen and serial port) says which controller and why, for example
+`[USB] xHCI 00:0D.0: controller does not halt`: a real machine has no serial
+port, so the reason has to be on the screen to be photographed. When none
+comes up the console adds `[USB] no xHCI controller came up, continuing with
+PS/2 input only`, and the PS/2 keyboard keeps working.
+
+### More than one controller (0.35)
+
+A laptop with Thunderbolt has two xHCI controllers: one next to the
+Thunderbolt controller (Intel's TCSS xHCI, usually `00:0D.0`, first in bus
+order) and the chipset's (`00:14.0`), where the USB-A ports usually are.
+0.34.0 took only the first one found, so on such a laptop a mouse on a USB-A
+port was never seen. Now every controller of class `0C/03/30` is tried in bus
+order, and the first that ends up with a keyboard or mouse in use is kept.
+One that comes up with no keyboard or mouse is reported
+(`[USB] xHCI 00:0D.0: no keyboard or mouse, trying the next controller`),
+stopped, reset and released (its scratchpad pages go back to the PMM) when
+there is another one to try; the last one is kept even with nothing on it, so
+`lsusb` still has a controller to list. Only one controller runs at a time:
+devices on two controllers at once are not supported yet. Test case
+`usb_two_xhci`.
+
+Before a controller is touched it is put in power state D0 through its PCI
+power management capability (`pci_power_on()`), since firmware can leave a
+controller it did not use in D3hot, where its registers read as all ones;
+the kernel then waits 10 ms. After `HCRST` it waits 1 ms before reading any
+register, as Linux does on every Intel host.
 
 Safe Mode does not start USB: its menu runs before the PCI scan, with PS/2
 input only. A machine with only a USB keyboard therefore cannot drive Safe
@@ -27,7 +52,8 @@ hardware.
 
 ## Controller bring-up (26-A)
 
-1. Find the controller by PCI class `0C/03/30`, take BAR0 (a memory BAR below
+1. Find the controller by PCI class `0C/03/30` (each in turn, see above), put
+   it in D0, take BAR0 (a memory BAR below
    4 GB; at most 1 MB of it is mapped), turn on memory decode and bus
    mastering.
 2. If the extended capabilities list has a USB Legacy Support entry, set the

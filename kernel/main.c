@@ -321,9 +321,43 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         // addresses, not because they happen to sit inside the 1-4MB reservation.
         if (has_module)
             pmm_mark_used(mod_start, mod_end - mod_start);
-        uint32_t info_addr, info_size;
+        uint32_t info_addr = 0, info_size = 0;
         if (boot_get_info_region(&info_addr, &info_size))
             pmm_mark_used(info_addr, info_size);
+
+        // GRUB puts the module right after the kernel, at about 4 MB. A
+        // large one (with the shipped game file it is near 7 MB) then fills
+        // the identity-mapped low 8 MB that the network and USB drivers take
+        // their DMA buffers from, and they fail with "out of memory". Move
+        // it to the first free run above 8 MB and give the low frames back.
+        // Paging is still off, so physical addresses are plain pointers.
+        if (has_module && mod_start < 0x800000u) {
+            uint32_t len = mod_end - mod_start;
+            uint32_t npages = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+            uint32_t dst = pmm_alloc_run(npages);
+            print_tag(msg(MSG_TAG_BOOT));
+            if (dst) {
+                const uint32_t *from = (const uint32_t *)(uintptr_t)mod_start;
+                uint32_t *to = (uint32_t *)(uintptr_t)dst;
+                uint32_t words = (len + 3) / 4;
+                for (uint32_t w = 0; w < words; w++) to[w] = from[w];
+                // Free only whole pages of the old copy, never under 4 MB
+                // (kernel, IDT, bitmap) and never a page shared with the
+                // boot information, which is marked used again below.
+                uint32_t lo = (mod_start + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+                uint32_t hi = mod_end & ~(PAGE_SIZE - 1);
+                if (lo < 0x400000u) lo = 0x400000u;
+                if (hi > lo) pmm_mark_free(lo, hi - lo);
+                if (info_size) pmm_mark_used(info_addr, info_size);
+                mod_start = dst;
+                mod_end = dst + len;
+                console_puts(msg(MSG_BOOT_RAMFS_MOVED));
+                console_put_hex(mod_start);
+                console_puts("\n");
+            } else {
+                console_puts(msg(MSG_BOOT_RAMFS_STAYS_LOW));
+            }
+        }
     }
     print_tag("       ");
     print_ok();
@@ -471,7 +505,7 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
            along. Here, with no current process, it can never be preempted
            into a process; that is what keeps the stack unlocked
            (docs/network.md, "Concurrency"). It wakes no process itself: a
-           process in SYS_PING sleeps one tick at a time and reads the
+           process in SYS_ICMP_ECHO sleeps one tick at a time and reads the
            result when the timer wakes it. With nothing READY the hlt below
            lasts until the next IRQ, so a frame waits at most one tick. */
         net_service();

@@ -21,6 +21,7 @@ extern int errno;
 #define EINVAL       NOS_EINVAL
 #define EMFILE       NOS_EMFILE
 #define ENOSPC       NOS_ENOSPC
+#define EPIPE        NOS_EPIPE
 #define ERANGE       NOS_ERANGE
 #define ENOTEMPTY    NOS_ENOTEMPTY
 #endif

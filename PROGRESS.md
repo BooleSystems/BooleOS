@@ -6,30 +6,19 @@ sees `CLAUDE.md`, the code, and `git log`. This file answers two questions:
 "where are we now" and "what's left", plus the non-obvious "why" behind
 code that would otherwise be silently re-broken.
 
-Do not duplicate README/docs content here. `README.md` is a lean index
-(completed-phases table, links, build); `ROADMAP.md` holds future phases;
+Do not duplicate README/docs content here. `README.md` is the public front page
+(for newcomers, not technical) with `docs/README.md` as the docs index; `ROADMAP.md` holds what is left;
 `docs/<system>.md` holds detailed per-system content; `CHANGELOG.md` and
 `git log` hold history. Closed-phase detail does NOT belong here.
 
 ## Current status
 
-Current version: **0.34.1** (`kernel/version.h`). Last closed phase:
-**Phase 34** (the DOOM port, `user/doom/`, docs/doom.md; the C library in
-libnos; `SYS_MEM_RESERVE` 50 and `SYS_SLEEP` 51, ABI 0.34), released as
-`0.34.0`, tagged `v0.34.0`. The patch release `0.34.1` fixes the black screen
-on UEFI machines (framebuffer in every GRUB entry, framebuffer above 4 GB, a
-ramfs loaded high; case `uefi_boot`). The owner's test of DOOM on real hardware
-is still to come. Next: Phase 35 (ABI review, freeze, `v1.0.0-rc.1`). Choices made in
-34: one reservation per program at a fixed address (no region list in the
-kernel), all pages taken at the call (no lazy allocation, so no new fault
-path), 64 MB at most; DOOM engine vendored and unchanged but for config paths;
-`doom` in the ramfs; the screen owner has the keyboard. For 35: `rename` is
-copy + remove in libnos (decide whether 1.0 needs `SYS_RENAME`), a waiting
-`run` in the shell, and slow `fseek` on large files (the FAT chain is walked
-from the start on every read), which makes a 28 MB WAD take a minute to start.
-The kernel image claims 1-4 MB (linker.ld): before that the ramfs sat right
-after the kernel and anything over ~650 KB was overwritten by the IDT and the
-PMM bitmap (found when `doom` reached the ramfs).
+Current version: **1.0.0-rc.1** (`kernel/version.h`), a pre-release on
+GitHub. Last closed phase: **Phase 35** (ABI review, the 1.0 candidate, DOOM
+ready to run in the boot image, the site demo). Next: the owner tests rc.1 on a
+real PC; fixes go out as `rc.2` and so on. `v1.0.0` is tagged only by the
+owner's word. The kernel image claims 1-4 MB (linker.ld), and a ramfs module
+GRUB leaves below 8 MB is moved above it (docs/memory.md).
 
 Licensing: GPL-3.0-or-later (+ syscall exception) for the kernel and tools,
 MIT for `user/lib/` (from 0.27.0; LGPL-3.0-or-later in 0.25.0 and 0.26.0) and
@@ -61,10 +50,11 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   `arch/x86`; 28 framebuffer, Raster, ABI note; 29 syscall compatibility;
   30 fault isolation, FAT lock; 31 polish, floating point, `SYS_SEEK`,
   PS/2 mouse; 32 FAT32, MBR partitions, the installer; 33 the suite on Bochs;
-  34 DOOM, the C library, memory and sleep calls. Each phase N closed
-  as `0.N.0`; the patches are in CHANGELOG.md.
+  34 DOOM, the C library, memory and sleep calls; 35 ABI 1.0 candidate
+  (`1.0.0-rc.1`). Phases up to 34 closed as `0.N.0`; the patches are in
+  CHANGELOG.md.
 
-### Next: Phase 35 — ABI review, freeze, release candidate
+### Next: v1.0.0, after the owner tests the release candidate
 
 **Standing instruction from the owner (set 2026-12-12, the day 0.25.0 shipped):**
 keep going through the ROADMAP phase by phase, one version after another
@@ -101,8 +91,7 @@ Deferred, not blocking: test `docs/setup.md` on Windows (carried over from Phase
 ### Future roadmap
 
 See `ROADMAP.md` for the full per-phase breakdown and priority order
-(Phase 35 reviews and freezes the ABI and ends at a release candidate; v1.0.0
-is tagged only after the owner tests it). A package manager phase was
+(v1.0.0 is tagged only after the owner tests the release candidate). A package manager phase was
 deliberately decided against — don't add one.
 
 ## Architecture decisions (non-obvious; detail lives in the linked docs)

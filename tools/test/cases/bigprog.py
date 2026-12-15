@@ -2,7 +2,7 @@
 """A program far bigger than the old 192 KB limit loads from disk and runs
 (Phase 27-A, docs/memory.md "Address space"). user/bigprog.c carries 1 MB of
 initialized data and a 4 MB .bss and checks both itself; the harness copies
-it to the VM's disk as BIGPROG.ELF, so exec() reads the whole file into the
+it to the VM's disk as BIGPROG.BAPP, so exec() reads the whole file into the
 kernel heap (which has to grow well past its first 256 KB to hold it).
 
 One warm-up run first: the heap keeps the pages it grew into, which is not a
@@ -32,7 +32,7 @@ def fetch(vm):
 
 
 def run_once(vm):
-    vm.type_line("run bigprog.elf")
+    vm.type_line("run bigprog.bapp")
     t0 = time.monotonic()
     m = vm.wait_serial(RESULT_RE, RUN_LIMIT_S)
     if m.group(1) != "OK":
@@ -58,11 +58,11 @@ def settled(vm, want=None):
 
 
 def run(ctx):
-    elf = os.path.join(BUILD, "user", "bigprog.elf")
+    elf = os.path.join(BUILD, "user", "bigprog.bapp")
     if not os.path.exists(elf):
         raise TestFailure("%s not built" % elf)
     runs = ctx.runs or RUNS
-    with booted_vm(ctx, disk_files=[(elf, "BIGPROG.ELF")]) as vm:
+    with booted_vm(ctx, disk_files=[(elf, "BIGPROG.BAPP")]) as vm:
         secs, line = run_once(vm)
         ctx.note("%s (%d KB file, warm-up %.1fs)" % (line, os.path.getsize(elf) // 1024, secs))
         base = settled(vm)

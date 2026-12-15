@@ -30,9 +30,9 @@ int pipe_read(uint32_t pipe_idx, char *buf, uint32_t len);
 
 /* Writes exactly len bytes (never a short write), blocking as needed
    while the buffer is full and at least one read end remains open
-   (read_refs > 0). Returns 0 on success, -1 (broken pipe) if the last
-   read end closes while this call is blocked waiting for space, or on
-   a bad pipe_idx. */
+   (read_refs > 0). Returns 0 on success, -NOS_EPIPE (broken pipe) when no
+   read end is left, also if the last one closes while this call is blocked
+   waiting for space, or -NOS_EINVAL on a bad pipe_idx. */
 int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len);
 
 /* Adds one reference to the read/write end respectively — MUST be

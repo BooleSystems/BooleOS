@@ -93,11 +93,11 @@ static void cmd_ls(const char *arg) {
         if (r < 0)   { console_puts(msg(MSG_SAFESH_LS_IO)); return; }
     }
 
-    char     name[13];
+    static char name[FAT16_NAME_MAX + 1];   /* static: Safe Mode runs alone */
     uint32_t size;
     uint8_t  is_dir;
     int any = 0;
-    for (uint32_t i = 0; fat16_readdir(dir, i, name, &size, &is_dir); i++) {
+    for (uint32_t i = 0; fat16_readdir(dir, i, name, sizeof name, &size, &is_dir); i++) {
         any = 1;
         console_puts("  ");
         put_padded(name, 14);
@@ -115,7 +115,7 @@ static void cmd_cat(const char *arg) {
     if (!*arg) { console_puts(msg(MSG_SAFESH_CAT_USAGE)); return; }
 
     uint32_t first, size;
-    int r = fat16_find(g_cwd, arg, &first, &size, 0);
+    int r = fat16_find(g_cwd, arg, &first, &size, 0, 0);
     if (r == 0)  { console_puts(msg(MSG_SAFESH_CAT_NOT_FOUND)); console_puts(arg); console_puts("\n"); return; }
     if (r < 0)   { console_puts(msg(MSG_SAFESH_CAT_IO));        console_puts(arg); console_puts("\n"); return; }
 

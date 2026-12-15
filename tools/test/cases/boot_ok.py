@@ -19,7 +19,12 @@ text mode: the serial port looked fine and the screen was black.
 
 Phase 34: the ramfs module has to be above 4 MB, clear of the kernel's fixed
 structures at 2 and 3 MB (arch/x86/boot/linker.ld); loaded under them, a
-ramfs that grows past 2 MB is corrupted."""
+ramfs that grows past 2 MB is corrupted.
+
+rc.1: the ramfs (near 7 MB with the shipped game file) is moved out of the
+low 8 MB before the drivers start, or the e1000 finds no frames there for
+its descriptor rings: when the module starts below 8 MB, the "moved" line
+has to be there, and the e1000 line below proves the drivers got theirs."""
 
 import re
 import time
@@ -40,6 +45,11 @@ def run(ctx):
         if not mod or int(mod.group(1), 16) < 0x400000:
             raise TestFailure("the ramfs module is missing or below 4 MB: %s"
                               % (mod.group(0) if mod else "no [BOOT] line"))
+        if int(mod.group(1), 16) < 0x800000:
+            moved = re.search(r"\[BOOT\] ramfs module moved above 8 MB, to (0x[0-9A-Fa-f]+)", log)
+            if not moved or int(moved.group(1), 16) < 0x800000:
+                raise TestFailure("the ramfs module starts below 8 MB and was not moved "
+                                  "above it (the drivers need that memory for DMA)")
         m = re.search(r"Kernel ready in (\d+) ms", log)
         if not m:
             raise TestFailure("missing boot line: 'Kernel ready in N ms'")

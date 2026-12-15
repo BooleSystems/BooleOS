@@ -72,18 +72,35 @@ timer: 50 ticks done
 [PASS] a program starts with argc, argv and clean flags
 [PASS] seek moves a file's position and refuses bad ones
 [PASS] disk calls: info, and raw I/O and format refused while mounted (32)
-Selftest: 51/51 passed
+Selftest: 52/52 passed
 ```
 
 A `[FAIL] <name>: <reason>` line pinpoints which subsystem broke without
 needing to reproduce the bug by hand first.
 
+When something failed, the summary is followed by a short list of the failed
+tests' names (`Failed:` and one name per line, cut at 95 characters), so on a
+real machine, where the run scrolls past, one photo of the screen shows them.
+Nothing is printed after the list, so it is what stays on the screen:
+started from Raster, the selftest's output stays up under `raster: press a
+key to go back` until a key. Case `selftest_nodisk` checks the list on
+`-machine q35`, where the 440FX check fails.
+
+On a machine with no FAT volume mounted (a laptop whose only disk is NVMe or
+behind Intel VMD, booted from a USB stick the kernel has no driver for), the
+tests that need the disk print `[SKIP] <name>: no FAT disk mounted (not
+counted)` instead of failing, the summary is followed by
+`N skipped: no FAT disk mounted, file tests not run`, and the C library test
+leaves out its FILE part and says so. The PCI 440FX check is skipped on real
+hardware (CPUID has no hypervisor bit), where there is no 440FX to find. Case
+`selftest_nodisk`.
+
 ## What each test checks
 
-**51 tests in total**; the cleanup (31) is a counted test too. Test 41
+**53 tests in total**; the cleanup (31) is a counted test too. Test 41
 (disk full) runs only on a disk that carries the marker file `FULLTEST.OK`
 (below); on any other disk it prints `[SKIP] disk full: ... (not counted)`
-and the total is 48. The harness always gives it a marked test disk.
+and the total is 52. The harness always gives it a marked test disk.
 
 1. **Memory** — calls `SYS_MEMINFO` and checks it returns a plausible
    process count. There is no userland-facing syscall that allocates a
@@ -194,7 +211,7 @@ and the total is 48. The harness always gives it a marked test disk.
     `cd ..` back to `/` one level at a time (cwd always restored to the
     root, even on failure).
 19. **`exec()` runs a program that exists only on FAT16** (Phase 19) —
-    copies the ramfs program `cat` to a FAT16 file (`st_cat.elf`) and
+    copies the ramfs program `cat` to a FAT16 file (`st_cat.bapp`) and
     launches it from there with `SYS_EXEC_PIPE` (stdin ← pipe 1, stdout →
     pipe 2); the parent feeds a known string in and checks the same string
     comes back. Proves the whole path: `exec()` finds a program that is on
@@ -257,8 +274,8 @@ and the total is 48. The harness always gives it a marked test disk.
     has exited and been reaped, and the parent is back at `/`, the same
     `rmdir()` succeeds.
 31. **Cleanup** (Phase 22) — deletes every file and directory the suite
-    creates, deepest first: `st_root.txt`, `st_big.txt`, `st_cat.elf`,
-    `st_bad.bin`, `st_trunc.elf`, `selftest_dir/` with its two files,
+    creates, deepest first: `st_root.txt`, `st_big.txt`, `st_cat.bapp`,
+    `st_bad.bin`, `st_trunc.bapp`, `selftest_dir/` with its two files,
     `st_d1/st_d2/st_d3/` with `st_deep.txt`, and the names of tests 25–30
     in case one of them stopped halfway. A name that is already gone is
     fine; the test fails only if something is still there afterwards. The
@@ -314,10 +331,11 @@ and the total is 48. The harness always gives it a marked test disk.
     64-byte buffer at `0xBFFFFFF8` that starts in user space and ends in
     kernel space. Every call must fail.
 39. **`exec()` of a missing program** (Phase 27): `exec("nosuchprog")`,
-    `exec("")` and `nos_exec_pipe("nosuch.elf")` all fail and the caller
+    `exec("")` and `nos_exec_pipe("nosuch.bapp")` all fail and the caller
     keeps running.
 40. **Timer** (Phase 27): prints `timer: waiting 50 ticks`, yields until
-    the uptime has moved 50 ticks, then prints `timer: 50 ticks done`. In
+    the monotonic clock has moved 50 ticks (10 ms each; `uptime()` left at
+    1.0), then prints `timer: 50 ticks done`. In
     the guest the wait must not go past 60 ticks. The harness also times
     the two lines by the host clock (from the serial timeline) and wants
     0.3 to 3.0 s, so a timer running at the wrong rate fails even when the
@@ -325,9 +343,10 @@ and the total is 48. The harness always gives it a marked test disk.
     TCG on a busy host can stretch it.
 41. **Disk full** (Phase 27, marked disk only): in a directory `stfull`
     it writes `keep.txt`, then 64 KB files until the disk is full, then
-    512-byte files until even those fail. Once full: another write fails,
-    a stream write to the failed file returns -1, rewriting `keep.txt` with
-    64 KB fails and leaves `keep.txt` as it was, and every file reads back
+    512-byte files until even those fail. Once full: another write fails
+    with `-ENOSPC`, a stream write to the failed file returns `-ENOSPC`,
+    rewriting `keep.txt` with 64 KB fails with `-ENOSPC` and leaves
+    `keep.txt` as it was, and every file reads back
     byte for byte. It then deletes everything and does it again; the
     second round must fit exactly as many files as the first, or space
     leaked. This test found a real bug: `fat16_write_file()` used to free
@@ -347,14 +366,32 @@ and the total is 48. The harness always gives it a marked test disk.
     `-ESRCH`, `set_raw_mode(2)` `-EINVAL`, the realtime clock `-ENODEV`, an
     unknown clock `-EINVAL`, and the clock or `icmp_echo()` with a kernel
     address `-EFAULT`; `icmp_echo()` with size 0 or sequence 70000 is
-    `-EINVAL`. Then it reads the monotonic clock across three ticks: it must
-    move forward and, divided down to ticks, agree with `nos_uptime()` within
-    one. That division is a 64-bit one, so the test also fails to link if
+    `-EINVAL`. Since 0.35 it also checks that names and arguments are not
+    cut (`-ENAMETOOLONG`, `-E2BIG`), that a write to a pipe with no reader
+    is `-EPIPE` and the wrong end of a pipe is `-EBADF`, and that `getarg()`
+    into 0 bytes is `-ERANGE` and into a null buffer `-EFAULT`. It also
+    checks `wait_status()`: a child's `exit(42)` arrives as `NOS_END_EXIT`
+    and 42, a killed child as `NOS_END_KILLED`, `NOS_WAIT_NOHANG` on a
+    running child returns 0, a pid that never ran is `-ESRCH`, and an
+    unknown flag, the caller's own pid, a short size and a null pointer are
+    refused. Then `stat()` and `dir_read()`: `/` lists a file of the boot
+    image that `stat()` reports the same, a missing name is `-ENOENT`, a
+    short size `-EINVAL` and a null pointer `-EFAULT`; on a disk, a
+    1234-byte file and a new directory show with the right type and size,
+    both by `stat()` and in the listing, and `dir_read()` of a file is
+    `-ENOTDIR`. `spawn()` starts a second copy of the selftest with an
+    argument (it ends with 7 when its argv is right) and `cat` between two
+    pipes, and refuses a bad size, flag, name or fd; `sysinfo()` must agree
+    with `meminfo()`. Then it reads the monotonic clock across a 30 ms
+    `sleep()`: it must move forward by at least 30 ms (it was checked against
+    `nos_uptime()` before that call left at 1.0). The selftest's tick helper
+    divides the clock with a 64-bit division, so it also fails to link if
     libgcc is not linked into programs.
 44. **A fault in a program ends only that program** (Phase 30,
     [scheduler.md](scheduler.md) "Faults in programs"): three forked children
     raise a divide error, a page fault on an unmapped address and a
-    protection fault in ring 3. Each must end, `kill()` of its pid must then
+    protection fault in ring 3. Each must end, `wait_status()` must report
+    `NOS_END_FAULT` (since 0.35), `kill()` of its pid must then
     return `-ESRCH`, and the selftest must keep running. The `selftest` case
     also counts the three `[FAULT] stopped selftest` lines on the serial port
     and fails if the crash path (the kernel exception banner, "Restarting into
@@ -401,6 +438,15 @@ and the total is 48. The harness always gives it a marked test disk.
     and more than the maximum, gives a zeroed 4 MB block that holds what is
     written, refuses a second call, and a child's write does not reach the
     parent; `sleep(50)` lasts between 50 ms and 2 s.
+52. **rename** (0.35, `SYS_RENAME`): a file renamed in place, by case only,
+    to a long name and into a subdirectory keeps its data, and a directory
+    moved to another parent is found there by `getcwd`; a taken name
+    (`EEXIST`), a missing file, a directory into itself and an open file are
+    refused.
+53. **Reading a big file out of order** (1.0.0-rc.1): a 320 KB file is read
+    backwards in 4 KB steps, at scattered offsets, and again after another
+    file took clusters and the file grew; every byte must be the one
+    written there (docs/filesystem.md, "Reading a big file out of order").
 
 The disk-full test only runs when the root of the disk has a file
 `FULLTEST.OK` whose first line is `BooleOS selftest may fill this disk`,
@@ -609,27 +655,31 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | `spurious_irq` | a spurious IRQ 7 or 15 does not crash the kernel (0.33, [arch.md](arch.md) "Spurious interrupts"). QEMU's PIC never raises one, so with the shell at its prompt QEMU's gdb stub stops the CPU at `syscall_handler`, a 6-byte stub written there runs `int 0x27; int 0x2f; jmp $` (what the CPU does on a spurious IRQ: the in-service bit stays clear), and once the CPU is at the jump the bytes and registers are put back. `g_spurious_irqs` must have grown by 2, the shell must answer `echo spurok` and no crash banner may appear. On a kernel built before the fix the stub never reaches the jump (checked: the case fails there). QEMU only (the gdb stub). |
 | `boot_ok` | boots to the prompt; no line with `ERROR` or `PANIC` on the serial or the screen, no red-background cell (the crash banner); the `[NET] e1000: MAC 52:54:00:12:34:56, link up` line. A boot without the disk is only reported here (that is `boot_flake`'s job). The `[BOOT] Kernel ready in N ms` line must be there; the case notes it next to the host's wall time to the prompt, as information only (no KVM on CI, so guest and host time differ). Since 0.33 the shell's banner must also be on the screen, not only on serial: on a VGA without VBE (Bochs here) GRUB's `vga` module used to set a 640x480 16-color mode, the kernel turned it down and wrote VGA text into a card in graphics mode, a black screen (see "Test drivers"). |
 | `selftest` | `run selftest` (the shell has no bare `selftest` command, and `run` does not wait, so the summary line is what it waits for); `Selftest: N/N passed` with N = 48, no `[FAIL]`, three `[FAULT] stopped selftest` lines (test 44), no crash banner, within 120 s. The test disk carries the `FULLTEST.OK` marker, so the disk-full test runs. It takes ~25 s, most of it filling the disk twice. The timer test's two lines must be 0.3 to 3.0 s apart by the host clock. With `RUNS=N` it boots N fresh VMs, one selftest each, and captures slow runs (below). |
+| `selftest_nodisk` | `run selftest` on a VM with no hard disk at all (`Vm(disk=None)`), as on a laptop whose only disk is NVMe or behind Intel VMD, booted from a USB stick the kernel cannot read. Every test that needs the FAT volume must be a `[SKIP]` (not counted), not a `[FAIL]`; the rest must all pass (at least 25 of them), the summary must say `N skipped: no FAT disk mounted, file tests not run`, and the C library test must say its FILE part was left out. 0.34.0 showed 27/50 there, with 22 failures that were all "no disk" (0.35). |
 | `pmm_leak` | the `Mem PMM` field of `fetch` is the same before and after 100 runs of `cat readme.txt` (each one an exec and an exit; one warm-up run first). Then kills `selftest` with Ctrl+C after `[PASS] file create`: `Heap` and `Mem PMM` must come back to the same values. A kill inside `sys_write_file()` used to leave its 44-byte kernel buffer behind (229344 to 229300 B, 0.24.2 fixed it). |
 | `ata_kill` | starts `run selftest` 12 times and kills it with Ctrl+C after its 1st, 2nd, ... 8th `[PASS]`, so the kill lands in different disk operations (in practice every kill is inside an ATA command, and the case notes how many held the gate). After each one `ls` must list the disk within 20 s, and at the end there is no `[ATA] IRQ timeout` on the serial port and `Heap` and `Mem PMM` are unchanged. Before 0.24.2 a process killed inside an ATA command kept the gate, and the next disk access blocked for good. |
 | `source_rules` | host only, no QEMU: every string literal in the C code of `kernel/`, `user/` and `sdk/` is plain ASCII (comments are skipped). VGA text mode draws code page 437, so a UTF-8 em dash in a message came out as three wrong characters in 0.26.0. Since 27-B it also checks the architecture split: no assembly file and no inline assembly in `kernel/` or `include/`, and no include of an `arch/` header outside `arch/` ([arch.md](arch.md)). |
 | `portable_build` | host only, no QEMU: compiles libnos, every program in `user/` and the SDK examples with the host `gcc -m64 -Werror` against `user/lib/arch/x86_64/nos_arch.h`. It does not run them; it proves the C code has no hidden 32-bit assumption (a pointer kept in a `uint32_t`, an ABI struct whose size depends on the word size) before a second architecture exists. The x86_64 header is a stand-in for this check, not an ABI. Since 0.30 it also runs every kernel C file through the same 64-bit checks (`-fsyntax-only`, with the x86 arch headers, since there is no `arch/x86_64` yet). |
-| `elf_load` | runs `make test-elf` (host `gcc`, `tools/test_elf_load.c` against the real `kernel/elf.c`): every built program loads, truncated and fuzzed images do not fault, hostile headers are rejected, two `PT_LOAD` segments that share a page map it once, keep both segments' bytes and leak no frame, every built program carries the current BooleOS ABI note (`kernel/abi_note.h`), and `elf_abi_check()` gives the expected answer for hand-built notes (newer, older, missing, damaged) under the pre-1.0 and the 1.0 policy. Every truncated and fuzzed image also goes through `elf_abi_check()`. No QEMU. `bigprog.elf` (5 MB in memory) is truncated in coarser steps and fuzzed 200 times instead of 5000, or the run takes minutes. |
+| `elf_load` | runs `make test-elf` (host `gcc`, `tools/test_elf_load.c` against the real `kernel/elf.c`): every built program loads, truncated and fuzzed images do not fault, hostile headers are rejected, two `PT_LOAD` segments that share a page map it once, keep both segments' bytes and leak no frame, every built program carries the current BooleOS ABI note (`kernel/abi_note.h`), and `elf_abi_check()` gives the expected answer for hand-built notes (newer, older, missing, damaged) under the pre-1.0 and the 1.0 policy, for the type 1 note of 0.28 to 0.34 and the key/value note of 0.35 (unknown keys skipped, a repeated key or a wrong length refused, `REQUIRES` read). Every truncated and fuzzed image also goes through `elf_abi_check()`. No QEMU. `bigprog.bapp` (5 MB in memory) is truncated in coarser steps and fuzzed 200 times instead of 5000, or the run takes minutes. |
 | `input_queue` | runs `make test-input` (host `gcc`, `tools/test_input_queue.c` against the real `kernel/input.c`): event order, device ids, modifiers and the text a key gives (Shift+1 is `!`, Ctrl+C is 3), key and mouse events kept apart, a full queue dropping the newest events and counting them, 1000 rounds of wrap-around, and bad codes ignored. No QEMU. |
-| `abi_note` | two patched copies of `forktest.elf` go on the VM's disk (`Vm(disk_files=...)`): `NEWABI.ELF`, whose note says ABI 255.0, must be refused with "this program needs BooleOS 255.0 or later" and not start; `NONOTE.ELF`, whose note owner is changed (what a program built before 0.28 looks like), must still run before 1.0, with one warning on the serial log that never reaches the screen. docs/compatibility.md R10. |
-| `compat` | programs built by earlier releases still run (Phase 29, `tools/compat/README.md`): every `tools/compat/<X.Y>/NAME.ELF` goes on the test disk, runs from the shell, and its output lines must match its `.out` file, one regular expression per line, in order. Today that is `sdk/hello.c` from 0.27 (no ABI note, obsolete `SYS_UPTIME`) and from 0.28, plus the current build's `user/abicheck.elf` against `tools/compat/abicheck.out`: error codes as numbers, a file and a pipe round trip, the clock. From 0.29 each release adds its own `ABICHECK.ELF`. docs/compatibility.md. |
+| `abi_note` | patched copies of built programs go on the VM's disk (`Vm(disk_files=...)`): `NEWABI.BAPP`, a `forktest.bapp` whose note says ABI 255.0, must be refused with "this program needs a newer BooleOS (ABI 255.0)" and not start; `NONOTE.BAPP`, whose note owner is changed (what a program built before 0.28 looks like), must still run before 1.0, with one warning on the serial log that never reaches the screen; a second boot from the "text mode" GRUB entry must refuse `raster` with "needs a graphical screen"; `NEEDX.BAPP`, a Raster whose `REQUIRES` asks for a bit no kernel has, must be refused with "needs something this BooleOS does not have". docs/compatibility.md R10. |
+| `compat` | programs built by earlier releases still run (Phase 29, `tools/compat/README.md`): every `tools/compat/<X.Y>/NAME.ELF` (`NAME.BAPP` from 0.35) goes on the test disk, runs from the shell, and its output lines must match its `.out` file, one regular expression per line, in order. Today that is `sdk/hello.c` from 0.27 (no ABI note, obsolete `SYS_UPTIME`) and from 0.28, plus the current build's `user/abicheck.bapp` against `tools/compat/abicheck.out`: error codes as numbers, a file and a pipe round trip, the clock. From 0.29 each release adds its own `ABICHECK.ELF` (`ABICHECK.BAPP` from 0.35). docs/compatibility.md. |
 | `shell_files` | the shell's file commands and long lines (Phase 31, docs/shell.md): `cp` copies a 1890-byte file and `cat` shows every line, `cp` onto the source itself (`SRC.TXT` for `src.txt`) is refused and leaves it whole, `mv` moves it and `ls` no longer lists the old name, `rm` and `rmdir` delete and report a missing file or directory, `cp` with one word prints its usage; then a command with 100 spaces and a 300-character line (longer than the shell's 128-byte buffer) each return to the prompt, the shell still answers `echo`, and no crash banner appears. |
-| `app_dir` | an app directory runs the build for this machine (Phase 29, docs/compatibility.md "Apps with more than one architecture"): `tools/mkapp.py` makes `APPTEST.APP` from the current `abicheck.elf` and its `MANIFEST` must carry the ABI read from the ELF note; `run apptest.app` must run `APPTEST.APP/I686.ELF` to "abicheck: done", `run other.app` (only an `X86_64.ELF` inside) must print "no build for this computer in app: other.app" and start nothing, and `run missing.app` must print "not found". |
-| `bigprog` | `user/bigprog.c` (1 MB of initialized data, 4 MB of `.bss`) is copied to the VM's disk as `BIGPROG.ELF` (`Vm(disk_files=...)`) and started with `run bigprog.elf` four times. Each run must print `bigprog: OK`: the program checks every data byte against the generator the build used, that the `.bss` reads as zero, and that a pattern written over all of it reads back. After the first run (the heap keeps the pages it grew into), `Heap` and `Mem PMM` of `fetch` must not move. The file is far above the 192 KB that `exec()` accepted before 0.27 (docs/memory.md). |
-| `heap` | runs `bigprog.elf` once (its ~1 MB file is read into one `kmalloc()` buffer) and checks that `Heap` free in `fetch` is then above 1 MB, so the heap grew past its first 256 KB and gave the space back. Then 3 rounds of 20 `cat readme.txt` and one more `bigprog` run must leave `Heap` and `Mem PMM` exactly where they were: the freed space is reused, the heap does not grow again, nothing leaks. |
-| `mem_sizes` | boots with `-m 32M` and with `-m 1G` (`Vm(mem=...)`, 256 MB otherwise): `[PMM] Total` must match the RAM (28 to 32 MB) and stop at the PMM's 512 MB limit (the direct map covers 0 to 512 MB), and `bigprog.elf` must print `bigprog: OK` on both. |
+| `lfn` | long file names (0.35, docs/filesystem.md "Long names"), on a FAT16 and a FAT32 disk: a long name written by mtools is listed, opens in any case and by its 8.3 alias, and a prefix does not open it; `cp`, `touch`, `mkdir` make long and lower-case names that keep their case, two names with colliding aliases stay two files, a 100-character name works, `cd`/`pwd` inside a long directory, `mv` and `rm` of long names, `:` refused; after power-off `fsck.vfat -n` is clean and mtools lists the names and reads a copy back intact. |
+| `app_dir` | an app directory runs the build for this machine (Phase 29, docs/compatibility.md "Apps with more than one architecture"): `tools/mkapp.py` makes `APPTEST.APP` from the current `abicheck.bapp` and its `MANIFEST` must carry the ABI read from the ELF note; `run apptest.app` must run `APPTEST.APP/I686.BAPP` to "abicheck: done", `run other.app` (only an `X86_64.BAPP` inside) must print "no build for this computer in app: other.app" and start nothing, and `run missing.app` must print "not found". |
+| `bigprog` | `user/bigprog.c` (1 MB of initialized data, 4 MB of `.bss`) is copied to the VM's disk as `BIGPROG.BAPP` (`Vm(disk_files=...)`) and started with `run bigprog.bapp` four times. Each run must print `bigprog: OK`: the program checks every data byte against the generator the build used, that the `.bss` reads as zero, and that a pattern written over all of it reads back. After the first run (the heap keeps the pages it grew into), `Heap` and `Mem PMM` of `fetch` must not move. The file is far above the 192 KB that `exec()` accepted before 0.27 (docs/memory.md). |
+| `heap` | runs `bigprog.bapp` once (its ~1 MB file is read into one `kmalloc()` buffer) and checks that `Heap` free in `fetch` is then above 1 MB, so the heap grew past its first 256 KB and gave the space back. Then 3 rounds of 20 `cat readme.txt` and one more `bigprog` run must leave `Heap` and `Mem PMM` exactly where they were: the freed space is reused, the heap does not grow again, nothing leaks. |
+| `mem_sizes` | boots with `-m 32M` and with `-m 1G` (`Vm(mem=...)`, 256 MB otherwise): `[PMM] Total` must match the RAM (28 to 32 MB) and stop at the PMM's 512 MB limit (the direct map covers 0 to 512 MB), and `bigprog.bapp` must print `bigprog: OK` on both. |
 | `net_ping_out` | `ping 10.0.2.2` over slirp (it answers ICMP echo for its gateway address itself). On the screen: four `Reply from` lines and `Packets: 4 sent, 4 received`. In `net.pcap` (plain pcap, read by hand): 1 to 3 who-has 10.0.2.2 from 10.0.2.15, broadcast, and the gateway's reply; four echo requests with seq 1 to 4, valid IPv4 and ICMP checksums, TTL 64, no options, no fragment bits, id `0x424F`, 32 data bytes, distinct IP identifications; exactly one matching reply per request, same data. |
 | `net_ping_in` | the guest's NIC on a `dgram` socket backend, the test being the other end of the wire (slirp never delivers ICMP from outside, and tap needs root). The test injects an ARP who-has for 10.0.2.15 and checks the reply field by field, then three echo requests (seq 1 to 3, 0, 56 and 1472 data bytes) and checks each reply: MACs, IPs, both checksums, id, seq, TTL 64, total length, data. No other frame may come back, no red cell on screen. |
 | `net_malformed` | same `dgram` setup. One valid echo request first (proves the path works), then 17 bad frames: bad IPv4 checksum, bad ICMP checksum, frame cut short, total length larger than the frame, MF set, non-zero offset, foreign destination, broadcast destination, IHL 4, version 6, total length below the header, ICMP shorter than 8 bytes, echo request with code 1, ICMP type 13, IP protocol 253, ethertype 0x88b5, an unsolicited echo reply. Then a valid request (seq 100). The only frame after the valid first one must be the reply to seq 100, and `uname` must still answer. Every wait is on the frame or the prompt, never on time. |
-| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 51/51 on it (disk-full test included), a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
+| `ahci_disk` | the AHCI driver (Phase 25, docs/ahci.md): a boot with the disk behind an ICH9 AHCI controller and no IDE disk (`[AHCI] port 0: SATA disk, 65536 sectors`, FAT16 mounted, `ls`), `run selftest` 52/52 on it (disk-full test included), a directory and a file written, power off, and both still there on the next boot, an IDE disk plus an AHCI disk (the IDE one is used), and `-machine q35`. `safemode` also walks Safe Mode with the AHCI disk. |
 | `fat32` | FAT32 (Phase 32-A, docs/filesystem.md "FAT32"): a 64 MB FAT32 disk on AHCI mounts (`[FAT32] Initializing... OK`), `run selftest` passes every test on it (disk-full test included), 20 files in the root (its chain has to grow) and a copy in a subdirectory; after power-off `fsck.vfat -n` is clean and mtools reads the files back; a second boot finds the boot config on LBA 2 with `boot_fail_count=0`; a 3 GB sparse FAT32 volume on IDE mounts, takes a directory and a file, and fsck is clean. A disk with an MBR and one FAT32 partition at sector 2048 (Phase 32-B) mounts through the partition table; fsck of the partition is clean, the boot config is on disk LBA 2050, and the MBR and the gap before the partition are untouched. |
-| `doom` | DOOM (Phase 34, docs/doom.md): without a WAD, `run doom` starts the engine, which reports that it found no game file, and the shell comes back. With `DOOM_WAD=/path/to/file.wad` the file goes on the disk and the game reaches its title screen, starts a new game, turns with the arrow keys and quits from the menu. QEMU only (it needs the framebuffer) |
+| `doom` | DOOM (Phase 34, docs/doom.md): `run doom -iwad none.wad` says the file is not there and the shell comes back; then the shipped `freedoom1.wad` shows the loading screen (it can be read in about a second, before a screenshot catches the screen; then the `doom: loading screen up` log line has to be there, a WAD on a disk has to be seen), reaches the title screen, starts a new game, turns, walks, fires and quits from the menu. With `DOOM_WAD=/path/to/file.wad` (several files separated by `:`, such as Freedoom Phase 1 and Phase 2) each file goes on a disk of its own and is played the same way. QEMU only (it needs the framebuffer) |
+| `freedoom_wad` | rc.1, host only: the shipped `tools/freedoom/freedoom1.wad` is under 8 MB and under half the ISO, its death frames are the fog or empty, gore decorations draw nothing, blood is the bullet puff, the most hurt faces and the body walls are replaced, it holds one level (E1M1..E1M9 the same map) and four demos, and `freedoom-license.txt` says it is modified and holds Freedoom's licence. With `FREEDOOM_DIR` (Freedoom 0.13.0 unzipped) the two scripts must make the same bytes again |
 | `installer` | the installer (Phase 32-B, docs/install.md): the ISO boots with a blank 64 MB AHCI disk and `run install` partitions, formats and fills it; a second `install` is refused (`in use`). On the host: GRUB's `boot.img` in the MBR (drive fix-up NOPs at 0x66), one active 0x0C partition from 2048 to the end, `fsck.vfat -n` clean, `/boot/booleos.elf`, `/boot/ramfs.img` and `/boot/grub/grub.cfg` equal to the build's. Then that disk boots alone (`Vm(cdrom=False)`, QEMU `-boot c`), mounts its FAT32 volume and passes `run selftest` with every test. Last, `install` refuses a disk with a mounted FAT16 volume and a disk with data in sector 0, and leaves sector 0 unchanged. |
 | `usb_hid` | the xHCI driver and Deflection (Phase 26, docs/usb.md, docs/input.md): a boot with `qemu-xhci`, `usb-kbd` and `usb-mouse`. The serial log must show the controller and both devices enumerated; `lsusb` lists them; a shell command typed on the USB keyboard runs; `inputmon` reports key events with the USB device id (16 + slot) and PS/2 events with id 0; a key held for 0.8 s gives repeated key-down events; a mouse move and a button click arrive as one movement event and a button event; after `inputmon` exits, nothing typed during it shows up at the prompt. The USB keyboard is bound to the `vga0` display (`-vga none -device VGA,id=vga0`, `usb-kbd,display=vga0`), so QMP `input-send-event device=vga0` reaches only the USB keyboard while `send-key` reaches only PS/2. |
+| `usb_two_xhci` | two xHCI controllers, the USB keyboard and mouse behind the second (`Vm(usb="two")`: an empty `qemu-xhci` first in bus order, as a laptop's Thunderbolt xHCI comes before the chipset's). The console must report the empty one (`no keyboard or mouse, trying the next controller`), both must be brought up one after the other, the second must end with 2 devices and say so, `lsusb` lists keyboard and mouse, and a command typed on the USB keyboard runs. 0.34.0 took only the first controller (0.35, docs/usb.md). |
 | `ps2_mouse` | the PS/2 mouse (0.31, docs/input.md): a boot with no USB, so QMP pointer events reach QEMU's PS/2 mouse. The boot log must say `PS/2 mouse... OK`. In `inputmon`, after a key proves its first read has passed (that read empties the queue), a move of (10, 5) and one of (-7, -3) must add up to (3, 2) with device id 2, a left and a right click give button down and up with codes 1 and 2, a key pressed between the mouse events arrives once with device id 1, and nothing leaks into the shell after Esc. |
 | `ata_timeout` | masks IRQ14 in the slave PIC through QEMU's monitor (HMP `o /b 0xa1 ...`), so every ATA completion IRQ is lost; `cat readme.txt` must log `[ATA] IRQ timeout: read after 500 ticks` and give the prompt back. Unmasked again, the same read must work (the timeout resets the channel). Tests the safety net in `ata_wait_irq()` (docs/filesystem.md). |
 | `boot_flake` | boots `RUNS` times (default 30) up to the FAT16 init line and counts the boots where the ATA probe found no disk. For each one it keeps that boot's serial log, the previous boot's and the `[ATA]` lines in `build-test/test/boot_flake/fail_<n>/`. With the default count any failure fails the case; with an explicit `RUNS=` it only reports. The probe bug it measured (about 1 boot in 100 reported no disk) was fixed in 0.24.2: 0 in 300 boots afterwards, 4 VMs in parallel. |
@@ -638,7 +688,7 @@ disk" of the ATA probe) lost it in 0.24.2 when the cause was fixed.
 | `prev_release` | picks GRUB's fifth entry (fourth before 0.28), the previous release saved in `tools/prev/`, checks that the entry and the serial banner carry the version in `tools/prev/VERSION` and that the old shell answers `uname`. Passes with a note when there is no snapshot. On Bochs it is a SKIP while the snapshot is older than 0.33.0, whose kernels crash on Bochs' spurious IRQ 7 (fixed in 0.33.0). |
 | `framebuffer` | the framebuffer console (Phase 28-A, [graphics.md](graphics.md)): the `[FB]` boot line; every one of the 2000 cells is compared with the screen's pixels, drawn from the font file and the VGA palette (the cursor's bar is allowed on one cell); the area outside the 80x25 console is black. Then `crash fb` takes the screen, paints it white and divides by zero: with the VM stopped at the crash, the screen must again match the cells and show the white-on-red crash text. Last, GRUB's `BooleOS (text mode)` entry must boot in VGA text mode. |
 | `boot_menu` | the GRUB menu by title: default, GUI debug only in a `-nightly` build, text mode, Safe Mode (and the previous release when the ISO has one). The default entry opens Raster before any prompt and End + Enter on the exit tile gives the prompt; GUI debug gives `[DEBUG]` lines and the prompt without Raster; text mode gives the VGA text shell. Safe Mode > Reboot > 3 reboots; the next default boot of the same disk is one GUI debug boot, and the boot after it opens Raster again. Cases pick GRUB entries by title (`grub_boot()`), never by position. |
-| `raster` | the launcher (Phase 28-B): `raster` from the shell, the arrow keys and Enter on the USB keyboard run `inputmon` from its tile and come back after a key, the USB mouse selects and clicks the `forktest` tile, Esc leaves. Every step is checked on the screen's pixels (the title bar, the selected tile's color) and on the serial port. Afterwards no key typed in Raster reaches the shell. A second boot puts an `/apps.txt` with 21 entries on the disk: serial must say `entries 27, 3x3 per page, pages 3`, Down past the last row, PgDn, End, Up and a click on the `<` button must move across the pages (serial and pixels agree), a tile from the file runs `forktest`, and the entry for a program that is not there gives `raster: cannot run`. |
+| `raster` | the launcher (Phase 28-B): `raster` from the shell, the arrow keys and Enter on the USB keyboard run `inputmon` from its tile and come back after a key, the USB mouse selects and clicks the `forktest` tile, Esc leaves. Every step is checked on the screen's pixels (the title bar, the selected tile's color) and on the serial port. Afterwards no key typed in Raster reaches the shell. The DOOM tile, with only the shipped `freedoom1.wad`, starts it at once (`doom -iwad freedoom1.wad`); F10 and Y leave the game and a key gives Raster back. A second boot puts an `/apps.txt` with 21 entries on the disk: serial must say `entries 28, 3x3 per page, pages 4`, Down past the last row, PgDn, End, Up and a click on the `<` button must move across the pages (serial and pixels agree), a tile from the file runs `forktest`, and the entry for a program that is not there gives `raster: cannot run`. A third boot puts two `.wad` files on the disk: the DOOM tile shows them and the shipped one as tiles, Esc goes back, and picking a disk file runs `doom -iwad` with it (they are not real WADs, so DOOM stops and Raster comes back). |
 | `super_key` | the Super (Windows) key (Phase 28): at the shell prompt with `echo ` typed, Super opens Raster on top, an arrow and letters typed in it never reach the shell, Super closes it and the shell finishes `echo kept`. With `inputmon` open, Super opens Raster on top, inputmon prints no event while Raster is open and gets the next key after. Raster started with `raster` closes on Super and nothing opens. With `inputmon` started from Raster's tile, Super opens a second Raster, Esc closes it, inputmon goes on, and the first Raster comes back. Checked on the screen's pixels and on serial. |
 
 A boot without the disk fails the case that hits it (`booted_vm()` no longer
@@ -875,7 +925,7 @@ release artifact and not only the build folder:
 | `zip_artifact` | the zip is named `booleos-X.Y.Z.zip` and holds exactly `README.txt`, `booleos.iso` and `disk.img`; `disk.img` is 32 MB and `mdir` lists only `readme.txt`, equal to `tools/readme.txt`; `xorriso` reports a BIOS and a UEFI El Torito entry; `README.txt` starts with `BooleOS X.Y.Z - <name>`, has one QEMU command, without `-display` or `-no-reboot`, and no template placeholder. |
 | `zip_uefi` | the ISO boots under OVMF (`qemu-system-x86_64 -machine pc`, the `q35` machine hides the IDE disk) up to the version banner, `[FAT16] Initializing... OK` and the shell. |
 | `stability` | 300 boots (`RUNS=` changes it), 4 VMs at a time, each to the shell prompt; every other boot also has `qemu-xhci` with a USB keyboard and mouse. A boot without the disk, with a timeout, or with no prompt after `Shell started!` fails the case. The ATA probe bug of 0.24.2 showed in about 1 boot in 100, the first-switch preemption race of 0.26.0 in about 1 in 200. |
-| `release_checklist` | the mechanical part of the Definition of Done (B): `version.h` is a clean `X.Y.Z` and `BOOLEOS_PHASE` matches MINOR; CHANGELOG has nothing under `[Unreleased]` and its newest heading is this version; the README banner, `SECURITY.md` ("Today that is `vX.Y.Z`") and `PROGRESS.md` ("Current version") match; every `#define SYS_*` of `syscall.h` is in `docs/syscalls.md`, with *since* (not newer than this version) and *status* (`testing`, `stable` or `obsolete`, never `stable` before 1.0); from 0.29, `tools/compat/<X.Y>/ABICHECK.ELF` and `ABICHECK.out` exist and the `.out` names this ABI; `docs/TODO.md` has no `WIP:` stub; `tools/prev/VERSION` is older than this version; README links every `docs/*.md`; no Portuguese (accented letters) in code, docs and tools; every source file has an `SPDX-License-Identifier:` line, `LICENSE` and `COPYING` exist, `LICENSES/` has a text for every license the SPDX lines name and its GPL copy matches `COPYING`; no uncommitted changes. All problems are listed, not only the first. |
+| `release_checklist` | the mechanical part of the Definition of Done (B): `version.h` is a clean `X.Y.Z` and `BOOLEOS_PHASE` matches MINOR; CHANGELOG has nothing under `[Unreleased]` and its newest heading is this version; the README banner, `SECURITY.md` ("Today that is `vX.Y.Z`") and `PROGRESS.md` ("Current version") match; every `#define SYS_*` of `syscall.h` is in `docs/syscalls.md`, with *since* (not newer than this version) and *status* (`testing`, `stable` or `obsolete`, never `stable` before 1.0); from 0.29, `tools/compat/<X.Y>/ABICHECK.ELF` (`.BAPP` from 0.35) and `ABICHECK.out` exist and the `.out` names this ABI; `docs/TODO.md` has no `WIP:` stub; `tools/prev/VERSION` is older than this version; README links every `docs/*.md`; no Portuguese (accented letters) in code, docs and tools; every source file has an `SPDX-License-Identifier:` line, `LICENSE` and `COPYING` exist, `LICENSES/` has a text for every license the SPDX lines name and its GPL copy matches `COPYING`; no uncommitted changes. All problems are listed, not only the first. |
 
 It takes about 15 minutes. `CASE=name` runs one case on the zip.
 `make test-stable DRIVER=bochs` runs the same gate on Bochs (CI's `bochs`

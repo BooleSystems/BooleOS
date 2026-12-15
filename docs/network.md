@@ -1,12 +1,12 @@
 # Networking (Phase 24)
 
-Status: 24-A (raw e1000 driver), 24-B (ARP) and 24-C (IPv4, ICMP echo, `ping`) are done and validated in QEMU by the `net_ping_out`, `net_ping_in` and `net_malformed` harness cases (`docs/testing.md`). The guest answers ping and can ping. Userland reaches the stack through one syscall, `SYS_PING` (37), and one shell command, `ping <a.b.c.d>`.
+Status: 24-A (raw e1000 driver), 24-B (ARP) and 24-C (IPv4, ICMP echo, `ping`) are done and validated in QEMU by the `net_ping_out`, `net_ping_in` and `net_malformed` harness cases (`docs/testing.md`). The guest answers ping and can ping. Userland reaches the stack through one syscall, `SYS_ICMP_ECHO` (44; `SYS_PING`, 37, until it was removed at the 1.0 freeze), and one shell command, `ping <a.b.c.d>`.
 
 ## Layers
 
 ```
 user/shell.c        ping <ip>: 4 requests, one line each, summary     (24-C)
-SYS_PING (37)       icmp_ping(): posts the request, sleeps            (24-C)
+SYS_ICMP_ECHO (44)  icmp_ping(): posts the request, sleeps            (24-C, 29)
 kernel/net/icmp.c   echo reply to anyone, echo request state machine  (24-C)
 kernel/net/ip.c     IPv4 receive checks, next hop, send               (24-C)
 kernel/net/arp.c    ARP: cache, lookup, who-has, responder            (24-B)
@@ -88,7 +88,7 @@ The 24-C plan offered two designs: (A) polling from the idle loop and from the p
 
 **The network context.** Every function in `kernel/net/` and every e1000 send or receive runs in one place: `net_service()`, called by the kmain idle loop right after `scheduler_run_once()` returns. At that point there is no current process, and the timer only preempts a process that is RUNNING (`kernel/timer.c`), so the idle loop is never preempted into one. No IRQ handler and no syscall calls into the stack. Two pieces of stack code therefore never interleave, and the ring indexes, the TX buffer, the ARP cache and the static frame buffers need no guard.
 
-**The one crossing.** A process asks for a ping through `SYS_PING`, and the only data shared between the two contexts is one `volatile` state block in `kernel/net/icmp.c`. `icmp_ping()` (process context) does three things, each inside `irq_save()`/`irq_restore()` so neither the timer nor the idle loop can run in the middle:
+**The one crossing.** A process asks for a ping through `SYS_ICMP_ECHO`, and the only data shared between the two contexts is one `volatile` state block in `kernel/net/icmp.c`. `icmp_ping()` (process context) does three things, each inside `irq_save()`/`irq_restore()` so neither the timer nor the idle loop can run in the middle:
 
 1. post the request (`QUEUED`), or return -4 if another ping holds the block;
 2. read the state once per tick, sleeping with `scheduler_sleep_current(1)` in between, never spinning;
@@ -100,7 +100,7 @@ The 24-C plan offered two designs: (A) polling from the idle loop and from the p
 
 **Latency.** With nothing READY, `hlt` lasts until the next IRQ, at most one tick, so a received frame waits at most 10 ms. With a process keeping the CPU busy, the idle loop runs between its time slices, so a frame can wait up to one slice (`PREEMPT_TICKS`, 100 ms). Turning on the RX interrupt would cut that and would then need option B's hand-off ("Limits" below).
 
-**A killed caller.** If the process is killed while it sleeps in `SYS_PING`, nobody sets the block back to `IDLE`. Each request records a deadline (start + `ARP_TRIES * ARP_WAIT_TICKS` + timeout + 10 ticks, the longest a ping can legitimately take). Past it, the next `icmp_ping()` takes the block over.
+**A killed caller.** If the process is killed while it sleeps in `SYS_ICMP_ECHO`, nobody sets the block back to `IDLE`. Each request records a deadline (start + `ARP_TRIES * ARP_WAIT_TICKS` + timeout + 10 ticks, the longest a ping can legitimately take). Past it, the next `icmp_ping()` takes the block over.
 
 ## IPv4 (24-C)
 
@@ -178,7 +178,7 @@ kernel/net/net.c/h         config, big-endian helpers, checksum, net_service/net
 kernel/net/arp.c/h         ARP cache, arp_lookup, arp_request, arp_input
 kernel/net/ip.c/h          IPv4 checks, next hop, ip_send_to
 kernel/net/icmp.c/h        echo reply, ping state machine, icmp_ping
-kernel/syscall.c/h         SYS_PING (37)
+kernel/syscall.c/h         SYS_ICMP_ECHO (44)
 kernel/main.c              net_service() in the idle loop
 user/shell.c               ping command
 kernel/drivers/pci.c/h     config writes, BAR sizing

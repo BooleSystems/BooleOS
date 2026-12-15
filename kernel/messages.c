@@ -49,6 +49,7 @@ static const char *const g_msgs[] = {
     [MSG_BOOT_SCANNING_BUS] = "Scanning bus... ",
     [MSG_TAG_RAMFS] = "[RAMFS]",
     [MSG_BOOT_MOUNTING_IMAGE] = "Mounting image...\n",
+    [MSG_BOOT_RAMFS_UNREACHABLE] = "the ramfs module lies outside the memory the kernel can map\n",
     [MSG_TAG_EXEC] = "[EXEC] ",
     [MSG_BOOT_LOADING_SHELL] = "Loading shell...\n",
     [MSG_BOOT_GUIDEBUG_ONCE] = "[BOOT] GUI debug (asked for in Safe Mode)\n",
@@ -327,8 +328,16 @@ static const char *const g_msgs[] = {
     [MSG_NET_DIAG] = "[NET] diag:",
     // USB (Phase 26)
     [MSG_USB_TAG] = "[USB] ",
-    [MSG_USB_INIT_FAILED] = "xHCI init failed, continuing with PS/2 input only\n",
-    [MSG_USB_CONTROLLER] = "xHCI controller up, devices: ",
+    [MSG_USB_INIT_FAILED] = "no xHCI controller came up, continuing with PS/2 input only\n",
+    [MSG_USB_XHCI_AT] = "xHCI ",
+    [MSG_USB_XHCI_SEP] = ": ",
+    [MSG_USB_XHCI_NONE_NEXT] = ": no keyboard or mouse, trying the next controller\n",
+    [MSG_EXEC_ABI_NEEDS] = "[EXEC] this program needs a newer BooleOS (ABI ",
+    [MSG_EXEC_ABI_NEEDS_2] = "): ",
+    [MSG_EXEC_NEEDS_SCREEN] = "[EXEC] this program needs a graphical screen: ",
+    [MSG_EXEC_NEEDS_SSE2] = "[EXEC] this program needs a processor with SSE2: ",
+    [MSG_EXEC_NEEDS_UNKNOWN] = "[EXEC] this program needs something this BooleOS does not have: ",
+    [MSG_USB_CONTROLLER] = "up, devices: ",
     [MSG_USB_DEVICES] = "\n",
     [MSG_USB_NO_CONTROLLER] = "no USB controller\n",
     [MSG_USB_LIST_SLOT] = "slot ",
@@ -357,7 +366,8 @@ static const char *const g_msgs[] = {
     [MSG_TAG_MOUSE] = "[MOUSE]",
     [MSG_BOOT_MOUSE_INIT] = "PS/2 mouse... ",
     [MSG_BOOT_MOUSE_NONE] = "none\n",
-    [MSG_BOOT_RAMFS_UNREACHABLE] = "the ramfs module lies outside the memory the kernel can map\n",
+    [MSG_BOOT_RAMFS_MOVED] = "ramfs module moved above 8 MB, to ",
+    [MSG_BOOT_RAMFS_STAYS_LOW] = "no room above 8 MB for the ramfs module: it stays in low memory (drivers may lack DMA memory)\n",
 };
 
 // Compile-time check: the table must reach exactly MSG_COUNT entries (its

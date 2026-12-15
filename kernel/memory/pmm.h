@@ -35,6 +35,12 @@ uint32_t pmm_alloc_page(void);
 // For the drivers' DMA buffers. Returns 0 if none is left.
 uint32_t pmm_alloc_page_low(void);
 
+// Allocates npages contiguous physical pages above 8 MB, the lowest such
+// run, and returns the address of the first (0 if there is none). Early
+// boot uses it to move the ramfs module out of the low 8 MB, which the
+// drivers' DMA buffers need (pmm_alloc_page_low()).
+uint32_t pmm_alloc_run(uint32_t npages);
+
 // Allocates the physical page at exactly `addr` (page aligned), if it is free.
 // Returns addr, or 0 if it is out of range or already in use.
 uint32_t pmm_alloc_page_at(uint32_t addr);

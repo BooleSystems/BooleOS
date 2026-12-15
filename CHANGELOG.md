@@ -22,6 +22,37 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+## [1.0.0-rc.1] - 2026-12-14 - Phase 35: ABI 1.0 release candidate
+
+This is a release candidate, not 1.0. The interface between programs and the kernel is set to ABI 1.0, but it can still change while the candidates are tested; it is frozen at `v1.0.0`.
+
+### Added
+- **DOOM ready to run.** The boot image carries `freedoom1.wad`, the first level of Freedoom 0.13.0, censored (no blood, remains, corpses or gore decorations) and cut down to 5.7 MB, with its licence. `run doom` and Raster's new DOOM tile start it, and a WAD on the disk comes first. The tile asks which WAD to play when there are several. A loading screen shows the keys while the game file is read.
+- **A demo for the site** (`tools/make_demo.sh`): BooleOS without the small WAD, and a disk with the whole censored Freedoom, Phase 1 and Phase 2, cut in zstd parts that v86 downloads as they are read (docs/demo.md).
+- **New system calls:** `wait_status` (how a process ended), `stat` and `dir_read` (file type and size, directory listing as data), `spawn` (a program with its argument, input and output in one call), `sysinfo` (memory in 64 bits) and `rename`, so `mv` moves files and directories without copying them (docs/syscalls.md).
+- **Long file names** on FAT16 and FAT32, up to 255 characters. Paths and program names go up to 255 bytes.
+- **A guide to writing a BooleOS app** (docs/app-guide.md).
+- Every USB (xHCI) controller is tried, so a keyboard on a laptop with Thunderbolt is found.
+- The selftest on a machine with no usable disk skips the file tests and ends with a list of what failed.
+
+### Changed
+- **The ABI is the 1.0 candidate** (docs/abi-review-1.0.md): the program note is required, and a program built before 1.0 is refused with "recompile it". `uptime` (6) and `ping` (37) are removed and their numbers stay unused; `meminfo` is obsolete.
+- **Programs are `.bapp`** instead of `.elf` (still ELF inside). An app directory holds `I686.BAPP`.
+- **The program note is made of key/value entries**, with an ABI version of its own and optional name, version and needs; a program that needs a graphical screen or SSE2 the machine lacks says so instead of failing.
+- **`run` waits for the program** and Ctrl+C ends it; `run <program> &` keeps it in the background.
+- **Big files open much faster:** a read no longer walks the FAT chain from the start of the file.
+- `README.md` is rewritten for people new to the project; the technical index is `docs/README.md`.
+- Vulnerabilities are reported through GitHub's private vulnerability reporting, and a critical fix is released with code, tag and ISO together.
+
+### Fixed
+- System calls return specific error codes where they returned -1 or `EIO` (full disk, deleted or closed file, broken pipe, name too long, argument too long, bad `gotoxy` or `pci_find` values). A path longer than the limit is refused instead of cut, which could act on another file.
+- libnos calls that dropped the kernel's result now return it.
+- `exec_pipe` no longer keeps a copy of its input open when it fails halfway.
+- The kernel copies the bootloader's information block before paging starts. GRUB may leave it above 8 MB, where reading the command line later ended in a page fault at boot.
+- The `uefi_boot` test reads the GRUB menu of firmware with a wide console (Fedora's OVMF).
+
 ## [0.34.1] - 2026-12-14 - UEFI boot
 
 ### Added

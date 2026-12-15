@@ -17,13 +17,25 @@ static void cmd_uname(void) {
     sh_puts(BOOLEOS_SHORT_BANNER " i686\n");
 }
 
+/* Free pages, kernel heap bytes and processes, from sysinfo() (meminfo()
+   is obsolete since 1.0). Leaves zeros if the call fails. */
+static void sh_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
+    static nos_sysinfo_t si;
+    memset(&si, 0, sizeof si);
+    si.size = sizeof si;
+    if (nos_sysinfo(&si) != 0 || si.page_size == 0) return;
+    *pmm_pages  = (uint32_t)(si.mem_free / si.page_size);
+    *heap_bytes = si.kheap_free > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)si.kheap_free;
+    *nprocs     = si.procs;
+}
+
 static void cmd_fetch(void) {
     static const umsg_id_t logo[] = {
         UMSG_SH_LOGO_1, UMSG_SH_LOGO_2, UMSG_SH_LOGO_3, UMSG_SH_LOGO_4, UMSG_SH_LOGO_5,
     };
 
     uint32_t pmm_pages = 0, heap_bytes = 0, nprocs = 0;
-    nos_meminfo(&pmm_pages, &heap_bytes, &nprocs);
+    sh_meminfo(&pmm_pages, &heap_bytes, &nprocs);
 
     uint64_t ns = 0;
     nos_clock(NOS_CLOCK_MONOTONIC, &ns);
@@ -68,7 +80,7 @@ static void cmd_ps(void) {
 
 static void cmd_mem(void) {
     uint32_t pmm_pages = 0, heap_bytes = 0, nprocs = 0;
-    nos_meminfo(&pmm_pages, &heap_bytes, &nprocs);
+    sh_meminfo(&pmm_pages, &heap_bytes, &nprocs);
 
     char nbuf[16];
     char *n;
@@ -290,11 +302,10 @@ static void sh_cmd_err(const char *cmd, umsg_id_t id, const char *what) {
     if (what) { sh_puts(what); sh_puts("\n"); }
 }
 
-/* cp / mv (Phase 31). Files only; the destination is a file path, not a
-   directory to copy into. The copy streams 512 bytes at a time through the
-   shell, so there is no size limit beyond the disk. mv is a copy followed
-   by deleting the original: FAT16 has no rename call yet, and the original
-   is deleted only once every byte is written. Returns 0 on success. */
+/* cp / mv (Phase 31). The destination is a file path, not a directory to
+   copy into. The copy streams 512 bytes at a time through the shell, so
+   there is no size limit beyond the disk. Since 0.35 mv is nos_rename(): no
+   data is copied, and directories move too. Returns 0 on success. */
 static int sh_copy(const char *cmd, const char *src, const char *dst) {
     static char buf[512];
     if (strcmp(src, dst) == 0) { sh_cmd_err(cmd, UMSG_SH_COPY_SAME, 0); return -1; }
@@ -337,12 +348,19 @@ static void cmd_cp(char *args) {
 static void cmd_mv(char *args) {
     char *src, *dst;
     if (!sh_two_words(args, &src, &dst)) { sh_puts(msg(UMSG_SH_USAGE_MV)); return; }
-    if (sh_copy("mv", src, dst) != 0) return;
-    if (nos_unlink(src) < 0) {
-        sh_puts(msg(UMSG_SH_MV_KEPT_SOURCE));
-        sh_puts(src);
-        sh_puts("\n");
+    if (strcmp(src, dst) == 0) { sh_cmd_err("mv", UMSG_SH_COPY_SAME, 0); return; }
+    int r = nos_rename(src, dst);
+    if (r == -NOS_EEXIST) {
+        /* as with cp, an existing file is replaced; a directory is not (the
+           unlink refuses it). -EBUSY: the destination is open, or it is the
+           source under another spelling. */
+        int u = nos_unlink(dst);
+        if (u == -NOS_EBUSY) { sh_cmd_err("mv", UMSG_SH_COPY_SAME, 0); return; }
+        if (u == 0) r = nos_rename(src, dst);
     }
+    if (r == 0) return;
+    if (r == -NOS_ENOENT) sh_cmd_err("mv", UMSG_SH_COPY_CANNOT_OPEN, src);
+    else                  sh_cmd_err("mv", UMSG_SH_MV_FAILED, dst);
 }
 
 static void cmd_mkdir(const char *arg) {
@@ -362,7 +380,7 @@ static void cmd_cd(const char *arg) {
 }
 
 static void cmd_pwd(void) {
-    char path[128];
+    static char path[256];   /* long names (0.35): up to 255 bytes */
     int n = nos_getcwd(path, sizeof(path));
     if (n < 0) {
         sh_puts(msg(UMSG_SH_PWD_CANNOT_DETERMINE));
@@ -381,6 +399,15 @@ static char *sh_trim(char *s) {
     while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\n' || s[n - 1] == '\r'))
         s[--n] = '\0';
     return s;
+}
+
+/* Waits for a program the shell started in the foreground. Ctrl+C ends it
+   unless it reads the keyboard itself (NOS_WAIT_CTRL_C, docs/shell.md). */
+static void sh_wait(int pid) {
+    nos_wait_status_t st;
+    st.size = sizeof st;
+    if (nos_wait_status(pid, &st, NOS_WAIT_CTRL_C) < 0)
+        nos_wait(pid);
 }
 
 /* "cmd1 | cmd2": creates a pipe, launches both sides via
@@ -431,8 +458,8 @@ static void run_pipeline(const char *cmd1, const char *cmd2) {
     nos_close(read_fd);
     nos_close(write_fd);
 
-    nos_wait(pid1);
-    nos_wait(pid2);
+    sh_wait(pid1);
+    sh_wait(pid2);
 }
 
 /* "cmd [< infile] [> outfile]": SYS_EXEC_PIPE with the redirect fds being
@@ -514,14 +541,23 @@ static void run_redirected(char *line) {
     if (in_fd >= 0)  nos_close(in_fd);
     if (out_fd >= 0) nos_close(out_fd);
 
-    if (pid >= 0) nos_wait(pid);
+    if (pid >= 0) sh_wait(pid);
 }
 
-/* Launches <name> and returns its pid, or -1 on usage error / not found.
-   The single implementation of "run": run_command() and _start()'s
-   foreground path both call it, so validation cannot diverge. */
+/* "run <prog> [args]" waits for the program (since 0.35); "run <prog>
+   [args] &" starts it in the background and returns its pid, as every run
+   did before 0.35. Returns -1 on usage error / not found, 0 after a
+   foreground run. The single implementation of "run": run_command() and
+   _start()'s foreground path both call it, so validation cannot diverge. */
 static int cmd_run(char *name) {
     name = sh_trim(name);
+    int background = 0;
+    size_t len = strlen(name);
+    if (len > 0 && name[len - 1] == '&') {
+        background = 1;
+        name[len - 1] = '\0';
+        name = sh_trim(name);
+    }
     if (!*name) { sh_puts(msg(UMSG_SH_USAGE_RUN_PROGRAM)); return -1; }
     /* "run prog a b": everything after the program name is its argument
        string, which the kernel also splits into argv (Phase 31,
@@ -539,6 +575,10 @@ static int cmd_run(char *name) {
     if (pid < 0) {
         sh_puts(msg(UMSG_SH_RUN_NOT_FOUND));
         return -1;
+    }
+    if (!background) {
+        sh_wait(pid);
+        return 0;
     }
     sh_puts(msg(UMSG_SH_RUN_RUNNING));
     sh_puts(name);
@@ -662,7 +702,7 @@ static void sh_line(char *line) {
                 sh_puts(msg(UMSG_SH_ERROR_CAT_NOT_FOUND));
             } else {
                 foreground_pid = pid;
-                nos_wait(pid);   /* the output appears before the next prompt */
+                sh_wait(pid);   /* the output appears before the next prompt */
                 foreground_pid = 0;
             }
         }
@@ -675,7 +715,7 @@ static void sh_line(char *line) {
             sh_puts(msg(UMSG_SH_ERROR_EDIT_NOT_FOUND));
         } else {
             foreground_pid = pid;
-            nos_wait(pid);   /* blocks until the editor exits */
+            sh_wait(pid);   /* blocks until the editor exits */
             foreground_pid = 0;
         }
     } else if (strcmp(line, "raster") == 0) {
@@ -683,7 +723,7 @@ static void sh_line(char *line) {
         int pid = nos_exec("raster", "");
         if (pid >= 0) {
             foreground_pid = pid;
-            nos_wait(pid);
+            sh_wait(pid);
             foreground_pid = 0;
         }
     } else if (strcmp(line, "inputmon") == 0) {
@@ -691,7 +731,7 @@ static void sh_line(char *line) {
         int pid = nos_exec("inputmon", "");
         if (pid >= 0) {
             foreground_pid = pid;
-            nos_wait(pid);
+            sh_wait(pid);
             foreground_pid = 0;
         }
     } else if (strncmp(line, "run", 3) == 0 && (line[3] == ' ' || line[3] == '\0')) {
@@ -716,7 +756,7 @@ void _start(void) {
             int pid = nos_exec("raster", "");
             if (pid >= 0) {
                 foreground_pid = pid;
-                nos_wait(pid);
+                sh_wait(pid);
                 foreground_pid = 0;
             }
         }
@@ -745,8 +785,7 @@ void _start(void) {
         if (n == 0) continue;
 
         /* "a ; b ; c": each part runs in order (Phase 31, docs/shell.md).
-           A part that starts a program with `run` does not wait for it,
-           the same as a lone `run`; cat, edit and the pipelines do. */
+           Each part waits for its program, except `run ... &`. */
         char *part = line;
         for (;;) {
             char *semi = part;

@@ -222,6 +222,36 @@ installer makes neither ([install.md](install.md)). `tools/make_disk.sh <img> fa
 disk with one FAT32 partition at sector 2048, and the harness reaches it with
 `mtools_target()`.
 
+## Long names (0.35)
+
+The FAT driver reads and writes VFAT long names (LFN), the same entries Windows, Linux and mtools use, on FAT16 and FAT32 alike. Before 0.35 it knew only 8.3 names, and a longer name was silently cut to 8.3 (`selftest_tmp.txt` became `SELFTEST.TXT`), so two different long names could land on the same file. The older notes in this file about `to_8_3()` and colliding names describe that old behaviour.
+
+**What a name may be.** 1 to 255 characters of printable ASCII, none of `\ / : * ? " < > |`, not ending in a dot or a space. A path is at most 255 bytes (`FAT16_PATH_MAX`; a longer one gives `-ENAMETOOLONG`). Names compare without regard to case, and keep the case they were made with.
+
+**On disk.** A name that fits 8.3 and is all upper or all lower case (in base and extension separately) gets one plain entry; the lower case is kept in the NTRes byte (`0x08` base, `0x10` extension), as Windows does, so `lower.txt` lists as `lower.txt`. Any other name gets an 8.3 alias (`BASE~N.EXT`, the first `N` from 1 up that is free in that directory) and, in front of it, its long-name entries: 13 UCS-2 characters each, the last piece first with bit `0x40` in its order byte, each carrying the checksum of the alias. `dir_insert()` finds a run of free slots long enough for all of them, growing a subdirectory (or a FAT32 root) by a cluster if needed; a full FAT16 root gives `-ENOSPC`.
+
+**Reading.** `slot_next()` walks a directory slot by slot and collects long-name entries in front of each short one; `lfn_take()` keeps the name only when the run is whole and its checksum matches the short entry, so a run left by a tool that deleted only the short entry is ignored, as on Windows. `dir_find()` matches a name against the long name, or the exact 8.3 name (the alias opens the file too). A prefix of a long name never matches any more. `ls`, `SYS_DIR_READ` and `pwd` show the long name when there is one.
+
+**Renaming.** `fat16_rename()` (`SYS_RENAME` 57, shell `mv`) moves a file or directory to a new name or another directory without touching its data: it builds the new entries (a fresh 8.3 alias, then the long-name entries) with the old entry's cluster, size, attributes and times, writes them with `dir_insert()`, and only then marks the old entries deleted, so a crash halfway leaves both names and never neither (`fsck.vfat` reports the duplicate). A taken new name is `-EEXIST`; nothing is ever replaced, except the same entry under another case. A directory moved to another parent gets its `..` entry pointed at the new parent, and moving a directory into itself or one of its children is `-EINVAL` (found by walking `..` up from the new parent). An open file is `-EBUSY`, because its descriptor keeps the 8.3 alias. A directory that is someone's cwd may move, since a cwd is a cluster.
+
+**Deleting.** `delete_entry()` marks the short entry and every long-name entry in front of it `0xE5`, so no orphan is left for fsck to report.
+
+**Open files.** A `vfs_fd_t` keeps the 8.3 name (or alias) of its file, not the long name: writes find the entry by it, and the "in use" check of `unlink`/`rmdir` compares it exactly. The `tools/test/cases/lfn.py` case checks all of this on FAT16 and FAT32, and checks the disk afterwards with `fsck.vfat` and mtools.
+
+## Reading a big file out of order (1.0.0-rc.1)
+
+`fat16_read_at_l()` finds the cluster that holds a position by following
+the chain. Until rc.1 it followed it from the file's first cluster on every
+read, so reading a big file in small pieces cost the square of its size (a
+28 MB WAD: 85 s to start DOOM under QEMU). It now keeps, for the last four
+chains read (`g_read_pos[]`, least recently used replaced), where the last
+read stopped and every 128th cluster of the chain as it is walked; a read
+starts from the nearest of those at or before its position, so a seek back
+walks at most 127 links. Everything is tied to `g_fat_gen`, bumped by every
+`fat_set()` and every mount, so a chain that grew, shrank or was freed and
+reused is walked again from its start. Selftest 53 reads a 320 KB file
+backwards, at scattered offsets and after it grew.
+
 ## Relevant files
 
 ```

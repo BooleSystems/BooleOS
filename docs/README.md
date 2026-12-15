@@ -16,6 +16,7 @@ To build it, see [setup.md](setup.md). To only run it, see [quickstart.md](quick
 - [hal.md](hal.md) — hardware abstraction layer (console, input, block I/O, power, boot memory map)
 - [arch.md](arch.md) — what is specific to x86 (`arch/x86/`), the neutral interfaces in `include/arch/`, and how a port is added
 - [compatibility.md](compatibility.md) — long-term compatibility plan: what the ABI promises from 1.0, the rules that apply now, the ports, and what other systems ran into
+- [abi-review-1.0.md](abi-review-1.0.md) — the review of the ABI before the 1.0 freeze
 - [safemode.md](safemode.md) — Safe Mode: boot failure counter, config sector, text UI, restricted shell, previous-release entry, and the crash handler
 - [security.md](security.md) — userland pointer validation, Phase 14 bug history
 - [pci.md](pci.md) — PCI bus enumeration
@@ -28,6 +29,8 @@ To build it, see [setup.md](setup.md). To only run it, see [quickstart.md](quick
 - [testing.md](testing.md) — `run selftest`, the automated regression suite, and the headless QEMU harness (`make test`)
 - [quickstart.md](quickstart.md) — just run a release in QEMU, without compiling anything
 - [doom.md](doom.md) — the DOOM port: putting a WAD on the disk, keys, how it is built
+- [app-guide.md](app-guide.md) — writing a BooleOS app: setup, a first program, which calls to use, shipping it, and what 1.0 promises
+- [demo.md](demo.md) — the demo for the site's Try It: how it is made and how the page boots it
 - [sdk.md](sdk.md) — Anode, the SDK: writing your own BooleOS program (template, build, run without rebuilding the ISO, libnos and printf)
 - [setup.md](setup.md) — building from source (developers): toolchain, Docker, make targets, debugging
 
@@ -93,7 +96,7 @@ kernel/
     net.c/h           addressing, checksum, net_service() (runs from the idle loop)
     arp.c/h           ARP cache, who-has, responder
     ip.c/h            IPv4 receive checks, next hop, send
-    icmp.c/h          echo reply, the ping state machine (SYS_PING)
+    icmp.c/h          echo reply, the ping state machine (SYS_ICMP_ECHO)
   fs/
     fat16.c/h         FAT16 and FAT32 read/write over the HAL's block device
     fat_format.c/h    writes an empty FAT32 volume (the installer, docs/install.md)

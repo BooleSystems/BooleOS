@@ -22,6 +22,7 @@
 #define NOS_ENOENT         2   /* no such file, directory or program */
 #define NOS_ESRCH          3   /* no such process */
 #define NOS_EIO            5   /* the device failed (disk read or write) */
+#define NOS_E2BIG          7   /* the argument of exec() is too long */
 #define NOS_ENOEXEC        8   /* not a program this kernel can run (bad ELF, newer ABI, size) */
 #define NOS_EBADF          9   /* not an open file descriptor, or not one for this call */
 #define NOS_EAGAIN        11   /* nothing yet, or the process table is full: try again */
@@ -36,7 +37,9 @@
 #define NOS_EMFILE        24   /* the process has no free file descriptor */
 #define NOS_ENOSPC        28   /* the disk or the directory is full */
 #define NOS_ESPIPE        29   /* not a file with a position (a pipe, the keyboard or the screen) */
+#define NOS_EPIPE         32   /* a pipe with no read end left */
 #define NOS_ERANGE        34   /* the buffer is too small for the result */
+#define NOS_ENAMETOOLONG  36   /* a path or program name is too long */
 #define NOS_ENOSYS        38   /* no such system call */
 #define NOS_ENOTEMPTY     39   /* the directory is not empty */
 #define NOS_ETIMEDOUT    110   /* no answer in time */

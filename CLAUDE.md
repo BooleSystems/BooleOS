@@ -77,9 +77,9 @@ All the items below, none skipped silently:
   phase itself — and it is renamed to `## [X.Y.Z]` at closing. **The phase is
   NOT closed without that entry existing in the file.** Confirm by opening the
   file, not from memory.
-- [ ] README.md updated (only a fully closed phase appears; the ASCII banner at
-  the top edited by hand; file list and docs list up to date).
-- [ ] ROADMAP.md in sync (granular table, the phase's section, dependencies).
+- [ ] README.md banner edited by hand, its text still true; docs/README.md
+  (docs index and source layout) up to date.
+- [ ] ROADMAP.md in sync: finished work removed, what is left still accurate.
 - [ ] `kernel/version.h` updated (`-nightly` suffix removed, phase and
   description).
 - [ ] Every `docs/TODO.md` item belonging to the phase became real
@@ -88,8 +88,8 @@ All the items below, none skipped silently:
 - [ ] PROGRESS.md updated (current phase, technical debt, next phase).
 - [ ] `docs/syscalls.md` checked against `kernel/syscall.h` (see the syscall
   numbers section).
-- [ ] `tools/compat/<X.Y>/ABICHECK.ELF` and `ABICHECK.out` in the closing
-  commit (from 0.29, `tools/compat/README.md`): the `user/abicheck.elf` of the
+- [ ] `tools/compat/<X.Y>/ABICHECK.BAPP` (`.ELF` up to 0.34) and `ABICHECK.out` in the closing
+  commit (from 0.29, `tools/compat/README.md`): the `user/abicheck.bapp` of the
   closing build and a copy of `tools/compat/abicheck.out` whose first line
   names the release's ABI version. `release_checklist` fails without them,
   and the `compat` case runs every stored copy on each new kernel.
@@ -127,6 +127,9 @@ All the items below, none skipped silently:
   - The zip is the one `make test-stable` built and tested
     (`build-test/release/booleos-X.Y.Z.zip`, made by `tools/make_release.sh`):
     publish THAT file, never rebuild a second one by hand.
+  - A second asset, `booleos-demo-X.Y.Z.zip`, made by `tools/make_demo.sh`
+    from the TAG's tree: the site's "Try It" boots it (docs/demo.md). A
+    release candidate (`X.Y.Z-rc.N`) is published as a GitHub pre-release.
   - Release title: `BooleOS X.Y.Z - <phase name>`. Description, in this order:
     the first line in bold `BooleOS X.Y.Z - Phase N: <phase name>`, the "Don't
     want to compile?" paragraph with the zip name and the QEMU link, the
@@ -263,11 +266,20 @@ These hold for every commit; `make test` fails when one is broken.
   the call return -1. A new call that takes flags does the same from day one
   and gets a selftest for it.
 - Every program carries the BooleOS ABI note (`kernel/abi_note.h`, defined
-  once in libnos) and `exec()` checks it before loading. When a change adds,
-  removes or changes a system call, a flag or a shared structure, set
-  `BOOLEOS_ABI_MAJOR`/`BOOLEOS_ABI_MINOR` to the release that makes the
-  change, in the same commit. At 1.0 set `BOOLEOS_ABI_NOTE_REQUIRED` to 1 and
-  the oldest accepted ABI to 1.0 (no pre-1.0 programs after 1.0).
+  once in libnos) and `exec()` checks it before loading. The ABI has its own
+  version number. When a change adds, removes or changes a system call, a
+  flag, a note key or a shared structure, move `BOOLEOS_ABI_MAJOR`/
+  `BOOLEOS_ABI_MINOR` in the same commit: the minor number for a compatible
+  addition and the major number only for a break. 35-C set the ABI to the
+  1.0 candidate, `BOOLEOS_ABI_NOTE_REQUIRED` to 1 and the oldest accepted ABI
+  to 1.0 (no pre-1.0 programs). The candidate is not final: while the
+  release candidates are tested (`v1.0.0-rc.N`) it may still change, in
+  place, if a test finds a problem; such a change is written in
+  `docs/abi-review-1.0.md` and the stored 1.0 `compat` programs are rebuilt.
+  It is frozen for good only at `v1.0.0`, which the owner tags after his own
+  test. From `v1.0.0` no call or structure changes in place: a change gets a
+  new number, and the old call stays, marked `obsolete` in
+  `docs/syscalls.md`. Numbers 6 and 37 (removed in 35-C) are never reused.
 - Integer code only, kernel and programs (`-mno-sse -mno-mmx -mno-80387` in
   every Makefile), until the kernel saves the FPU/SSE registers on a context
   switch. Do not remove those flags before that change.
@@ -329,23 +341,17 @@ there that a check enforces belongs in this list too.
 
 ## Documentation
 
-- Documentation structure (since the reorganization after Phase 14):
-  README.md is a LEAN INDEX (short overview, version banner, table of ALREADY
-  COMPLETED phases, links to ROADMAP.md and to each docs/<subject>.md, build
-  instructions, license) — it does not repeat detailed technical content.
-  ROADMAP.md holds the planning of FUTURE phases (not yet completed), with
-  goal/approach/risk/dependencies for each. docs/<subject>.md (one file per
-  technical system, e.g. docs/memory.md, docs/scheduler.md, docs/syscalls.md,
-  docs/filesystem.md, docs/security.md, docs/pci.md, docs/shell.md,
-  docs/kernel.md, docs/pipes.md, docs/testing.md, docs/setup.md) holds the
-  detailed description of each system — this is where the "what was
-  implemented" of a new feature goes, not in the README.
-- **ROADMAP.md gets a granular table** (since the introduction of the
-  `nightly` branch, see the dedicated section below): one row per phase AND
-  per already-completed sub-phase (including historical lettered phases
-  retroactively, e.g. Phase 2/2b, 3a/3b), pointing to docs/*.md and
-  CHANGELOG.md as the source of detail — without duplicating a technical
-  paragraph in that table, only name + link.
+- Documentation structure (since 0.35):
+  README.md is for people who have never seen the project: what BooleOS is,
+  what you can do with it, how to try it, what it is not. Short, no technical
+  detail, no table of completed phases, no list of files or docs, few links.
+  The version banner stays. docs/README.md is the technical index: one line per
+  docs/<subject>.md and the source layout. ROADMAP.md holds only what is still
+  to be done (goal/approach/risk/dependencies); what shipped is in
+  CHANGELOG.md, not repeated there or in the README. docs/<subject>.md (one
+  file per technical system, e.g. docs/memory.md, docs/syscalls.md,
+  docs/testing.md, docs/setup.md) holds the detailed description of each
+  system.
 - **(Mandatory item of the "Definition of Done", A — not optional.)
   Documentation written DURING development on `nightly`, not only in the final
   polish:** every relevant code change leaves, at the very least, a
@@ -356,13 +362,12 @@ there that a check enforces belongs in this list too.
   recovering that context later is expensive.
 - WHENEVER a new phase/feature is completed and I confirm the test passed,
   update the documentation as part of the SAME task (do not wait for a
-  separate request): version banner and completed phases table in README.md;
-  the relevant docs/<subject>.md (create a new file if the feature does not
-  fit any existing one, and link it from the README) with the detailed
-  description of the feature; docs/syscalls.md if a new syscall was added; the
-  file list/structure in the README if a new file was added; and move the
-  corresponding ROADMAP.md entry to the README's completed table if the phase
-  was planned there.
+  separate request): the version banner in README.md (and its text, only if
+  what a user can do changed); the relevant docs/<subject>.md (create a new
+  file if the feature does not fit any existing one, and link it from
+  docs/README.md); docs/syscalls.md if a new syscall was added; the source
+  layout in docs/README.md if a new file was added; and remove the finished
+  item from ROADMAP.md.
 - This holds even if the original request does not mention the README or
   docs/ explicitly — updating the documentation is an implicit part of "phase
   completed", not a separate task that has to be requested.
@@ -466,6 +471,24 @@ is `stable`.
 - Every `stable` release also becomes an extra, permanent entry in the GRUB boot
   menu, as the "previous" kernel — see the Safe Mode section below for why.
 
+## Critical security fixes
+
+A critical flaw (a way for a program or the network to take over the kernel, or
+to reach what it must not) is fixed in private. This overrides the branch
+strategy and the push rules below and above.
+
+- Never push the fix, its test or a description of the flaw to the public
+  `nightly`, `current` or `stable` before the release that carries it. Work in
+  the private fork of a GitHub security advisory, or in a local branch.
+- GitHub runs no CI in an advisory's private fork: run `cd tools && make
+  test-stable` locally. A failed gate publishes nothing, as always.
+- Code, tag and ISO go out together as a new version. Never publish an ISO
+  without its source: the DOOM engine and other parts are GPL, and the old and
+  new images can be compared anyway.
+- The explanation of the flaw (advisory, CHANGELOG detail) is published a few
+  days after the release.
+- After the release, merge `stable` back into `current` and `nightly`.
+
 ## End-of-phase conventions (versioning)
 
 - kernel/version.h is the ONLY source of truth for the project's version
@@ -473,8 +496,7 @@ is `stable`.
   composed strings `BOOLEOS_BANNER`/`BOOLEOS_SHORT_BANNER`).
 - `MAJOR.MINOR.PATCH` scheme (since v0.14.1): MINOR is reserved EXCLUSIVELY
   for the number of a completed phase — never skip, never invent a MINOR that
-  does not match a real completed phase documented in the README's completed
-  phases table (`BOOLEOS_PHASE` follows the same number). PATCH is for
+  does not match a real completed phase recorded in CHANGELOG.md (`BOOLEOS_PHASE` follows the same number). PATCH is for
   intermediate work that is NOT a new phase — documentation reorganization,
   test tooling, small additive functions that do not change user-visible
   behavior, documentation fixes — and does NOT touch
@@ -486,8 +508,7 @@ is `stable`.
   is `0.17.0-nightly`). When it closes and merges into `stable`, the suffix
   drops and it becomes a clean `X.Y.Z`. NEVER use a sub-phase letter in the
   version number — the split into sub-phases (18-A, 18-B, etc.) is tracked
-  only by commit/CHANGELOG text and by the granular table in ROADMAP.md (see
-  the Documentation section above), never in version.h.
+  only by commit/CHANGELOG text and by CHANGELOG.md, never in version.h.
 - **"Unreleased" flow inside the CHANGELOG:** small intermediate work goes
   into CHANGELOG.md under a `## [Unreleased]` section at the top of the file
   (following the standard Keep a Changelog subsections: Added/Changed/Fixed/
@@ -518,10 +539,9 @@ is `stable`.
   version changes.
 - Before finalizing any phase, fulfill the "Definition of Done" (B) at the
   start of this file AND go through this explicit checklist: kernel/version.h
-  updated (`-nightly` suffix removed)? README (completed phases table)
+  updated (`-nightly` suffix removed)? README (banner) and docs/README.md
   updated? the relevant docs/<subject>.md updated with the feature's detail?
-  ROADMAP.md with the phase removed/moved if it was planned there, and the
-  granular table updated with this version's sub-phases? CHANGELOG updated
+  ROADMAP.md with the finished phase removed? CHANGELOG updated
   (a single entry, covering all the sub-phases)? PROGRESS.md updated (if
   applicable)? syscall.h checked against docs/syscalls.md's syscall table (see
   the rule below)? PROGRESS.md checked as the primary source of the phase
@@ -669,8 +689,7 @@ file.)
   file needs a matching CHANGELOG entry.
 - When closing a version, `[Unreleased]` becomes ONE SINGLE `## [X.Y.Z]` entry
   — do not create one entry per sub-phase (18-A, 18-B, ...) inside the
-  CHANGELOG; the sub-phase granularity lives in the ROADMAP.md table, not
-  here.
+  CHANGELOG; sub-phases are told apart in commit messages, not here.
 
 ## System configuration (key=value file)
 

@@ -8,7 +8,9 @@
    The tiles are data, not code: Raster reads the system list raster.apps
    (in the ramfs, from user/raster.apps) and then /apps.txt on the disk, where
    anyone can add a program without rebuilding anything. Each line is
-   "program|label|description" (docs/graphics.md). The grid takes as many
+   "program|label|description|arguments" (docs/graphics.md). A {.ext} in
+   the arguments makes Raster show the disk's files ending in .ext as tiles
+   first, and run the program with the one picked (DOOM and its WADs). The grid takes as many
    columns and rows as the screen holds; more tiles than that go on further
    pages (PgUp/PgDn, arrows past the edge, or the < > buttons).
 
@@ -19,6 +21,8 @@
 #include "lib/messages.h"
 #include "drivers/font.h"
 #include "version.h"
+
+NOS_APP_INFO("Raster", BOOLEOS_VERSION, NOS_REQ_SCREEN);
 
 #define MAX_W 1280
 #define MAX_H 1024
@@ -50,6 +54,8 @@
 #define LABEL_MAX   12      /* what fits on a tile at scale 3 */
 #define DESC_MAX    38      /* at scale 1 */
 #define LIST_MAX    4096    /* bytes read from one list file */
+#define ARGS_MAX    63
+#define EXT_MAX     8       /* the .ext of {.ext}, dot included */
 
 static uint32_t back[MAX_W * MAX_H];
 static int scr_w, scr_h;
@@ -58,12 +64,15 @@ typedef struct {
     char prog[PROG_MAX + 1];    /* exec name; "" = leave Raster */
     char label[LABEL_MAX + 1];
     char desc[DESC_MAX + 1];
+    char args[ARGS_MAX + 1];    /* "" = none; {.ext} = a file picked from the disk */
 } tile_t;
 
 static tile_t tiles[MAX_TILES];
 static int ntiles;
 
 static int cols, rows, per_page, npages, page;
+static char title[LABEL_MAX + 24];   /* the title bar: "Raster", or "<label>: pick a file" */
+static umsg_id_t hint_id = UMSG_RA_HINT;
 static int grid_x, grid_y;   /* top-left of the first tile of a page */
 
 static void out(const char *s) { nos_write(1, s, (unsigned)strlen(s)); }
@@ -157,14 +166,17 @@ static int load_list(const char *path) {
                 out(msg(UMSG_RA_FULL)); out(path); out("\n");
                 break;
             }
-            const char *bar1 = q, *bar2;
+            const char *bar1 = q, *bar2, *bar3;
             while (bar1 < end && *bar1 != '|') bar1++;
             bar2 = bar1 < end ? bar1 + 1 : end;
             while (bar2 < end && *bar2 != '|') bar2++;
+            bar3 = bar2 < end ? bar2 + 1 : end;
+            while (bar3 < end && *bar3 != '|') bar3++;
             tile_t *t = &tiles[ntiles];
             copy_field(t->prog, PROG_MAX, q, bar1);
             copy_field(t->label, LABEL_MAX, bar1 < end ? bar1 + 1 : end, bar2);
-            copy_field(t->desc, DESC_MAX, bar2 < end ? bar2 + 1 : end, end);
+            copy_field(t->desc, DESC_MAX, bar2 < end ? bar2 + 1 : end, bar3);
+            copy_field(t->args, ARGS_MAX, bar3 < end ? bar3 + 1 : end, end);
             if (t->prog[0]) {
                 if (!t->label[0]) copy_field(t->label, LABEL_MAX, t->prog, t->prog + strlen(t->prog));
                 ntiles++;
@@ -176,14 +188,20 @@ static int load_list(const char *path) {
     return added;
 }
 
+/* The last tile, which leaves the grid: exit, or back from a file pick. */
+static void add_leave_tile(umsg_id_t label, umsg_id_t desc) {
+    tile_t *t = &tiles[ntiles++];
+    t->prog[0] = '\0';
+    t->args[0] = '\0';
+    copy_field(t->label, LABEL_MAX, msg(label), msg(label) + strlen(msg(label)));
+    copy_field(t->desc, DESC_MAX, msg(desc), msg(desc) + strlen(msg(desc)));
+}
+
 static void load_tiles(void) {
     ntiles = 0;
     load_list("raster.apps");      /* ramfs: the system programs */
     load_list("/apps.txt");        /* disk: whatever the user added */
-    tile_t *t = &tiles[ntiles++];  /* always last */
-    t->prog[0] = '\0';
-    copy_field(t->label, LABEL_MAX, msg(UMSG_RA_EXIT_LABEL), msg(UMSG_RA_EXIT_LABEL) + strlen(msg(UMSG_RA_EXIT_LABEL)));
-    copy_field(t->desc, DESC_MAX, msg(UMSG_RA_EXIT_DESC), msg(UMSG_RA_EXIT_DESC) + strlen(msg(UMSG_RA_EXIT_DESC)));
+    add_leave_tile(UMSG_RA_EXIT_LABEL, UMSG_RA_EXIT_DESC);   /* always last */
 }
 
 /* ── layout ───────────────────────────────────────────────────── */
@@ -267,12 +285,12 @@ static int append(char *dst, int n, int size, const char *src) {
 static void draw_all(int sel) {
     fill(0, 0, scr_w, scr_h, C_DESKTOP);
     fill(0, 0, scr_w, TITLE_H, C_TITLEBAR);
-    text(16, (TITLE_H - FONT_H * 3) / 2, msg(UMSG_RA_TITLE), 3, C_TITLE);
+    text(16, (TITLE_H - FONT_H * 3) / 2, title, 3, C_TITLE);
     const char *ver = BOOLEOS_SHORT_BANNER;
     text(scr_w - 16 - text_width(ver, 2), (TITLE_H - FONT_H * 2) / 2, ver, 2, C_TITLE);
     int first = page * per_page;
     for (int i = first; i < ntiles && i < first + per_page; i++) draw_tile(i, i == sel);
-    const char *hint = msg(npages > 1 ? UMSG_RA_HINT_PAGES : UMSG_RA_HINT);
+    const char *hint = msg(npages > 1 && hint_id == UMSG_RA_HINT ? UMSG_RA_HINT_PAGES : hint_id);
     int scale = text_width(hint, 2) <= scr_w - 2 * (MARGIN + BTN_W + 16) ? 2 : 1;
     int hy = scr_h - HINT_H + (HINT_H - FONT_H * scale) / 2;
     if (npages > 1) {
@@ -381,15 +399,18 @@ static void wait_key(void) {
 }
 
 /* Runs tile i with the console on the screen; returns when the user is
-   back. 0 = Raster has the screen again, -1 = it could not take it back. */
-static int run_tile(int i, int sel) {
+   back. 0 = Raster has the screen again, -1 = it could not take it back.
+   arg is what the program gets ("" for none). */
+static int run_tile(int i, int sel, const char *arg) {
     const char *prog = tiles[i].prog;
     nos_fb_take(0);
-    int pid = nos_exec(prog, "");
+    int pid = nos_exec(prog, arg);
     if (pid < 0) {
         out(msg(UMSG_RA_EXEC_FAILED)); out(prog); out("\n");
     } else {
-        out(msg(UMSG_RA_RUNNING)); out(prog); out("\n");
+        out(msg(UMSG_RA_RUNNING)); out(prog);
+        if (arg[0]) { out(" "); out(arg); }
+        out("\n");
         nos_wait(pid);
     }
     flush_input();
@@ -398,31 +419,15 @@ static int run_tile(int i, int sel) {
     return take_screen(sel);
 }
 
-void _start(void) {
-    fb_info_t fi;
-    if (nos_fb_info(&fi) < 0) { out(msg(UMSG_RA_NO_FB)); nos_exit(1); }
-    if (fi.width > MAX_W || fi.height > MAX_H) { out(msg(UMSG_RA_TOO_BIG)); nos_exit(1); }
-    scr_w = (int)fi.width;
-    scr_h = (int)fi.height;
-
-    load_tiles();
-    layout();
-
-    int sel = 0;
-    cur_x = scr_w / 2;
-    cur_y = scr_h / 2;
-    flush_input();   /* the Enter that started us */
-    if (take_screen(sel) < 0) { out(msg(UMSG_RA_BUSY)); nos_exit(1); }
-    /* With the screen taken this goes to the serial log only, not to the
-       console behind the picture. */
-    out(msg(UMSG_RA_LIST)); put_dec((unsigned)ntiles);
-    out(", "); put_dec((unsigned)cols); out("x"); put_dec((unsigned)rows);
-    out(" per page, pages "); put_dec((unsigned)npages); out("\n");
-
+/* Moves through the grid until a tile is run: its number, or -2 when the
+   user leaves (Esc, Super alone). *selp is where the selection starts and
+   ends. */
+static int choose(int *selp) {
+    int sel = *selp;
     input_event_t ev;
     int super_alone = 0;   /* Super is down and no other key went down since */
     for (;;) {
-        if (nos_input_event(&ev, INPUT_EV_BLOCK) != 1) break;
+        if (nos_input_event(&ev, INPUT_EV_BLOCK) != 1) { *selp = sel; return -2; }
         int next = sel, run = -1;
         /* The Super key pressed and released alone closes Raster, like Esc
            (it also opens it from anywhere: kernel/launcher.h). */
@@ -482,8 +487,147 @@ void _start(void) {
             }
         }
         if (!cur_shown) cursor_show();
-        if (run == -2 || (run >= 0 && !tiles[run].prog[0])) break;
-        if (run >= 0 && run_tile(run, sel) < 0) { out(msg(UMSG_RA_BUSY)); nos_exit(1); }
+        if (run != -1) { *selp = sel; return run; }
+    }
+}
+
+/* ── picking a file for a tile ({.ext} in its arguments) ────────── */
+
+static tile_t saved[MAX_TILES];
+
+static const char *find_char(const char *s, char c) {
+    for (; *s; s++) if (*s == c) return s;
+    return 0;
+}
+
+static int ends_with(const char *name, const char *ext) {
+    size_t n = strlen(name), e = strlen(ext);
+    if (n <= e) return 0;
+    for (size_t k = 0; k < e; k++) {
+        char a = name[n - e + k], b = ext[k];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+/* The files of the top directory whose names end in ext become the tiles
+   (label: the name without ext, description: the whole name), with "back"
+   last: the boot image's files first (the Freedoom WAD BooleOS ships), then
+   the disk's. Returns how many files were found. */
+static int file_tiles(const tile_t *owner, const char *ext) {
+    ntiles = 0;
+    nos_dirent_t ent;
+    for (uint32_t idx = 0; ntiles < MAX_TILES - 1; idx++) {
+        ent.size = sizeof ent;
+        if (nos_dir_read("/", idx, &ent) != 1) break;
+        if (ent.type != NOS_FILE_REGULAR) continue;
+        if (!ends_with(ent.name, ext) || strlen(ent.name) > ARGS_MAX) continue;
+        tile_t *t = &tiles[ntiles++];
+        copy_field(t->prog, PROG_MAX, owner->prog, owner->prog + strlen(owner->prog));
+        const char *stem_end = ent.name + strlen(ent.name) - strlen(ext);
+        copy_field(t->label, LABEL_MAX, ent.name, stem_end);
+        copy_field(t->desc, DESC_MAX, ent.name, ent.name + strlen(ent.name));
+        copy_field(t->args, ARGS_MAX, ent.name, ent.name + strlen(ent.name));
+    }
+    int found = ntiles;
+    add_leave_tile(UMSG_RA_BACK_LABEL, UMSG_RA_BACK_DESC);
+    return found;
+}
+
+/* arg = the tile's arguments with {.ext} replaced by file. */
+static void fill_args(char *arg, int size, const char *tmpl, const char *file) {
+    int n = 0;
+    const char *open = find_char(tmpl, '{');
+    const char *close = open ? find_char(open, '}') : 0;
+    if (!close) { append(arg, 0, size, tmpl); return; }
+    while (tmpl < open && n < size - 1) arg[n++] = *tmpl++;
+    arg[n] = '\0';
+    n = append(arg, n, size, file);
+    append(arg, n, size, close + 1);
+}
+
+/* Runs tile i. For a tile with {.ext} it first asks for the file: none
+   found says so on the console, one is taken as it is, more are shown as
+   tiles. Same return as run_tile(). */
+static int start_tile(int i, int sel) {
+    const tile_t *t = &tiles[i];
+    const char *open = find_char(t->args, '{');
+    const char *close = open ? find_char(open, '}') : 0;
+    if (!close || close - open - 1 > EXT_MAX || close - open < 2)
+        return run_tile(i, sel, t->args);
+
+    char ext[EXT_MAX + 1], file[ARGS_MAX + 1], arg[ARGS_MAX + 1];
+    copy_field(ext, EXT_MAX, open + 1, close);
+    tile_t owner = *t;
+    int old_n = ntiles;
+    memcpy(saved, tiles, sizeof saved);
+
+    int found = file_tiles(&owner, ext);
+    out(msg(UMSG_RA_PICK_FOUND)); put_dec((unsigned)found); out(" "); out(ext); out("\n");
+    int picked = -2;
+    if (found == 1) {
+        picked = 0;
+    } else if (found > 1) {
+        int n = append(title, 0, sizeof title, owner.label);
+        append(title, n, sizeof title, msg(UMSG_RA_PICK_TITLE));
+        hint_id = UMSG_RA_PICK_HINT;
+        layout();
+        int psel = 0;
+        show_page(psel);
+        cursor_show();
+        picked = choose(&psel);
+        if (picked >= 0 && !tiles[picked].prog[0]) picked = -2;   /* back */
+    }
+    if (picked >= 0) copy_field(file, ARGS_MAX, tiles[picked].args, tiles[picked].args + strlen(tiles[picked].args));
+
+    memcpy(tiles, saved, sizeof saved);
+    ntiles = old_n;
+    append(title, 0, sizeof title, msg(UMSG_RA_TITLE));
+    hint_id = UMSG_RA_HINT;
+    layout();
+    page = page_of(sel);
+
+    if (found == 0) {             /* say so on the console, like a program would */
+        nos_fb_take(0);
+        out(msg(UMSG_RA_PICK_NONE)); out(ext); out("\n");
+        flush_input();
+        out(msg(UMSG_RA_PRESS_KEY));
+        wait_key();
+        return take_screen(sel);
+    }
+    if (picked < 0) return take_screen(sel);
+    fill_args(arg, sizeof arg, owner.args, file);
+    return run_tile(i, sel, arg);
+}
+
+void _start(void) {
+    fb_info_t fi;
+    if (nos_fb_info(&fi) < 0) { out(msg(UMSG_RA_NO_FB)); nos_exit(1); }
+    if (fi.width > MAX_W || fi.height > MAX_H) { out(msg(UMSG_RA_TOO_BIG)); nos_exit(1); }
+    scr_w = (int)fi.width;
+    scr_h = (int)fi.height;
+    append(title, 0, sizeof title, msg(UMSG_RA_TITLE));
+
+    load_tiles();
+    layout();
+
+    int sel = 0;
+    cur_x = scr_w / 2;
+    cur_y = scr_h / 2;
+    flush_input();   /* the Enter that started us */
+    if (take_screen(sel) < 0) { out(msg(UMSG_RA_BUSY)); nos_exit(1); }
+    /* With the screen taken this goes to the serial log only, not to the
+       console behind the picture. */
+    out(msg(UMSG_RA_LIST)); put_dec((unsigned)ntiles);
+    out(", "); put_dec((unsigned)cols); out("x"); put_dec((unsigned)rows);
+    out(" per page, pages "); put_dec((unsigned)npages); out("\n");
+
+    for (;;) {
+        int run = choose(&sel);
+        if (run == -2 || !tiles[run].prog[0]) break;
+        if (start_tile(run, sel) < 0) { out(msg(UMSG_RA_BUSY)); nos_exit(1); }
     }
     out(msg(UMSG_RA_BYE));   /* before giving the screen back: serial only */
     nos_fb_take(0);

@@ -3,8 +3,8 @@
 This document is for **developers**: how to set up the build environment,
 compile BooleOS from source, run it in QEMU from the build tree and debug
 it. (If you only want to run a released build without compiling anything,
-see [quickstart.md](quickstart.md).) The top-level `README.md` has the list
-of completed phases; this file only covers the current setup, not history.
+see [quickstart.md](quickstart.md).) What shipped in each version is in
+`CHANGELOG.md`; this file only covers the current setup, not history.
 
 ## Dependencies
 
@@ -251,7 +251,7 @@ rebooting, and it also turns a guest reset into a shutdown).
 
 `make inject FILE=path/to/file [NAME=name.ext]` copies a file into the
 root of `build/disk.img` with `mcopy`, without rebuilding the ISO. It is
-host-side only. Since Phase 19 the kernel can `exec()` a program from FAT16 (`run name.elf`, see `docs/sdk.md`), so it is also how you try your own
+host-side only. Since Phase 19 the kernel can `exec()` a program from FAT16 (`run name.bapp`, see `docs/sdk.md`), so it is also how you try your own
 program without rebuilding the ISO. Don't run it while QEMU has the image open.
 
 `make run-reboot-test` is also the target for testing the **crash handler**

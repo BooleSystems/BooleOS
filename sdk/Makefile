@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # booleos/sdk/Makefile — builds BooleOS programs from outside the kernel tree.
 #
-#   make                  build every *.c in this directory to build/<name>.elf
-#   make hello.elf        build just one
-#   make inject PROG=hello   copy build/hello.elf into the BooleOS disk image
+#   make                  build every *.c in this directory to build/<name>.bapp
+#   make hello.bapp       build just one
+#   make inject PROG=hello   copy build/hello.bapp into the BooleOS disk image
 #                         (build/disk.img at the repo root) without rebuilding
-#                         the ISO; then in BooleOS:  run hello.elf
+#                         the ISO; then in BooleOS:  run hello.bapp
 #   make clean
 #
 # It reuses the SAME compiler flags, linker script (user/link.ld) and library
@@ -45,7 +45,7 @@ LIBC_OBJS = $(addprefix $(BUILD)/lib/,nosstring.o nosalloc.o nosstdlib.o nosfile
 AR        = i686-elf-ar
 
 SRCS  = $(wildcard *.c)
-ELFS  = $(patsubst %.c,$(BUILD)/%.elf,$(SRCS))
+ELFS  = $(patsubst %.c,$(BUILD)/%.bapp,$(SRCS))
 
 .PHONY: all clean inject
 all: $(ELFS)
@@ -66,21 +66,20 @@ $(LIBC): $(LIBC_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $(LIBC_OBJS)
 
-$(BUILD)/%.elf: %.c $(LINK) $(LIBNOS) $(LIBSTDIO) $(LIBC)
+$(BUILD)/%.bapp: %.c $(LINK) $(LIBNOS) $(LIBSTDIO) $(LIBC)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -T $(LINK) -o $@ $< $(LIBC) $(LIBNOS) $(LIBSTDIO) -lgcc
 
-# `make hello.elf` as a shortcut for `make build/hello.elf`
-%.elf: $(BUILD)/%.elf
+# `make hello.bapp` as a shortcut for `make build/hello.bapp`
+%.bapp: $(BUILD)/%.bapp
 	@true
 
-# Copies build/$(PROG).elf into the root of the BooleOS disk image with mcopy
+# Copies build/$(PROG).bapp into the root of the BooleOS disk image with mcopy
 # (the tools/ `inject` target). Host-side only; do not run while QEMU has the
-# image open. The kernel only understands 8.3 names: keep PROG at 8 characters
-# or fewer (hello -> hello.elf).
-inject: $(if $(PROG),$(BUILD)/$(PROG).elf)
-	@test -n "$(PROG)" || { echo "usage: make inject PROG=<name>   (builds build/<name>.elf first)"; exit 1; }
-	$(MAKE) -C $(ROOT)/tools inject FILE=$(CURDIR)/$(BUILD)/$(PROG).elf NAME=$(PROG).elf
+# image open. Long names work since 0.35 (hello -> hello.bapp).
+inject: $(if $(PROG),$(BUILD)/$(PROG).bapp)
+	@test -n "$(PROG)" || { echo "usage: make inject PROG=<name>   (builds build/<name>.bapp first)"; exit 1; }
+	$(MAKE) -C $(ROOT)/tools inject FILE=$(CURDIR)/$(BUILD)/$(PROG).bapp NAME=$(PROG).bapp
 
 clean:
 	rm -rf $(BUILD)

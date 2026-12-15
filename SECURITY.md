@@ -4,13 +4,13 @@ BooleOS is a hobby operating system, pre-1.0, written by one maintainer with AI 
 
 ## Supported versions
 
-Only the latest released tag gets security fixes. Today that is `v0.34.1`. This line is updated whenever a new version is released.
+Only the latest released tag gets security fixes. Today that is `v1.0.0-rc.1`. This line is updated whenever a new version is released.
 
 `current` and `nightly` are development branches and come with no guarantee. There is no long-term-support table: an older release is not patched, upgrade to the latest tag.
 
 ## Reporting a vulnerability
 
-Send the report by email to `theshannondev@gmail.com`. Please do not open a public issue for a vulnerability.
+Report it in private with [Report a vulnerability](https://github.com/BooleSystems/BooleOS/security/advisories/new) (the Security tab of the repository). Please do not open a public issue for a vulnerability.
 
 Useful things to include: the version or commit, what you did, what you expected and what happened, and a way to reproduce it (a program, a shell session, a QEMU command line).
 

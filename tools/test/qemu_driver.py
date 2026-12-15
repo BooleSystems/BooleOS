@@ -201,7 +201,7 @@ class QemuVm:
     def __init__(self, case, subdir=None, keep_dir=False, netdev=None, ahci=False, usb=False,
                  disk_files=(), mem="256M", gdb=False, disk="fat16", cdrom=True,
                  disk_image=None, iso=None, framebuffer=False, hold_menu=False,
-                 uefi=False):
+                 uefi=False, machine=None):
         """case: name of the case (artifact dir build/test/<case>/).
         subdir: optional sub-directory, for cases that boot several VMs.
         keep_dir: do not wipe the artifact dir first.
@@ -223,16 +223,20 @@ class QemuVm:
         usb: add an xHCI controller with a USB keyboard and a USB mouse on it
         (Phase 26). press(..., device=USB) then types on the USB keyboard
         only, press() without device still on the PS/2 keyboard, and
-        mouse_*() moves the USB mouse.
+        mouse_*() moves the USB mouse. usb="two": the same, behind a second
+        xHCI, with an empty one first in bus order (a laptop's Thunderbolt
+        xHCI before the chipset's, 0.35).
         disk_files: (host path, 8.3 name) pairs copied with mcopy into the
         root of this VM's disk copy before boot (Phase 27: a program too big
-        for the ramfs). A name may hold directories ("HELLO.APP/I686.ELF"),
+        for the ramfs). A name may hold directories ("HELLO.APP/I686.BAPP"),
         made with mmd first. The template itself is never written.
         gdb: start the CPU stopped, with QEMU's gdb stub on a socket of its
         own; gdb_stub() then gives a GdbStub to stop the kernel at a symbol
         (a case that needs the kernel frozen at an exact point of the boot).
         Nothing runs until GdbStub.cont().
-        disk: which template the disk is a copy of (DISK_KINDS, Phase 32).
+        disk: which template the disk is a copy of (DISK_KINDS, Phase 32),
+        or None for a machine with no hard disk at all (selftest_nodisk: a
+        laptop whose only disk the kernel cannot reach).
         disk_image: a file to copy as the disk instead of a template (Phase
         32-B: the disk an earlier VM of the same case installed to).
         cdrom: False boots from the disk alone, with no install media
@@ -242,7 +246,9 @@ class QemuVm:
         uefi: boot under UEFI firmware (OVMF through qemu-system-x86_64
         -machine pc, so the IDE disk is still there) instead of the BIOS.
         GRUB then has no VGA text screen: its menu is read from the serial
-        port, where OVMF copies the firmware console (uefi_menu_*)."""
+        port, where OVMF copies the firmware console (uefi_menu_*).
+        machine: QEMU's -machine for a BIOS boot (e.g. "q35"; default: QEMU's
+        own, pc)."""
         # hold_menu is for Bochs (bochs_driver._held_iso); QEMU's GRUB menu
         # countdown is reliable and the ISO is booted as it is.
         self.iso = iso or ISO
@@ -255,6 +261,7 @@ class QemuVm:
         self.disk_image = disk_image
         self.cdrom = cdrom
         self.uefi = uefi
+        self.machine = machine
         self.netdev = netdev or "user,id=n0"
         self.dir = os.path.join(TEST_DIR, case, subdir) if subdir else os.path.join(TEST_DIR, case)
         if os.path.isdir(self.dir) and not keep_dir:
@@ -297,8 +304,9 @@ class QemuVm:
         return False
 
     def start(self, timeout=10):
-        copy_disk(self.disk_image or make_disk_template(self.disk_kind), self.disk_path)
-        self._copy_disk_files()
+        if self.disk_kind is not None or self.disk_image:
+            copy_disk(self.disk_image or make_disk_template(self.disk_kind), self.disk_path)
+            self._copy_disk_files()
         for p in (self.serial_path, self.pcap_path):
             if os.path.exists(p):
                 os.remove(p)
@@ -314,6 +322,8 @@ class QemuVm:
             firmware = ["-machine", "pc",
                         "-drive", "if=pflash,format=raw,readonly=on,file=" + code,
                         "-drive", "if=pflash,format=raw,file=" + os.path.join(self.dir, "vars.fd")]
+        if self.machine and not self.uefi:
+            firmware = ["-machine", self.machine]
         args = [qemu, *firmware,
                 *media,
                 *self.disk_args(),
@@ -335,6 +345,7 @@ class QemuVm:
             # and parallel port (the only text consoles) are turned off.
             args += ["-vga", "none", "-device", "VGA,id=vga0",
                      "-monitor", "none", "-parallel", "none",
+                     *(["-device", "qemu-xhci,id=xhci_empty"] if self.usb == "two" else []),
                      "-device", "qemu-xhci,id=xhci",
                      "-device", "usb-kbd,id=ukbd,bus=xhci.0,display=vga0",
                      "-device", "usb-mouse,id=umouse,bus=xhci.0"]
@@ -373,7 +384,7 @@ class QemuVm:
         made = set()
         for host_path, name in self.disk_files:
             parts = name.split("/")
-            for k in range(1, len(parts)):     # "APP.APP/I686.ELF": make APP.APP first
+            for k in range(1, len(parts)):     # "APP.APP/I686.BAPP": make APP.APP first
                 d = "/".join(parts[:k])
                 if d not in made:
                     subprocess.run(["mmd", "-i", mtools_target(self.disk_path, self.disk_kind), "::/" + d],
@@ -383,6 +394,8 @@ class QemuVm:
                            check=True, stdout=subprocess.DEVNULL)
 
     def disk_args(self):
+        if self.disk_kind is None and not self.disk_image:
+            return []
         if self.ahci == "both":
             # IDE disk first (the one the kernel must pick) and a second,
             # blank disk behind an AHCI controller.
@@ -871,8 +884,9 @@ def find_ovmf():
 
 # GRUB under UEFI draws its menu on the firmware console, which OVMF copies
 # to the serial port as ANSI: the highlighted entry is written black on
-# white (ESC[30m ESC[47m), at column 3 of its row.
-_UEFI_HIGHLIGHT_RE = re.compile(r"\x1b\[30m\x1b\[47m\x1b\[\d+;03H\*?([^\x1b]+)")
+# white (ESC[30m ESC[47m), at column 3 of its row. A firmware with a wider
+# console (Fedora's OVMF) pads the numbers to three digits.
+_UEFI_HIGHLIGHT_RE = re.compile(r"\x1b\[30m\x1b\[47m\x1b\[\d+;0*3H\*?([^\x1b]+)")
 
 
 def uefi_menu_highlight(vm):

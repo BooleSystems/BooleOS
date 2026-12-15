@@ -382,8 +382,23 @@ typedef enum {
     MSG_FAT_INVALID_FAT32,
     MSG_FAT_SINGLE_FAT,
     MSG_FAT_TOO_BIG,
-    MSG_BOOT_RAMFS_UNREACHABLE,
 
+    // 0.35: a ramfs above the kernel's map; more than one USB controller
+    MSG_BOOT_RAMFS_UNREACHABLE,
+    MSG_USB_XHCI_AT,
+    MSG_USB_XHCI_SEP,
+    MSG_USB_XHCI_NONE_NEXT,
+
+    // 0.35: the key/value program note (kernel/abi_note.h)
+    MSG_EXEC_ABI_NEEDS,
+    MSG_EXEC_ABI_NEEDS_2,
+    MSG_EXEC_NEEDS_SCREEN,
+    MSG_EXEC_NEEDS_SSE2,
+    MSG_EXEC_NEEDS_UNKNOWN,
+
+    // rc.1: the ramfs module moved out of the low 8 MB
+    MSG_BOOT_RAMFS_MOVED,
+    MSG_BOOT_RAMFS_STAYS_LOW,
     MSG_COUNT
 } msg_id_t;
 

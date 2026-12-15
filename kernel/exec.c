@@ -15,6 +15,8 @@
 #include "fs/fat16.h"
 #include "syscall.h"
 #include <arch/cpu.h>
+#include <arch/fpu.h>
+#include "drivers/vga.h"
 
 #define USER_STACK_VIRT  0x02000000U   /* virtual base of user stack */
 #define USER_STACK_PAGES 2             /* 8 KB user stack */
@@ -29,8 +31,9 @@
 static void exec_fail(msg_id_t id, const char *name);
 
 /* At most this many argv entries, the program name included (Phase 31). The
-   argument string is at most 63 characters, so 32 words is all it can hold. */
-#define EXEC_ARGV_MAX 33
+   argument string is at most 255 characters (63 before 0.35), so 128 words is
+   all it can hold. */
+#define EXEC_ARGV_MAX 129
 
 /* Lays out argc, argv and an empty environment at the top of a new program's
    stack (docs/compatibility.md R11, docs/sdk.md "Starting a program"), as if
@@ -45,8 +48,8 @@ static uint32_t exec_build_start_stack(uint8_t *top_page, uint32_t va_top,
                                        const char *name, const char *arg) {
     uint32_t va_page = va_top - PAGE_SIZE;
     uint32_t nlen = 0, alen = 0;
-    while (name[nlen] && nlen < 63) nlen++;
-    while (arg && arg[alen] && alen < 63) alen++;
+    while (name[nlen] && nlen < FAT16_PATH_MAX) nlen++;
+    while (arg && arg[alen] && alen < PROCESS_ARG_MAX - 1) alen++;
 
     uint32_t str_va = (va_top - (nlen + 1) - (alen + 1)) & ~3u;
     uint8_t *str = top_page + (str_va - va_page);
@@ -84,9 +87,9 @@ static uint32_t exec_build_start_stack(uint8_t *top_page, uint32_t va_top,
 }
 
 /* App directories (docs/compatibility.md, "Apps with more than one
-   architecture"). The path is NAME.APP/ARCH_APP_ELF; 64 bytes is far more
-   than any 8.3 path a program name can hold today. */
-#define EXEC_APP_PATH_MAX 64
+   architecture"). The path is NAME.APP/ARCH_APP_FILE, a path like any other,
+   so at most FAT16_PATH_MAX bytes and the 0. */
+#define EXEC_APP_PATH_MAX (FAT16_PATH_MAX + 1)
 
 static char exec_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 
@@ -100,9 +103,9 @@ static int exec_is_app(const char *name) {
         && exec_lower(t[3]) == 'p' && t[-1] != '/';
 }
 
-/* NAME.APP -> NAME.APP/ARCH_APP_ELF in out; 0 if it does not fit. */
+/* NAME.APP -> NAME.APP/ARCH_APP_FILE in out; 0 if it does not fit. */
 static int exec_app_path(const char *name, char out[EXEC_APP_PATH_MAX]) {
-    const char *suffix = "/" ARCH_APP_ELF;
+    const char *suffix = "/" ARCH_APP_FILE;
     uint32_t i = 0, j = 0;
     while (name[i]) {
         if (i >= EXEC_APP_PATH_MAX - 1) return 0;
@@ -149,10 +152,25 @@ static void serial_put_dec_e(uint32_t v) {
     while (n) serial_putchar(b[--n]);
 }
 
-/* Applies the ABI policy: 0 = load it, -1 = refused (already reported). */
+/* What the machine lacks of a program's NOS_NOTE_REQUIRES: 0 if nothing,
+   else the message saying the first thing missing. */
+static int exec_missing(uint32_t req, msg_id_t *why) {
+    if (req & ~NOS_REQ_KNOWN) { *why = MSG_EXEC_NEEDS_UNKNOWN; return 1; }
+    if ((req & NOS_REQ_SCREEN) && !vga_framebuffer_mode()) { *why = MSG_EXEC_NEEDS_SCREEN; return 1; }
+    if ((req & NOS_REQ_SSE2) && !(arch_cpu_features() & ARCH_CPU_SSE2)) { *why = MSG_EXEC_NEEDS_SSE2; return 1; }
+    return 0;
+}
+
+/* Applies the ABI policy and the program's requirements: 0 = load it, -1 =
+   refused (already reported). */
 static int exec_abi_gate(const uint8_t *data, uint32_t size, const char *name) {
-    uint32_t maj = 0, min = 0;
-    int r = elf_abi_check(data, size, &exec_abi_policy, &maj, &min);
+    uint32_t maj = 0, min = 0, req = 0;
+    int r = elf_abi_check_req(data, size, &exec_abi_policy, &maj, &min, &req);
+    msg_id_t why;
+    if (r >= 0 && exec_missing(req, &why)) {
+        exec_fail(why, name);
+        return -1;
+    }
     switch (r) {
     case ELF_ABI_OK:
         return 0;
@@ -173,11 +191,11 @@ static int exec_abi_gate(const uint8_t *data, uint32_t size, const char *name) {
         return 0;
     case ELF_ABI_TOO_NEW:
         console_set_color(CONSOLE_LIGHT_RED, CONSOLE_BLACK);
-        console_puts(msg(MSG_EXEC_ABI_TOO_NEW));
+        console_puts(msg(MSG_EXEC_ABI_NEEDS));
         console_put_dec(maj);
         console_putc('.');
         console_put_dec(min);
-        console_puts(msg(MSG_EXEC_ABI_TOO_NEW_2));
+        console_puts(msg(MSG_EXEC_ABI_NEEDS_2));
         console_puts(name);
         console_puts("\n");
         console_set_color(CONSOLE_LIGHT_GREY, CONSOLE_BLACK);
@@ -213,18 +231,26 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
     /* The program is found by the SAME lookup every file open uses,
        vfs_open(): the ramfs first (flat, read-only, system programs — a disk
        file can never shadow one), then FAT16 resolved against the caller's
-       cwd (so "run tools/hello.elf" works like "cat tools/x.txt"). There is
+       cwd (so "run tools/hello.bapp" works like "cat tools/x.txt"). There is
        no second lookup loop here on purpose: a duplicated dirent lookup is
        exactly how earlier FAT16 bugs happened. The vfs_fd_t is a local, never
        entered in any process's fd table. */
     /* An app directory (NAME.APP) holds one ELF per architecture; this
-       system loads the one named ARCH_APP_ELF inside it. The manifest next to
+       system loads the one named ARCH_APP_FILE inside it. The manifest next to
        it is for people and installers: the kernel reads no text format, and
        the ELF's own ABI note decides whether it may run (exec_abi_gate). */
-    char app_path[EXEC_APP_PATH_MAX];
+    /* 256 bytes: from the heap, not the 4 KB kernel stack */
+    char *app_path = 0;
     const char *open_name = name;
     if (exec_is_app(name)) {
+        app_path = kmalloc(EXEC_APP_PATH_MAX);
+        if (!app_path) {
+            *err = -NOS_ENOMEM;
+            exec_fail(MSG_EXEC_NOT_FOUND, name);
+            return 0;
+        }
         if (!exec_app_path(name, app_path)) {
+            kfree(app_path);
             *err = -NOS_EINVAL;
             exec_fail(MSG_EXEC_NOT_FOUND, name);
             return 0;
@@ -233,7 +259,9 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, i
     }
     vfs_fd_t file;
     int r_open = vfs_open(cwd_cluster, open_name, &file);
-    if (r_open < 0 && open_name != name) {
+    int was_app = open_name != name;
+    if (app_path) kfree(app_path);   /* vfs_open keeps only the 8.3 name */
+    if (r_open < 0 && was_app) {
         /* The app exists only for other architectures, or not at all. */
         *err = (r_open == -NOS_ENOENT && exec_app_dir_exists(cwd_cluster, name))
                    ? -NOS_ENOEXEC : r_open;

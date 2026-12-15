@@ -13,11 +13,19 @@ colors and layout of user/raster.c, and on the serial lines Raster prints.
    click runs it, a mouse button brings Raster back.
 4. Esc leaves Raster ("raster: done"), the console is back, and none of the
    keys Raster read leak into the shell.
-5. Many entries, in a second VM: an /apps.txt on the disk adds 20 programs
-   (and one that does not exist) to the 5 of raster.apps, so 27 tiles go on
+5. The DOOM tile asks for a .wad file; on the default disk the only one is
+   the Freedoom WAD BooleOS ships (freedoom1.wad, in the boot image), so
+   Raster starts `doom -iwad freedoom1.wad` at once; the game reaches its
+   screen, F10 and Y leave it, and a key gives the screen back to Raster.
+6. Many entries, in a second VM: an /apps.txt on the disk adds 20 programs
+   (and one that does not exist) to the 6 of raster.apps, so 28 tiles go on
    pages of 3x3. Down past the last row, PgDn, End, Up and the < button move
    across pages (serial "raster: page N of 3" and the pixels agree), a tile
-   from apps.txt runs its program, and the missing one says it cannot run."""
+   from apps.txt runs its program, and the missing one says it cannot run.
+7. Picking a file, in a third VM with two .wad files on the disk: the DOOM
+   tile shows them and the shipped one as tiles with "back" last, Esc returns to the programs,
+   and picking the second runs `doom -iwad <that file>` (the files are not
+   real WADs, so DOOM stops at once and Raster comes back)."""
 
 import os
 import re
@@ -34,7 +42,9 @@ TITLEBAR = 0x304A68
 TILE = 0x384858
 TILE_SEL = 0xD08030
 TITLE_H, HINT_H, TILE_W, TILE_H, GAP, MARGIN, BTN_W, BTN_H = 48, 80, 240, 128, 32, 32, 48, 48
-NTILES = 6   # raster.apps (5) and exit
+SYSTEM = 6   # the programs of raster.apps (DOOM last)
+NTILES = SYSTEM + 1   # and exit
+DOOM = 5     # the DOOM tile, whose {.wad} picks a file of the disk
 
 
 class Screen:
@@ -159,6 +169,22 @@ def run(ctx):
         scr.wait_selected(3)
         ctx.note("mouse: hover selected forktest, a click ran it, a click came back")
 
+        for _ in range(DOOM - 3):
+            vm.press("right")
+        scr.wait_selected(DOOM)
+        vm.press("ret")
+        vm.wait_serial(r"raster: files to pick: 1 \.wad", 10)
+        vm.wait_serial(r"raster: running doom -iwad freedoom1\.wad", 10)
+        vm.wait_serial(r"I_InitGraphics: Auto-scaling", 180)
+        time.sleep(2)
+        vm.press("f10")
+        time.sleep(1)
+        vm.press("y")
+        vm.wait_serial(r"raster: press a key to go back", 30)
+        vm.press("spc")
+        scr.wait_selected(DOOM)
+        ctx.note("the DOOM tile started the shipped freedoom1.wad at once; quitting came back")
+
         vm.press("esc")
         vm.wait_serial(r"raster: done", 10)
         vm.wait_prompt(10)
@@ -171,6 +197,7 @@ def run(ctx):
             raise TestFailure("keys read by Raster leaked into the shell: %r" % out)
 
     many_entries(ctx)
+    pick_file(ctx)
 
 
 APPS = ["# added by the raster test, like a user would"] + \
@@ -189,7 +216,7 @@ def many_entries(ctx):
         with booted_vm(ctx, usb=True, disk_files=[(path, "APPS.TXT")]) as vm:
             m = re.search(FB_RE, vm.serial())
             w, h = int(m.group(1)), int(m.group(2))
-            n = 5 + 21 + 1
+            n = SYSTEM + 21 + 1
             scr = Screen(vm, w, h, n)
             vm.type_line("raster")
             m = vm.wait_serial(LIST_RE, 10)
@@ -223,8 +250,8 @@ def many_entries(ctx):
             page_is(2, per)
             ctx.note("the < button goes back a page")
 
-            # app05 is tile 5 + 4 = 9 (the first of page 2 with 9 per page)
-            target = 5 + 4
+            # app05 is tile SYSTEM + 4 (on page 2 with 9 per page)
+            target = SYSTEM + 4
             vm.press("pgup")
             vm.wait_serial(r"raster: page 1 of %d" % scr.pages, 10)
             for _ in range(target):
@@ -236,7 +263,7 @@ def many_entries(ctx):
             vm.press("spc")
             scr.wait_selected(target)
 
-            missing = 5 + 19                     # "nothere", after app01..app19
+            missing = SYSTEM + 19                    # "nothere", after app01..app19
             vm.press("end")
             scr.wait_selected(n - 1)
             for _ in range(n - 1 - missing):
@@ -254,4 +281,58 @@ def many_entries(ctx):
             vm.wait_prompt(10)
     finally:
         os.remove(path)
+        os.rmdir(tmp)
+
+
+def pick_file(ctx):
+    tmp = tempfile.mkdtemp(prefix="raster.")
+    files = []
+    for name in ("ONE.WAD", "TWO.WAD"):
+        path = os.path.join(tmp, name.lower())
+        with open(path, "w") as f:
+            f.write("not a real WAD, for the raster test\n")
+        files.append((path, name))
+    try:
+        with booted_vm(ctx, usb=True, disk_files=files) as vm:
+            m = re.search(FB_RE, vm.serial())
+            w, h = int(m.group(1)), int(m.group(2))
+            grid = Screen(vm, w, h)
+            picks = Screen(vm, w, h, 4)   # freedoom1.wad, the two files, "back"
+            vm.type_line("raster")
+            grid.wait_selected(0)
+            for _ in range(DOOM):
+                vm.press("right")
+            grid.wait_selected(DOOM)
+            vm.press("ret")
+            vm.wait_serial(r"raster: files to pick: 3 \.wad", 10)
+            picks.wait_selected(0)
+            vm.press("esc")
+            grid.wait_selected(DOOM)
+            ctx.note("the DOOM tile shows the shipped WAD and the two .wad files; Esc goes back")
+
+            start = vm.cursor
+            vm.press("ret")
+            vm.wait_serial(r"raster: files to pick: 3 \.wad", 10)
+            picks.wait_selected(0)
+            vm.press("right")
+            picks.wait_selected(1)
+            vm.press("right")
+            picks.wait_selected(2)
+            vm.press("ret")
+            m = vm.wait_serial(r"raster: running doom -iwad (\S+)", 10)
+            if m.group(1).upper() not in ("ONE.WAD", "TWO.WAD"):
+                raise TestFailure("Raster ran doom with %r, not one of the two files" % m.group(1))
+            vm.wait_serial(r"raster: press a key to go back", 60)
+            if "[FAULT]" in vm.serial()[start:]:
+                raise TestFailure("DOOM faulted on a file that is not a WAD")
+            vm.press("spc")
+            grid.wait_selected(DOOM)
+            ctx.note("picking a disk file ran doom -iwad %s; Raster came back" % m.group(1))
+
+            vm.press("esc")
+            vm.wait_serial(r"raster: done", 10)
+            vm.wait_prompt(10)
+    finally:
+        for path, _ in files:
+            os.remove(path)
         os.rmdir(tmp)

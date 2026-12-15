@@ -15,7 +15,7 @@ static void cat_puts(const char *s) {
 }
 
 void _start(void) {
-    char arg[64];
+    char arg[256];   /* a path of up to 255 bytes (0.35) */
     int fd = 0;   /* stdin, unless a file name was given */
 
     int n = nos_getarg(arg, sizeof(arg));

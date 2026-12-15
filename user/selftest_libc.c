@@ -9,7 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-const char *selftest_libc(void);
+const char *selftest_libc(int have_disk);
 
 #define CHECK(cond, what) do { if (!(cond)) return what; } while (0)
 
@@ -114,14 +114,24 @@ static const char *files(void) {
     f = fopen("libc2.tmp", "w");
     CHECK(f && ftell(f) == 0 && fseek(f, 0, SEEK_END) == 0 && ftell(f) == 0, "w does not empty the file");
     fclose(f);
+    f = fopen("libc3.tmp", "w");
+    CHECK(f && fwrite("new", 1, 3, f) == 3 && fclose(f) == 0, "write a second file");
+    CHECK(rename("libc3.tmp", "libc2.tmp") == 0, "rename onto an existing file");
+    f = fopen("libc2.tmp", "r");
+    CHECK(f && fread(tail, 1, 7, f) == 3 && memcmp(tail, "new", 3) == 0,
+          "rename did not replace the existing file");
+    fclose(f);
+    CHECK(!fopen("libc3.tmp", "r"), "the replaced file's old name is still there");
     CHECK(remove("libc2.tmp") == 0 && remove("libc2.tmp") == -1, "remove");
     return 0;
 }
 
-const char *selftest_libc(void) {
+/* have_disk: a FAT volume is mounted. Without one the FILE part cannot run
+   and is left out (the parent says so). */
+const char *selftest_libc(int have_disk) {
     const char *why = strings();
     if (!why) why = numbers();
     if (!why) why = memory();
-    if (!why) why = files();
+    if (!why && have_disk) why = files();
     return why;
 }

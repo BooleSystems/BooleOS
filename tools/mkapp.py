@@ -3,9 +3,9 @@
 """Makes an app directory (Phase 29, docs/compatibility.md "Apps with more
 than one architecture").
 
-    tools/mkapp.py OUT_DIR NAME VERSION ARCH=FILE.elf [ARCH=FILE.elf ...]
+    tools/mkapp.py OUT_DIR NAME VERSION ARCH=FILE.bapp [ARCH=FILE.bapp ...]
 
-writes OUT_DIR/NAME.APP/ with one <ARCH>.ELF per architecture (I686.ELF for
+writes OUT_DIR/NAME.APP/ with one <ARCH>.BAPP per architecture (I686.BAPP for
 32-bit x86, the only one today) and a MANIFEST:
 
     name=NAME
@@ -15,7 +15,7 @@ writes OUT_DIR/NAME.APP/ with one <ARCH>.ELF per architecture (I686.ELF for
 
 `abi` is the lowest ABI note of the ELF files in it, read from the files
 themselves (kernel/abi_note.h). The kernel reads none of the manifest; exec()
-loads <ARCH>.ELF for the machine it runs on and checks that file's own note.
+loads <ARCH>.BAPP for the machine it runs on and checks that file's own note.
 NAME is the 8.3 base name, up to 8 characters A-Z, 0-9, '_' or '-'."""
 
 import os
@@ -24,7 +24,11 @@ import struct
 import sys
 
 ARCHES = ("i686",)          # the architectures BooleOS builds for today
-NOTE = struct.pack("<III", 8, 8, 1) + b"BooleOS\x00"
+# The ABI note libnos adds (kernel/abi_note.h): owner "BooleOS", type 2,
+# one entry: key 1 (ABI), length 4, then major and minor as 16-bit numbers.
+NOTE = struct.pack("<III", 8, 8, 2) + b"BooleOS\x00" + struct.pack("<HH", 1, 4)
+# Programs built from 0.28 to 0.34: type 1, major and minor as 32-bit numbers.
+OLD_NOTE = struct.pack("<III", 8, 8, 1) + b"BooleOS\x00"
 
 
 def abi_of(path):
@@ -32,9 +36,12 @@ def abi_of(path):
     if data[:4] != b"\x7fELF":
         sys.exit("%s: not an ELF file" % path)
     i = data.find(NOTE)
-    if i < 0:
-        sys.exit("%s: has no BooleOS ABI note (built before 0.28?)" % path)
-    return struct.unpack_from("<II", data, i + len(NOTE))
+    if i >= 0:
+        return struct.unpack_from("<HH", data, i + len(NOTE))
+    i = data.find(OLD_NOTE)
+    if i >= 0:
+        return struct.unpack_from("<II", data, i + len(OLD_NOTE))
+    sys.exit("%s: has no BooleOS ABI note (built before 0.28?)" % path)
 
 
 def main(argv):
@@ -56,7 +63,7 @@ def main(argv):
     app = os.path.join(out, name + ".APP")
     os.makedirs(app, exist_ok=True)
     for arch, path, _ in builds:
-        with open(path, "rb") as src, open(os.path.join(app, arch.upper() + ".ELF"), "wb") as dst:
+        with open(path, "rb") as src, open(os.path.join(app, arch.upper() + ".BAPP"), "wb") as dst:
             dst.write(src.read())
     lowest = min(abi for _, _, abi in builds)
     with open(os.path.join(app, "MANIFEST"), "w", encoding="ascii", newline="\n") as f:

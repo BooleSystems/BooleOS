@@ -66,4 +66,14 @@ int pci_find_device(uint16_t vendor_id, uint16_t device_id,
 int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
                    uint8_t *bus, uint8_t *device, uint8_t *function);
 
+/* The n-th device (0 = the first, bus order) with this class code, subclass
+   and programming interface. Returns 1 if there is one, 0 if not. */
+int pci_find_class_nth(uint8_t class_code, uint8_t subclass, uint8_t prog_if, int n,
+                       uint8_t *bus, uint8_t *device, uint8_t *function);
+
+/* Moves the function to power state D0 if its power management capability
+   says it is in D1-D3hot. Returns the state it was in, 0 if it was in D0 or
+   has no such capability; after a change the caller waits 10 ms. */
+int pci_power_on(uint8_t bus, uint8_t device, uint8_t function);
+
 #endif
