@@ -28,7 +28,8 @@ order. Blank output lines are ignored.
   0.29, `0.31/ABICHECK.out` says 0.31 (`SYS_SEEK` was added), 
   `0.32/ABICHECK.out` says 0.32 (the disk calls 46 to 49),
   `0.33/ABICHECK.out` says 0.32 again (no call changed in Phase 33), and
-  `0.34/ABICHECK.out` says 0.34 (`SYS_MEM_RESERVE` and `SYS_SLEEP`).
+  `0.34/ABICHECK.out` says 0.34 (`SYS_MEM_RESERVE` and `SYS_SLEEP`). A release
+  candidate `X.Y.Z-rc.N` uses the directory `X.Y/`.
 
 Before 1.0 the interface could still change on purpose; when it did, a stored
 `.out` was updated in the same commit, with a line in CHANGELOG.md.

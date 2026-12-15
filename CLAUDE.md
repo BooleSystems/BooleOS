@@ -127,6 +127,9 @@ All the items below, none skipped silently:
   - The zip is the one `make test-stable` built and tested
     (`build-test/release/booleos-X.Y.Z.zip`, made by `tools/make_release.sh`):
     publish THAT file, never rebuild a second one by hand.
+  - A second asset, `booleos-demo-X.Y.Z.zip`, made by `tools/make_demo.sh`
+    from the TAG's tree: the site's "Try It" boots it (docs/demo.md). A
+    release candidate (`X.Y.Z-rc.N`) is published as a GitHub pre-release.
   - Release title: `BooleOS X.Y.Z - <phase name>`. Description, in this order:
     the first line in bold `BooleOS X.Y.Z - Phase N: <phase name>`, the "Don't
     want to compile?" paragraph with the zip name and the QEMU link, the

@@ -884,8 +884,9 @@ def find_ovmf():
 
 # GRUB under UEFI draws its menu on the firmware console, which OVMF copies
 # to the serial port as ANSI: the highlighted entry is written black on
-# white (ESC[30m ESC[47m), at column 3 of its row.
-_UEFI_HIGHLIGHT_RE = re.compile(r"\x1b\[30m\x1b\[47m\x1b\[\d+;03H\*?([^\x1b]+)")
+# white (ESC[30m ESC[47m), at column 3 of its row. A firmware with a wider
+# console (Fedora's OVMF) pads the numbers to three digits.
+_UEFI_HIGHLIGHT_RE = re.compile(r"\x1b\[30m\x1b\[47m\x1b\[\d+;0*3H\*?([^\x1b]+)")
 
 
 def uefi_menu_highlight(vm):

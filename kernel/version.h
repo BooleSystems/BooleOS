@@ -18,9 +18,9 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.35.0-nightly"
-#define BOOLEOS_PHASE        "34"
-#define BOOLEOS_PHASE_DESC   "The DOOM port"
+#define BOOLEOS_VERSION      "1.0.0-rc.1"
+#define BOOLEOS_PHASE        "35"
+#define BOOLEOS_PHASE_DESC   "ABI 1.0 release candidate"
 
 // Composed strings so callers don't have to concatenate these by hand.
 #define BOOLEOS_BANNER       "BooleOS v" BOOLEOS_VERSION " - Phase " BOOLEOS_PHASE ": " BOOLEOS_PHASE_DESC

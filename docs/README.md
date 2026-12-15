@@ -30,6 +30,7 @@ To build it, see [setup.md](setup.md). To only run it, see [quickstart.md](quick
 - [quickstart.md](quickstart.md) — just run a release in QEMU, without compiling anything
 - [doom.md](doom.md) — the DOOM port: putting a WAD on the disk, keys, how it is built
 - [app-guide.md](app-guide.md) — writing a BooleOS app: setup, a first program, which calls to use, shipping it, and what 1.0 promises
+- [demo.md](demo.md) — the demo for the site's Try It: how it is made and how the page boots it
 - [sdk.md](sdk.md) — Anode, the SDK: writing your own BooleOS program (template, build, run without rebuilding the ISO, libnos and printf)
 - [setup.md](setup.md) — building from source (developers): toolchain, Docker, make targets, debugging
 

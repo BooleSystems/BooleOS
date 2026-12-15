@@ -7,10 +7,10 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.34.1 - Phase 34: The DOOM port
+ BooleOS v1.0.0-rc.1 - Phase 35: ABI 1.0 release candidate
 ```
 
-BooleOS is a small operating system for PCs, written from zero. It has its own kernel, so there is no Linux or BSD underneath. You start it, you get a launcher, and from there a shell, a text editor and, if you have the game files, DOOM.
+BooleOS is a small operating system for PCs, written from zero. It has its own kernel, so there is no Linux or BSD underneath. You start it, you get a launcher, and from there a shell, a text editor and DOOM.
 
 It is a hobby project. All of the code is written by AI (Claude), under the direction of the project's owner.
 
@@ -40,7 +40,7 @@ A PC with a 32-bit x86 processor, or anything that emulates one. It takes keyboa
 
 The quickest way is in your browser: [try BooleOS on the site](https://boolesystems.github.io/booleos/try/), with nothing to install.
 
-To run it on your own machine you do not need to compile anything. Download the zip from the [latest release](https://github.com/BooleSystems/BooleOS/releases/latest), install [QEMU](https://www.qemu.org/download/) and follow the `README.txt` inside. The [quick start](docs/quickstart.md) has the same steps with more detail. At the prompt, `help` lists the commands.
+To run it on your own machine you do not need to compile anything. Download the zip from the newest release on the [releases page](https://github.com/BooleSystems/BooleOS/releases), install [QEMU](https://www.qemu.org/download/) and follow the `README.txt` inside. The [quick start](docs/quickstart.md) has the same steps with more detail. At the prompt, `help` lists the commands.
 
 ## What it is not
 
@@ -50,7 +50,7 @@ To run BooleOS programs on Linux or Windows, without a virtual machine, there is
 
 ## Where it is going
 
-The next goal is version 1.0: from then on, a program built for BooleOS should keep working on every later 1.x release. The [roadmap](ROADMAP.md) says what is left.
+This is a release candidate for version 1.0: from 1.0 on, a program built for BooleOS should keep working on every later 1.x release. The [roadmap](ROADMAP.md) says what is left.
 
 ## For developers
 

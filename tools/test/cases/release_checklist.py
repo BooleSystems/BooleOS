@@ -70,7 +70,7 @@ def run(ctx):
     m = re.search(r"^## \[Unreleased\]\s*\n(.*?)(?=^## \[)", cl, re.S | re.M)
     if m and m.group(1).strip():
         bad.append("CHANGELOG.md: [Unreleased] still has entries (rename it to [%s])" % ver)
-    heads = re.findall(r"^## \[(\d+\.\d+\.\d+)\] - (\S+) - (.+)$", cl, re.M)
+    heads = re.findall(r"^## \[(\d+\.\d+\.\d+(?:-rc\.\d+)?)\] - (\S+) - (.+)$", cl, re.M)
     if not heads or heads[0][0] != ver:
         bad.append("CHANGELOG.md: newest '## [X.Y.Z] - date - name' heading is %s, want %s"
                    % (heads[0][0] if heads else "missing", ver))

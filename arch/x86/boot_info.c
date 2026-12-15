@@ -18,6 +18,13 @@ static int cpu_has_pse36(void) {
 }
 
 static uintptr_t g_boot_info = 0;   // 0 = not initialized / invalid
+static uintptr_t g_info_addr = 0;   // where the bootloader left the block
+
+/* GRUB puts its block wherever there is room: after a large ramfs module it
+   can be above the 0-8 MB identity map, and the command line is still read
+   after paging is on. So the block is copied here while paging is off. One
+   that does not fit (none seen) is read in place. */
+static uint64_t g_info_copy[32768 / sizeof(uint64_t)];   // 8-byte aligned
 
 int hal_boot_init(uint32_t boot_magic, uintptr_t boot_info) {
     if (boot_magic != MULTIBOOT2_BOOT_MAGIC) {
@@ -25,6 +32,14 @@ int hal_boot_init(uint32_t boot_magic, uintptr_t boot_info) {
         return -1;
     }
     g_boot_info = boot_info;
+    g_info_addr = boot_info;
+    uint32_t total = ((const mb2_header_t *)boot_info)->total_size;
+    if (total <= sizeof(g_info_copy)) {
+        const uint8_t *from = (const uint8_t *)boot_info;
+        uint8_t *to = (uint8_t *)g_info_copy;
+        for (uint32_t i = 0; i < total; i++) to[i] = from[i];
+        g_boot_info = (uintptr_t)g_info_copy;
+    }
     g_debug_boot = boot_has_flag("debug");   // needs g_boot_info, set just above
     return 0;
 }
@@ -36,7 +51,7 @@ int boot_get_module(uint32_t *start, uint32_t *end) {
 
 int boot_get_info_region(uint32_t *addr, uint32_t *size) {
     if (!g_boot_info || !addr || !size) return 0;
-    *addr = (uint32_t)g_boot_info;
+    *addr = (uint32_t)g_info_addr;
     *size = ((const mb2_header_t *)g_boot_info)->total_size;
     return 1;
 }
