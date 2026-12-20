@@ -18,7 +18,7 @@ Expected output shape (exact wording may evolve as tests are added):
 
 ```
 === BooleOS selftest ===
-[PASS] memory: SYS_MEMINFO reports pmm/heap/process stats
+[PASS] memory: SYS_SYSINFO reports pmm/heap/process stats
 [PASS] fork() returns a valid child PID (> 0) to the parent
 [PASS] file create (st_root.txt)
 [PASS] file write/read roundtrip
@@ -102,7 +102,7 @@ hardware (CPUID has no hypervisor bit), where there is no 440FX to find. Case
 (below); on any other disk it prints `[SKIP] disk full: ... (not counted)`
 and the total is 52. The harness always gives it a marked test disk.
 
-1. **Memory** — calls `SYS_MEMINFO` and checks it returns a plausible
+1. **Memory** — calls `SYS_SYSINFO` and checks it returns a plausible
    process count. There is no userland-facing syscall that allocates a
    raw heap block directly, so this exercises the closest available
    memory operation instead of a true `kmalloc()` call.
@@ -294,7 +294,7 @@ and the total is 52. The harness always gives it a marked test disk.
     original bug: `term_row` running past `VGA_ROWS` before being clamped, a
     write past the mapped VGA buffer into unrelated physical memory.
 33. **`fork()` + exit returns every page** (Phase 23-B) — reads the free
-    PMM page count through `SYS_MEMINFO`, then 30 times forks a child that
+    PMM page count through `SYS_SYSINFO`, then 30 times forks a child that
     writes a page shared copy-on-write with the parent (forcing a private
     copy) and exits, each one reaped with `nos_wait()`. After a few
     `nos_yield()`s the count must be exactly the same as before. Before

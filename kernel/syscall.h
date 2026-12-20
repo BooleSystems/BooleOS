@@ -18,7 +18,7 @@
 #define SYS_GETPID  4  /* getpid()                          → pid           */
 #define SYS_READ    5  /* read(fd, buf, len)                → bytes read, or an error */
 /*      6: removed at 1.0 (was SYS_UPTIME); never reused                     */
-#define SYS_MEMINFO 7  /* meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0; obsolete since 1.0: use SYS_SYSINFO */
+/*      7: removed in 1.0.0-rc.2 (was SYS_MEMINFO, replaced by SYS_SYSINFO); never reused */
 #define SYS_PS      8  /* ps()   — prints process table via VGA → 0        */
 #define SYS_KILL    9  /* kill(pid)                         → 0, or an error */
 #define SYS_EXEC   10  /* exec(name, arg)                   → pid, or an error */

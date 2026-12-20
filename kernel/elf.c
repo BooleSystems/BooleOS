@@ -47,6 +47,7 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
 
     /* Validate EVERY program header before mapping anything: a bad header
        found half way would otherwise leave earlier segments mapped. */
+    int entry_ok = 0;
     for (uint16_t i = 0; i < ehdr->e_phnum; i++) {
         const elf32_phdr_t *ph = (const elf32_phdr_t *)
             (base + ehdr->e_phoff + (uint32_t)i * ehdr->e_phentsize);
@@ -62,7 +63,11 @@ int elf_load(uint32_t cr3, const void *elf_data, uint32_t size, uint32_t *entry_
             (uint64_t)ph->p_offset + ph->p_filesz > size)        return -1;
         if (ph->p_vaddr < 0x00800000u)                           return -1;
         if ((uint64_t)ph->p_vaddr + ph->p_memsz > ELF_USER_LIMIT) return -1;
+        /* the entry point has to be inside what gets loaded (A7) */
+        if (ehdr->e_entry >= ph->p_vaddr && ehdr->e_entry - ph->p_vaddr < ph->p_filesz)
+            entry_ok = 1;
     }
+    if (!entry_ok) return -1;
 
     /* Iterate program headers */
     for (uint16_t i = 0; i < ehdr->e_phnum; i++) {
@@ -148,6 +153,8 @@ typedef struct {
     int      have_requires;
     uint32_t requires;
     uint32_t seen;      /* bit k: key k already given (duplicates are damage) */
+    uint16_t later[16]; /* keys of 32 and up already given (a later ABI's keys) */
+    uint32_t nlater;
 } note_state_t;
 
 /* The entries of one NT_BOOLEOS_APP note: 0, or -1 when damaged. */
@@ -161,6 +168,13 @@ static int read_entries(const uint8_t *d, uint32_t len, note_state_t *st) {
         if (key < 32) {
             if (st->seen & (1u << key)) return -1;
             st->seen |= 1u << key;
+        } else {
+            /* A key this kernel does not know is still given once at most
+               (A7): the first 16 of them are remembered, the rest pass. */
+            for (uint32_t i = 0; i < st->nlater; i++)
+                if (st->later[i] == key) return -1;
+            if (st->nlater < sizeof st->later / sizeof st->later[0])
+                st->later[st->nlater++] = (uint16_t)key;
         }
         switch (key) {
         case NOS_NOTE_ABI:
@@ -224,7 +238,8 @@ int elf_abi_check_req(const void *elf_data, uint32_t size, const elf_abi_policy_
                       uint32_t *major, uint32_t *minor, uint32_t *requires) {
     const uint8_t      *base = (const uint8_t *)elf_data;
     const elf32_ehdr_t *ehdr = (const elf32_ehdr_t *)base;
-    note_state_t st = { 0, 0, 0, 0, 0, 0 };
+    note_state_t st;
+    memzero8((uint8_t *)&st, sizeof st);
     uint32_t maj = 0, min = 0;
     int found = 0;
 
@@ -234,6 +249,11 @@ int elf_abi_check_req(const void *elf_data, uint32_t size, const elf_abi_policy_
     if (!elf_data || !pol || size < sizeof(elf32_ehdr_t)) return ELF_ABI_BAD;
     if (ehdr->e_ident[0] != ELF_MAGIC0 || ehdr->e_ident[1] != ELF_MAGIC1 ||
         ehdr->e_ident[2] != ELF_MAGIC2 || ehdr->e_ident[3] != ELF_MAGIC3)
+        return ELF_ABI_BAD;
+    /* The same file kind elf_load() accepts: a note in a file that could never
+       run says nothing (A7). */
+    if (ehdr->e_ident[4] != ELF_CLASS32 || ehdr->e_ident[5] != ELF_DATA2LSB ||
+        ehdr->e_type != ET_EXEC || ehdr->e_machine != EM_386)
         return ELF_ABI_BAD;
     if (ehdr->e_phnum > ELF_MAX_PHNUM) return ELF_ABI_BAD;
     if (ehdr->e_phnum != 0) {

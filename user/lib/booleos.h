@@ -23,9 +23,10 @@
    to a `< 0` test (it is -NOS_EPERM), so a program written that way keeps
    working; one that tests `== -1` no longer sees most errors. SYS_UPTIME and
    SYS_PING were removed at 1.0 with nos_uptime and nos_ping: use nos_clock
-   and nos_icmp_echo. nos_meminfo is obsolete since 1.0: use nos_sysinfo.
+   and nos_icmp_echo. SYS_MEMINFO (7) and nos_meminfo were removed in rc.2:
+   use nos_sysinfo.
    Since 0.35 every wrapper returns what the kernel returned (nos_exit aside):
-   the ones that were void (nos_meminfo, nos_ps, nos_gotoxy, nos_clear,
+   the ones that were void (nos_ps, nos_gotoxy, nos_clear,
    nos_kbd_flush, nos_wait, nos_readdir) now return 0 or the error, so a
    program can see it. A program that ignores the result still compiles. */
 
@@ -57,7 +58,6 @@ int nos_read(int fd, char *buf, unsigned len);
 
 int      nos_yield(void);
 uint32_t nos_getpid(void);
-int      nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs);
 int      nos_ps(void);
 int      nos_kill(uint32_t pid);
 
@@ -127,7 +127,8 @@ int nos_pipe(int fds[2]);
 int nos_exec_pipe(const char *name, int stdin_fd, int stdout_fd);
 
 /* SYS_GETCWD — writes the caller's current directory as an absolute path
-   ("/", "/FOO/BAR", 8.3 uppercase names) into buf. Returns the path length,
+   ("/", "/Foo/Bar": the names as the disk lists them, long names included)
+   into buf. Returns the path length,
    or a negative NOS_E* code (-ERANGE: buf too small). */
 int nos_getcwd(char *buf, unsigned len);
 

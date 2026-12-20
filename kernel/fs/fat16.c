@@ -679,7 +679,7 @@ typedef struct {
     char     name[LFN_MAX_ENTRIES * 13 + 1];
 } lfn_acc_t;
 
-/* Static, not on the 4 KB kernel stack: every user runs under the file
+/* Static, not on the 8 KB kernel stack: every user runs under the file
    system lock and no two directory walks are live at once. */
 static lfn_acc_t g_lfn;
 
@@ -1287,8 +1287,8 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
        which is why that loop uses the separate sector_buf for the
        actual file payload instead. (dir_buf is a single global buffer
        shared by every FAT16 caller, so another process's FAT16 call
-       during that loop's blocking disk writes could still clobber it —
-       known, tracked as Phase 30's whole-operation FAT16 lock.) */
+       during that loop's blocking disk writes could clobber it — which
+       the whole-operation FAT16 lock (fs_lock(), Phase 30) rules out.) */
     fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + index;
     uint32_t old_first = de_first(entry);
     uint32_t bpc = g_sectors_per_cluster * 512;
@@ -2027,6 +2027,18 @@ int fat16_resolve_dir(uint32_t cwd_cluster, const char *path, uint32_t *out_clus
 }
 int fat16_get_path(uint32_t dir_cluster, char *out, uint32_t out_size) {
     FS_LOCKED(fat16_get_path_l(dir_cluster, out, out_size));
+}
+/* chdir: finds the directory and stores it in *cwd under the one lock, so a
+   rmdir of that directory cannot run between the two steps and leave the
+   process in a directory that no longer exists (minor item, rc.2). *cwd
+   changes only when the result is 1. */
+int fat16_chdir(uint32_t *cwd, const char *path) {
+    fs_lock();
+    uint32_t cluster = 0;
+    int r = fat16_resolve_dir_l(*cwd, path, &cluster);
+    if (r == 1) *cwd = cluster;
+    fs_unlock();
+    return r;
 }
 int fat16_unlink(uint32_t dir_cluster, const char *path, fat16_busy_fn busy) {
     FS_LOCKED(fat16_unlink_l(dir_cluster, path, busy));

@@ -153,10 +153,23 @@ static int st_make_file(const char *path, const char *content) {
 
 /* ── memory release on exit (Phase 23-B) ─────────────────────────── */
 
-/* Free PMM pages right now, as SYS_MEMINFO reports them. */
+/* Free memory pages, free kernel heap bytes and running processes right
+   now, from sysinfo (SYS_MEMINFO went away in rc.2). */
+static int st_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
+    nos_sysinfo_t si;
+    si.size = sizeof si;
+    int r = nos_sysinfo(&si);
+    if (r != 0) return r;
+    *pmm_pages = (uint32_t)(si.mem_free / si.page_size);
+    *heap_bytes = (uint32_t)si.kheap_free;
+    *nprocs = si.procs;
+    return 0;
+}
+
+/* Free PMM pages right now. */
 static uint32_t st_pmm_free(void) {
     uint32_t pmm = 0, heap = 0, nprocs = 0;
-    nos_meminfo(&pmm, &heap, &nprocs);
+    st_meminfo(&pmm, &heap, &nprocs);
     return pmm;
 }
 
@@ -362,17 +375,17 @@ void _start(int argc, char **argv, char **envp) {
 
     /* 1. Memory: there's no userland-facing syscall that allocates a
        raw heap block directly, so this exercises the closest available
-       memory operation (SYS_MEMINFO, which reads pmm_free_pages() and
+       memory operation (SYS_SYSINFO, which reads pmm_free_pages() and
        heap_free_bytes() from the kernel side) and checks it doesn't
        error and reports at least this process in the table. */
     {
         uint32_t pmm = 0, heap = 0, nprocs = 0;
-        nos_meminfo(&pmm, &heap, &nprocs);
+        st_meminfo(&pmm, &heap, &nprocs);
         if (nprocs == 0)
-            st_fail("memory: SYS_MEMINFO reports pmm/heap/process stats",
+            st_fail("memory: SYS_SYSINFO reports pmm/heap/process stats",
                      "nprocs == 0 (expected >= 1 for this process)");
         else
-            st_pass("memory: SYS_MEMINFO reports pmm/heap/process stats");
+            st_pass("memory: SYS_SYSINFO reports pmm/heap/process stats");
     }
 
     /* 2. Process: fork(). The child exits immediately and silently so
@@ -1697,7 +1710,7 @@ void _start(int argc, char **argv, char **envp) {
         const char *why = 0;
         uint32_t pmm0 = 0, heap0 = 0, np0 = 0, pmm1 = 0, heap1 = 0, np1 = 0;
         st_settle();
-        nos_meminfo(&pmm0, &heap0, &np0);
+        st_meminfo(&pmm0, &heap0, &np0);
         for (int i = 0; i < 200 && !why; i++) {
             int r = nos_fork();
             if (r == 0) {
@@ -1713,7 +1726,7 @@ void _start(int argc, char **argv, char **envp) {
             nos_wait(r);
         }
         st_settle();
-        nos_meminfo(&pmm1, &heap1, &np1);
+        st_meminfo(&pmm1, &heap1, &np1);
         uint32_t heap_diff = heap1 > heap0 ? heap1 - heap0 : heap0 - heap1;
         if (why)                  st_fail(tname, why);
         else if (pmm1 != pmm0)    st_fail_pages(tname, pmm0, pmm1);
@@ -2049,16 +2062,14 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && nos_spawn(&rq) != -NOS_EBADF) why = "spawn with a bad fd did not return -EBADF";
             if (!why && nos_spawn((const nos_spawn_t *)0) != -NOS_EFAULT) why = "spawn from a null pointer did not return -EFAULT";
         }
-        /* sysinfo (0.35, ABI review A7): the same counts as meminfo, in bytes. */
+        /* sysinfo (0.35, ABI review A7): memory in bytes, the page size and the process limit. */
         if (!why) {
             nos_sysinfo_t si;
-            uint32_t pages = 0, heap = 0, procs = 0;
             si.size = sizeof si;
             if (nos_sysinfo(&si) != 0) why = "sysinfo failed";
-            else if (nos_meminfo(&pages, &heap, &procs) != 0) why = "meminfo failed";
             else if (si.page_size != 4096 || si.procs == 0 || si.procs > si.procs_max || si.mem_total == 0 ||
-                     si.mem_free > si.mem_total || si.mem_free / si.page_size + 64 < pages || si.mem_free / si.page_size > pages + 64)
-                why = "sysinfo does not agree with meminfo";
+                     si.mem_free > si.mem_total || si.kheap_free == 0)
+                why = "sysinfo reports numbers that cannot be true";
             si.size = 4;
             if (!why && nos_sysinfo(&si) != -NOS_EINVAL) why = "sysinfo with a short size did not return -EINVAL";
             if (!why && nos_sysinfo((nos_sysinfo_t *)0) != -NOS_EFAULT) why = "sysinfo into a null pointer did not return -EFAULT";

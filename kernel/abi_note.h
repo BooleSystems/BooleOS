@@ -108,16 +108,23 @@ ABI_OFFSET(booleos_note_abi_t, key, 20);
 ABI_OFFSET(booleos_note_abi_t, abi_major, 24);
 ABI_OFFSET(booleos_note_abi_t, abi_minor, 26);
 
+/* What NOS_APP_INFO() writes: a name of up to 31 characters and a version of
+   up to 15, each ending in a 0. The kernel itself takes a NAME of up to 64
+   bytes and a VERSION of up to 32 (read_entries() in kernel/elf.c), so a
+   later macro may allow longer ones. */
+#define NOS_APP_NAME_SIZE     32
+#define NOS_APP_VERSION_SIZE  16
+
 /* The note NOS_APP_INFO() adds: name, version and requirements. 84 bytes. */
 typedef struct {
     uint32_t namesz;     /* 8 */
-    uint32_t descsz;     /* 64 */
+    uint32_t descsz;     /* 64: everything after `name` */
     uint32_t type;       /* NT_BOOLEOS_APP */
     char     name[8];    /* "BooleOS" */
-    uint16_t name_key, name_len;          /* NOS_NOTE_NAME, 32 */
-    char     app_name[32];
-    uint16_t version_key, version_len;    /* NOS_NOTE_VERSION, 16 */
-    char     app_version[16];
+    uint16_t name_key, name_len;          /* NOS_NOTE_NAME, NOS_APP_NAME_SIZE */
+    char     app_name[NOS_APP_NAME_SIZE];
+    uint16_t version_key, version_len;    /* NOS_NOTE_VERSION, NOS_APP_VERSION_SIZE */
+    char     app_version[NOS_APP_VERSION_SIZE];
     uint16_t requires_key, requires_len;  /* NOS_NOTE_REQUIRES, 4 */
     uint32_t requires;
 } booleos_note_app_t;
@@ -126,15 +133,23 @@ ABI_OFFSET(booleos_note_app_t, app_name, 24);
 ABI_OFFSET(booleos_note_app_t, app_version, 60);
 ABI_OFFSET(booleos_note_app_t, requires, 80);
 
-/* In one source file of a program, at file scope:
+/* In ONE source file of a program, at file scope:
        NOS_APP_INFO("DOOM", "1.10", NOS_REQ_SCREEN);
-   Keep the name to 31 characters and the version to 15, so each ends in a
-   0; a longer string makes the compiler warn. */
+   A name longer than 31 characters or a version longer than 15 stops the
+   build. The note is a global, not a static, so a second NOS_APP_INFO() in
+   another file of the same program is a link error (two of them would be
+   two NAME keys, which exec() takes for a damaged note). */
 #define NOS_APP_INFO(app_name_, app_version_, requires_)                        \
+    _Static_assert(sizeof(app_name_) <= NOS_APP_NAME_SIZE,                      \
+                   "NOS_APP_INFO: the name is longer than 31 characters");      \
+    _Static_assert(sizeof(app_version_) <= NOS_APP_VERSION_SIZE,                \
+                   "NOS_APP_INFO: the version is longer than 15 characters");   \
     __attribute__((section(".note.booleos"), aligned(4), used))                 \
-    static const booleos_note_app_t nos_app_info_note = {                        \
-        sizeof(BOOLEOS_NOTE_NAME), 64, NT_BOOLEOS_APP, BOOLEOS_NOTE_NAME,        \
-        NOS_NOTE_NAME, 32, app_name_, NOS_NOTE_VERSION, 16, app_version_,        \
+    const booleos_note_app_t nos_app_info_note = {                              \
+        sizeof(BOOLEOS_NOTE_NAME), sizeof(booleos_note_app_t) - 20,             \
+        NT_BOOLEOS_APP, BOOLEOS_NOTE_NAME,                                      \
+        NOS_NOTE_NAME, NOS_APP_NAME_SIZE, app_name_,                            \
+        NOS_NOTE_VERSION, NOS_APP_VERSION_SIZE, app_version_,                   \
         NOS_NOTE_REQUIRES, 4, (requires_) }
 
 #endif // BOOLEOS_ABI_NOTE_H

@@ -261,7 +261,7 @@ void idt_init(void) {
     for (i = 0; i < 32; i++)
         idt_set_gate((uint8_t)i, isr_table[i], 0x08, 0x8E);
 
-    console_puts(msg(MSG_IDT_3_IRQ_GATES_32_33));
+    console_puts(msg(MSG_IDT_3_IRQ_GATES_32_47));
     /* Every PIC line has a gate, also the ones without a driver: a line
        with no handler only gets its EOI (irq_handler). */
     for (i = 0; i < 16; i++)

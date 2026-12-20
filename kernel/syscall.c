@@ -148,6 +148,28 @@ static int copy_from_user(process_t *cur, void *kdst, uaddr_t usrc, uint32_t len
     return 0;
 }
 
+/* The one size rule for a structure that carries its size first (ABI review
+   A2, docs/compatibility.md R5): the size a program gives must be at least
+   the size this kernel knows, and the bytes past it must be zero (a program
+   that asks for fields this kernel does not have gets an error, not a half
+   answer). 0, or the error to return. `known` is the kernel's size; 1.0 has
+   no older size, so a smaller one is refused too. */
+#define USER_STRUCT_MAX 4096u
+static int user_struct_extra(process_t *cur, uaddr_t u, uint32_t size, uint32_t known) {
+    if (size < known) return -NOS_EINVAL;
+    if (size == known) return 0;
+    if (size > USER_STRUCT_MAX) return -NOS_EINVAL;
+    if (!user_ptr_valid(cur, u, size)) return -NOS_EFAULT;
+    for (uint32_t off = known; off < size; ) {
+        uint8_t chunk[64];
+        uint32_t n = size - off < sizeof chunk ? size - off : (uint32_t)sizeof chunk;
+        if (copy_from_user(cur, chunk, u + off, n) != 0) return -NOS_EFAULT;
+        for (uint32_t i = 0; i < n; i++) if (chunk[i]) return -NOS_EINVAL;
+        off += n;
+    }
+    return 0;
+}
+
 /* Same as copy_from_user, opposite direction: writes len bytes from the
    kernel buffer ksrc into cur's userland address udst. */
 static int copy_to_user(process_t *cur, uaddr_t udst, const void *ksrc, uint32_t len) {
@@ -512,34 +534,6 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     return n;
 }
 
-/* pmm_uaddr/heap_uaddr/procs_uaddr are raw userland addresses (0 = "skip
-   this one", matching the old NULL-pointer-skips-it behavior) — each is
-   copied out individually via copy_to_user() rather than dereferenced
-   directly, so a bad address just fails that one output instead of
-   writing 4 bytes wherever it happened to point. */
-static uint32_t sys_meminfo(uint32_t pmm_uaddr, uint32_t heap_uaddr, uint32_t procs_uaddr) {
-    process_t *cur = process_current();
-    if (!cur) return NOS_ERR(NOS_ESRCH);
-
-    uint32_t pmm_val = pmm_free_pages();
-    if (pmm_uaddr && copy_to_user(cur, pmm_uaddr, &pmm_val, sizeof(pmm_val)) < 0)
-        return NOS_ERR(NOS_EFAULT);
-
-    uint32_t heap_val = heap_free_bytes();
-    if (heap_uaddr && copy_to_user(cur, heap_uaddr, &heap_val, sizeof(heap_val)) < 0)
-        return NOS_ERR(NOS_EFAULT);
-
-    if (procs_uaddr) {
-        uint32_t n = 0;
-        for (uint32_t i = 0; i < PROCESS_MAX; i++) {
-            process_t *p = process_at(i);
-            if (p && p->state != PROCESS_UNUSED) n++;
-        }
-        if (copy_to_user(cur, procs_uaddr, &n, sizeof(n)) < 0) return NOS_ERR(NOS_EFAULT);
-    }
-    return 0;
-}
-
 static uint32_t sys_ps(void) {
     process_dump();
     return 0;
@@ -743,7 +737,8 @@ static uint32_t sys_spawn(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t size;
     if (copy_from_user(cur, &size, ureq, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
-    if (size < sizeof(nos_spawn_t)) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, size, sizeof(nos_spawn_t));
+    if (sbad) return (uint32_t)sbad;
     nos_spawn_t rq;
     if (copy_from_user(cur, &rq, ureq, sizeof rq) != 0) return NOS_ERR(NOS_EFAULT);
     if (rq.flags || rq.reserved) return NOS_ERR(NOS_EINVAL);
@@ -908,7 +903,7 @@ static uint32_t sys_readdir(const char *user_path) {
     if (fat16_available()) {
         console_puts(msg(MSG_SYS_FAT16));
         /* From the heap: a long name takes 256 bytes, on top of kpath on
-           the 4 KB kernel stack. */
+           the 8 KB kernel stack. */
         char *name = kmalloc(FAT16_NAME_MAX + 1);
         if (!name) return NOS_ERR(NOS_ENOMEM);
         process_track_kbuf(PROCESS_KBUF_WRITE, name);   /* freed by process_exit() if killed inside the disk calls */
@@ -973,6 +968,12 @@ static int fat16_entry_busy(uint32_t parent_cluster, const uint8_t name83[11],
     return 0;
 }
 
+/* True when name is a file of the boot image (the read-only ramfs). */
+static int boot_image_has(const char *name) {
+    uint32_t off, sz;
+    return ramfs_base && ramfs_find(name, &off, &sz);
+}
+
 static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
     if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
@@ -985,11 +986,14 @@ static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
     int r = is_dir ? fat16_rmdir(cur->cwd_cluster, kname, fat16_entry_busy)
                    : fat16_unlink(cur->cwd_cluster, kname, fat16_entry_busy);
+    /* A name that is not on the disk but is a boot image file: read-only, not
+       missing (ABI review A1) */
+    if (r == -NOS_ENOENT && boot_image_has(kname)) r = -NOS_EROFS;
     return r < 0 ? (uint32_t)r : 0;
 }
 
 /* rename(old, new) on the disk (0.35, fat16_rename()). The two paths come
-   from the heap: 2 x 256 bytes is too much for the 4 KB kernel stack. */
+   from the heap: 2 x 256 bytes is too much for the 8 KB kernel stack. */
 static uint32_t sys_rename(const char *user_old, const char *user_new) {
     if (!user_old || !user_new) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
@@ -1003,6 +1007,7 @@ static uint32_t sys_rename(const char *user_old, const char *user_new) {
     if (!r) r = copy_user_str(cur, (uaddr_t)user_new, knew, USER_STR_MAX);
     if (!r) r = fat16_available() ? fat16_rename(cur->cwd_cluster, kold, knew, fat16_entry_busy)
                                   : -NOS_ENODEV;
+    if (r == -NOS_ENOENT && boot_image_has(kold)) r = -NOS_EROFS;   /* A1 */
     process_track_kbuf(PROCESS_KBUF_WRITE, 0);
     kfree(kold);
     return r < 0 ? (uint32_t)r : 0;
@@ -1024,11 +1029,8 @@ static uint32_t sys_chdir(const char *user_path) {
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
 
-    uint32_t new_cluster;
-    int r = fat16_resolve_dir(cur->cwd_cluster, kpath, &new_cluster);
+    int r = fat16_chdir(&cur->cwd_cluster, kpath);
     if (r != 1) return r == -2 ? NOS_ERR(NOS_ENOTDIR) : (r == 0 ? NOS_ERR(NOS_ENOENT) : NOS_ERR(NOS_EIO));
-
-    cur->cwd_cluster = new_cluster;
     return 0;
 }
 
@@ -1087,6 +1089,7 @@ static uint32_t sys_set_raw_mode(uint32_t enable) {
 static uint32_t sys_wait(uint32_t pid) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (pid == cur->pid) return NOS_ERR(NOS_EINVAL);   /* waiting for yourself never ends */
 
     for (;;) {
         cpu_irq_disable();
@@ -1126,7 +1129,8 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
     if (pid == 0 || pid == cur->pid) return NOS_ERR(NOS_EINVAL);
     uint32_t size;
     if (copy_from_user(cur, &size, ust, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
-    if (size < sizeof(nos_wait_status_t)) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ust, size, sizeof(nos_wait_status_t));
+    if (sbad) return (uint32_t)sbad;
     if (!user_ptr_valid(cur, ust, sizeof(nos_wait_status_t))) return NOS_ERR(NOS_EFAULT);
 
     for (;;) {
@@ -1181,7 +1185,7 @@ static int user_struct_check(process_t *cur, uaddr_t u, uint32_t need) {
     if (copy_from_user(cur, &size, u, sizeof size) != 0) return -NOS_EFAULT;
     if (size < need) return -NOS_EINVAL;
     if (!user_ptr_valid(cur, u, need)) return -NOS_EFAULT;
-    return 0;
+    return user_struct_extra(cur, u, size, need);
 }
 
 /* stat(path, st) (0.35, ABI review A5): what path names, in the same order
@@ -1200,7 +1204,9 @@ static uint32_t sys_stat(uint32_t upath, uint32_t ust) {
 
     nos_stat_t st = { sizeof(nos_stat_t), 0, 0, 0, 0 };
     uint32_t off, sz;
-    if (ramfs_base && ramfs_find(kpath, &off, &sz)) {
+    if (kpath[0] == '/' && kpath[1] == 0) {
+        st.type = NOS_FILE_DIR;   /* the root exists with or without a disk: dir_read lists it too */
+    } else if (ramfs_base && ramfs_find(kpath, &off, &sz)) {
         st.type = NOS_FILE_REGULAR; st.flags = NOS_FILE_BOOT; st.bytes = sz;
     } else {
         if (!fat16_available()) return NOS_ERR(NOS_ENOENT);
@@ -1419,7 +1425,9 @@ static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     /* Unknown bits fail, so they can be given a meaning later
        (docs/compatibility.md, R5). */
     if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return NOS_ERR(NOS_EINVAL);
-    if (flags & INPUT_EV_FLUSH) input_flush_events();
+    /* Only a process that may read flushes: one without the focus must not
+       throw away the events of the one that has it. */
+    if ((flags & INPUT_EV_FLUSH) && launcher_may_read(cur)) input_flush_events();
     boot_mark_up();
     input_event_t ev;
     cur->input_tick = timer_get_ticks();
@@ -1444,8 +1452,15 @@ static void serial_put_dec_s(uint32_t v) {
     while (n) serial_putchar(b[--n]);
 }
 
+/* Only the first few are logged: a program can call an unknown number in a
+   loop, and the serial port is slow (minor item, rc.2). */
+#define UNKNOWN_SYSCALL_LOG_MAX 32
+static uint32_t g_unknown_syscalls;
+
 static void serial_log_unknown_syscall(uint32_t num) {
     process_t *cur = process_current();
+    if (g_unknown_syscalls >= UNKNOWN_SYSCALL_LOG_MAX) return;
+    g_unknown_syscalls++;
     serial_puts_s(msg(MSG_SYS_UNKNOWN_SYSCALL));
     serial_put_dec_s(num);
     serial_puts_s(" (pid ");
@@ -1605,7 +1620,9 @@ static uint32_t sys_disk_info(uint32_t uinfo) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_info_t info;
     if (copy_from_user(cur, &info, uinfo, sizeof info) < 0) return NOS_ERR(NOS_EFAULT);
-    if (info.size != sizeof info || info.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, uinfo, info.size, sizeof info);
+    if (sbad) return (uint32_t)sbad;
+    if (info.reserved != 0) return NOS_ERR(NOS_EINVAL);
     const char *name = block_backend_name();
     uint32_t n = block_sector_count();
     info.flags = 0;
@@ -1627,7 +1644,9 @@ static uint32_t sys_disk_io(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_io_t req;
     if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    if (req.size != sizeof req || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    if (sbad) return (uint32_t)sbad;
+    if (req.reserved != 0) return NOS_ERR(NOS_EINVAL);
     if (req.op != NOS_DISK_READ && req.op != NOS_DISK_WRITE) return NOS_ERR(NOS_EINVAL);
     if (req.count == 0 || req.count > NOS_DISK_IO_MAX) return NOS_ERR(NOS_EINVAL);
     uint64_t total = block_sector_count();
@@ -1659,7 +1678,9 @@ static uint32_t sys_disk_format(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_format_t req;
     if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    if (req.size != sizeof req || req.flags != 0 || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    if (sbad) return (uint32_t)sbad;
+    if (req.flags != 0 || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
     if (block_backend_name()[0] == 'n') return NOS_ERR(NOS_ENODEV);
     uint64_t total = block_sector_count();
     if (req.sectors == 0 || req.start >= total || req.sectors > total - req.start)
@@ -1679,6 +1700,7 @@ static uint32_t sys_disk_format(uint32_t ureq) {
 static uint32_t sys_boot_image(uint32_t off, uint32_t ubuf, uint32_t len) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (len == 0) return 0;   /* like read() and write(): nothing asked, nothing done (A4) */
     uint32_t size = ramfs_image_size();
     if (!size) return NOS_ERR(NOS_ENOENT);
     if (off >= size) return 0;
@@ -1694,7 +1716,9 @@ static uint32_t sys_icmp_echo(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_echo_t req;
     if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    if (req.size != sizeof req || req.seq > 0xFFFFu) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    if (sbad) return (uint32_t)sbad;
+    if (req.seq > 0xFFFFu) return NOS_ERR(NOS_EINVAL);
     uint32_t hz = timer_freq();
     if (hz == 0) return NOS_ERR(NOS_ENODEV);
     uint32_t ms = req.timeout_ms ? req.timeout_ms : 1000u;
@@ -1771,7 +1795,6 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_YIELD:   return sys_yield();
         case SYS_GETPID:  return sys_getpid();
         case SYS_READ:    return sys_read(arg1, (char *)(uintptr_t)arg2, arg3);
-        case SYS_MEMINFO: return sys_meminfo(arg1, arg2, arg3);
         case SYS_PS:      return sys_ps();
         case SYS_KILL:    return sys_kill(arg1);
         case SYS_EXEC:    return sys_exec((const char *)(uintptr_t)arg1, arg2);

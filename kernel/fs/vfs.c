@@ -133,7 +133,8 @@ int vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len) {
         return (r < 0) ? r : (int)len;   /* a pipe write is never short */
     }
 
-    /* ramfs is read-only, and a pipe's read end takes no writes */
+    /* the boot image is read-only (EROFS); a pipe's read end takes no writes */
+    if (fd->backend == VFS_RAMFS) return -NOS_EROFS;
     if (fd->backend != VFS_FAT16) return -NOS_EBADF;
     if (len == 0) return 0;
     int rf = vfs_refresh(fd);

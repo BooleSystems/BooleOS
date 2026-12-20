@@ -21,7 +21,7 @@ typedef struct {
     uint32_t size;       /* sizeof(nos_spawn_t) */
     uint32_t flags;      /* must be 0 */
     uint64_t name;       /* user address of the program's name, as exec() takes it */
-    uint64_t arg;        /* user address of its argument (getarg), or 0 for none; at most 63 bytes */
+    uint64_t arg;        /* user address of its argument (getarg), or 0 for none; at most 255 bytes (USER_STR_MAX is 256 with the 0) */
     int32_t  stdin_fd;   /* one of the caller's fds the program reads as fd 0, or -1 for the keyboard */
     int32_t  stdout_fd;  /* one of the caller's fds the program writes as fd 1, or -1 for the screen */
     int32_t  stderr_fd;  /* -1, or the same as stdout_fd: fd 2 always goes where fd 1 goes today */

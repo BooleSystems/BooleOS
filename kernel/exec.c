@@ -239,7 +239,7 @@ process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, c
        system loads the one named ARCH_APP_FILE inside it. The manifest next to
        it is for people and installers: the kernel reads no text format, and
        the ELF's own ABI note decides whether it may run (exec_abi_gate). */
-    /* 256 bytes: from the heap, not the 4 KB kernel stack */
+    /* 256 bytes: from the heap, not the 8 KB kernel stack */
     char *app_path = 0;
     const char *open_name = name;
     if (exec_is_app(name)) {
