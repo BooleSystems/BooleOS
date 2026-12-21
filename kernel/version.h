@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "0.34.1"
+#define BOOLEOS_VERSION      "0.34.2"
 #define BOOLEOS_PHASE        "34"
 #define BOOLEOS_PHASE_DESC   "The DOOM port"
 

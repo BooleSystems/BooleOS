@@ -7,7 +7,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v0.34.1 - Phase 34: The DOOM port
+ BooleOS v0.34.2 - Phase 34: The DOOM port
 ```
 
 BooleOS is a small operating system for PCs, written from zero. It has its own kernel, so there is no Linux or BSD underneath. You start it, you get a launcher, and from there a shell, a text editor and, if you have the game files, DOOM.

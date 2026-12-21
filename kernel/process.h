@@ -9,7 +9,7 @@
 #define PROCESS_MAX 16
 #define PROCESS_NAME_MAX 24
 #define PROCESS_ARG_MAX  64   /* the exec() argument string, SYS_GETARG (Phase 31) */
-#define PROCESS_STACK_SIZE 4096
+#define PROCESS_STACK_SIZE 8192   /* kernel stack of a process; 4096 before 0.34.2 */
 
 typedef enum {
     PROCESS_UNUSED = 0,
@@ -102,7 +102,7 @@ void process_init(void);
    process_make_ready() once the process is fully formed — a process
    left PROCESS_BLOCKED forever is a permanent leak of a process-table
    slot. */
-process_t *process_spawn_user(const char *name, uint32_t user_entry, uint32_t user_esp, uint32_t cr3, uint32_t cwd_cluster, int start_blocked, void (*bootstrap)(void));
+process_t *process_spawn_user(const char *name, uint32_t user_entry, uint32_t user_esp, uint32_t cr3, uint32_t cwd_cluster, int start_blocked, const char *arg, void (*bootstrap)(void));
 
 /* Flips a process from PROCESS_BLOCKED to PROCESS_READY — the
    counterpart to process_spawn_user()'s start_blocked=1. A no-op if

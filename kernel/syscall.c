@@ -521,20 +521,6 @@ static uint32_t sys_ps(void) {
     return 0;
 }
 
-/* the argument of the exec() in progress (e.g. filename for the editor);
-   every new process keeps its own copy in process_t.exec_arg (Phase 31) */
-static char exec_arg[64];
-
-const char *syscall_exec_arg(void) { return exec_arg; }
-
-/* The argument the next exec() from the kernel itself gets (kmain's shell,
-   the Super key's Raster): SYS_GETARG returns it. */
-void syscall_set_boot_arg(const char *s) {
-    uint32_t n = 0;
-    while (s && s[n] && n < sizeof(exec_arg) - 1) { exec_arg[n] = s[n]; n++; }
-    exec_arg[n] = '\0';
-}
-
 #define USER_STR_MAX 64
 
 /* copies a string from the user's virtual address into a kernel buf */
@@ -667,17 +653,21 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
     if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
-    /* copies the optional argument (e.g. filename for the editor) */
-    exec_arg[0] = '\0';
+    /* copies the optional argument (e.g. filename for the editor). It lives
+       on this call's own stack and goes down to the new process as a
+       parameter: a global would be overwritten by another exec() while this
+       one waits on the disk for the program file. */
+    char arg[PROCESS_ARG_MAX];
+    arg[0] = '\0';
     if (user_arg)
-        copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
+        copy_user_str(cur, user_arg, arg, sizeof arg);
 
     /* Spawned blocked: a short program could otherwise run, exit and free
        its slot (pid 0, no zombie state) before this reads p->pid or sets
        its focus group, so exec() would report a failure for a program that
        ran, and the write would land on whatever reused the slot. */
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, arg, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
     uint32_t pid = p->pid;
@@ -710,12 +700,8 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     if (copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX) < 0)
         return NOS_ERR(NOS_EFAULT);
 
-    /* SYS_EXEC_PIPE carries no argument, but exec_arg is one global that only
-       sys_exec() ever reset — without clearing it here, the new process's
-       SYS_GETARG would return whatever argument the LAST plain exec() left
-       behind (e.g. "cat" after "cat notes.txt" would then try to open
-       notes.txt instead of reading its redirected stdin). */
-    exec_arg[0] = '\0';
+    /* SYS_EXEC_PIPE carries no argument: the new process gets an empty one. */
+    const char *arg = "";
 
     int want_stdin  = (stdin_fd  != (uint32_t)-1);
     int want_stdout = (stdout_fd != (uint32_t)-1);
@@ -735,7 +721,7 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     }
 
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, arg, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;
 

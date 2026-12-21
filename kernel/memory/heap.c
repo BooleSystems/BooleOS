@@ -10,6 +10,7 @@
 #include "vmm.h"
 #include "../hal.h"
 #include "../messages.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -104,7 +105,7 @@ void heap_init(void) {
     console_puts(msg(MSG_HEAP_BYTES_NL));
 }
 
-void *kmalloc(size_t size) {
+static void *kmalloc_locked(size_t size) {
     if (size == 0) return 0;
 
     // Reject anything that could never fit before doing any arithmetic on
@@ -178,10 +179,10 @@ void *kmalloc(size_t size) {
     }
 
     // Try allocating again now that the expanded block is linked in.
-    return kmalloc(size);
+    return kmalloc_locked(size);
 }
 
-void kfree(void *ptr) {
+static void kfree_locked(void *ptr) {
     if (!ptr) return;
 
     block_header_t *hdr = (block_header_t *)(void *)((uint8_t *)ptr - HEADER_SIZE);
@@ -210,7 +211,7 @@ void kfree(void *ptr) {
     }
 }
 
-uint32_t heap_free_bytes(void) {
+static uint32_t heap_free_bytes_locked(void) {
     block_header_t *cur = heap_start_ptr;
     uint32_t free = 0;
     while (cur) {
@@ -218,6 +219,30 @@ uint32_t heap_free_bytes(void) {
         cur = cur->next;
     }
     return free;
+}
+
+/* The kernel is preemptible (a syscall runs with interrupts on and the timer
+   can switch away inside it), so the block list is only touched with
+   interrupts off: a switch in the middle of a split or a merge would let
+   another process walk a half-built list. Nestable (irq_save()). */
+void *kmalloc(size_t size) {
+    uint32_t f = irq_save();
+    void *p = kmalloc_locked(size);
+    irq_restore(f);
+    return p;
+}
+
+void kfree(void *ptr) {
+    uint32_t f = irq_save();
+    kfree_locked(ptr);
+    irq_restore(f);
+}
+
+uint32_t heap_free_bytes(void) {
+    uint32_t f = irq_save();
+    uint32_t n = heap_free_bytes_locked();
+    irq_restore(f);
+    return n;
 }
 
 void heap_dump(void) {

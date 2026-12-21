@@ -22,6 +22,20 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.34.2] - 2026-12-21 - Security fixes
+
+A maintenance release on the 0.34 line: kernel memory-safety and race fixes backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.1 should upgrade; the details of the fixes follow in a later advisory.
+
+### Fixed
+- The framebuffer drawing calls clip every rectangle and pixel row in 64-bit arithmetic, so a row or rectangle that ends left of or above the screen draws nothing, and a framebuffer mode the driver cannot draw into keeps the text console.
+- The kernel heap allocator keeps its block list consistent when the timer switches processes inside a system call.
+- A FAT volume with a damaged or hostile boot sector (sizes that overflow 32 bits, a cluster size that is not a power of two) or a damaged FAT chain (a link outside the volume, a chain that loops) is refused or ends the chain, instead of reading or writing outside the volume or the cached FAT; a file size near 4 GB no longer wraps a read length. A ramfs entry whose offset plus size wraps is treated as corrupt.
+- The argument of `exec()` is passed down to the new process instead of through one kernel global, so two programs started at about the same time can no longer get each other's argument.
+- A kernel stack is 8 KB instead of 4 KB, which a deep file-system call chain could run out of.
+
+### Changed
+- `kernel/version.h` is `0.34.2`.
+
 ## [0.34.1] - 2026-12-14 - UEFI boot
 
 ### Added
