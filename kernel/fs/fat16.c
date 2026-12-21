@@ -84,6 +84,7 @@ static uint32_t  g_fat_size_sectors = 0;
 static uint32_t  g_total_clusters   = 0;   /* highest valid cluster number + 1 */
 static uint8_t   g_num_fats         = 0;
 static uint32_t  g_fat_type         = 0;   /* 16 or 32 */
+static uint32_t  g_fat_span         = 0;   /* first bad-cluster value minus g_total_clusters: fat_get()'s one-compare range check */
 static uint32_t  g_eoc              = 0;   /* end-of-chain mark written: 0xFFFF / 0x0FFFFFFF */
 static uint32_t  g_root_clus        = 0;   /* FAT32: first cluster of the root directory */
 static uint32_t  g_fsinfo_lba       = 0;   /* FAT32: FSInfo sector, 0 if none */
@@ -103,8 +104,9 @@ static uint32_t fat_get(uint32_t c) {
     if (c >= g_total_clusters) return g_eoc;
     uint32_t v = g_fat_type == 32 ? ((uint32_t *)g_fat)[c] & 0x0FFFFFFFu
                                   : ((uint16_t *)g_fat)[c];
-    uint32_t end = g_fat_type == 32 ? 0x0FFFFFF7u : 0xFFF7u;
-    if (v >= g_total_clusters && v < end) return g_eoc;
+    /* total <= v < bad in one unsigned compare (this runs once per cluster of
+       every chain walk, which Bochs makes expensive) */
+    if (v - g_total_clusters < g_fat_span) return g_eoc;
     return v;
 }
 
@@ -327,6 +329,10 @@ int fat16_init(void) {
     g_total_clusters = data_clusters + 2;
     if (g_total_clusters > fat_bytes / entry_bytes)   /* a FAT shorter than the volume */
         g_total_clusters = fat_bytes / entry_bytes;
+    {
+        uint32_t bad = type == 32 ? 0x0FFFFFF7u : 0xFFF7u;
+        g_fat_span = bad > g_total_clusters ? bad - g_total_clusters : 0;
+    }
 
     /* cache the entire FAT in the heap */
     g_fat = kmalloc(fat_bytes);

@@ -58,7 +58,10 @@ def run(ctx):
             raise TestFailure("a volume was mounted from the blank disk")
         start = vm.cursor
         vm.type_line("run install")
-        m = vm.wait_serial(r"BooleOS is installed\.[^\n]*\n|install: [^\n]*\n", 300)
+        # 7 MB through 64 KB writes: under QEMU about a minute, on Bochs close to
+        # five (its CPU is an interpreter and its clock slows down on a busy
+        # runner), so the wait leaves room for a slower runner.
+        m = vm.wait_serial(r"BooleOS is installed\.[^\n]*\n|install: [^\n]*\n", 600)
         out = vm.serial()[start:]
         if not m.group(0).startswith("BooleOS is installed"):
             raise TestFailure("install failed: %s\n%s" % (m.group(0), out[-1500:]))
