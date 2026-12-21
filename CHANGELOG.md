@@ -36,6 +36,7 @@ A second maintenance release on the 0.34 line: more kernel race and memory-safet
 
 ### Changed
 - `kernel/version.h` is `0.34.3`.
+- Test harness: the `installer` case waits up to 600 s (was 300 s) for the install and for the installed system's selftest, which take about 5 minutes under Bochs on a CI runner.
 
 ## [0.34.2] - 2026-12-21 - Security fixes
 

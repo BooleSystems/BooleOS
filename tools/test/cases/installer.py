@@ -58,7 +58,7 @@ def run(ctx):
             raise TestFailure("a volume was mounted from the blank disk")
         start = vm.cursor
         vm.type_line("run install")
-        m = vm.wait_serial(r"BooleOS is installed\.[^\n]*\n|install: [^\n]*\n", 300)
+        m = vm.wait_serial(r"BooleOS is installed\.[^\n]*\n|install: [^\n]*\n", 600)
         out = vm.serial()[start:]
         if not m.group(0).startswith("BooleOS is installed"):
             raise TestFailure("install failed: %s\n%s" % (m.group(0), out[-1500:]))
@@ -112,7 +112,7 @@ def run(ctx):
             raise TestFailure("the installed system did not mount its FAT32 volume")
         start = vm.cursor
         vm.type_line("run selftest")
-        m = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", 300)
+        m = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", 600)
         if m.group(1) != m.group(2) or int(m.group(2)) != _selftest_total():
             fails = [l for l in vm.serial()[start:].splitlines() if "[FAIL]" in l]
             raise TestFailure("selftest on the installed system: %s/%s\n%s"
