@@ -35,6 +35,8 @@ A maintenance release on the 0.34 line: kernel memory-safety and race fixes back
 
 ### Changed
 - `kernel/version.h` is `0.34.2`.
+- CI also runs on the `release-0.34` maintenance branch, with the release gate.
+- Test harness: the UEFI menu reader accepts the three-digit cursor positions of Fedora's OVMF (the `uefi_boot` case failed on a host with it).
 
 ## [0.34.1] - 2026-12-14 - UEFI boot
 
