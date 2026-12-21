@@ -54,4 +54,8 @@ void pipe_add_write_ref(uint32_t pipe_idx);
 void pipe_release_read(uint32_t pipe_idx);
 void pipe_release_write(uint32_t pipe_idx);
 
+/* Called by process_exit(): the process is no longer waiting on any pipe. */
+struct process;
+void pipe_process_exited(struct process *dead);
+
 #endif

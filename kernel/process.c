@@ -12,10 +12,20 @@
 #include "memory/heap.h"
 #include "drivers/ata.h"
 #include "drivers/vga.h"
+#include "pipe.h"
+#include "serial.h"
 #include <stdint.h>
 
 static process_t process_table[PROCESS_MAX];
 static uint8_t process_stacks[PROCESS_MAX][PROCESS_STACK_SIZE] __attribute__((aligned(16)));
+
+/* The lowest word of a kernel stack holds a mark; a stack that grew down to it
+   has overwritten the mark (and the process_stacks[] array before it), which
+   process_exit() reports on the serial log. There is no guard page under a
+   kernel stack: it is plain kernel memory (docs/security.md). */
+#define STACK_MARK 0x57AC4B1Du
+static void stack_mark_set(int slot) { volatile uint32_t *w = (volatile uint32_t *)(void *)process_stacks[slot]; *w = STACK_MARK; }
+static int  stack_mark_ok(int slot)  { volatile uint32_t *w = (volatile uint32_t *)(void *)process_stacks[slot]; return *w == STACK_MARK; }
 static process_t *current_process = 0;
 static uint32_t next_pid = 1;
 
@@ -62,6 +72,7 @@ void process_init(void) {
         process_table[i].kbuf[0] = 0;
         process_table[i].kbuf[1] = 0;
         process_table[i].waiting_for_pid = 0;
+        process_table[i].pipe_wait = 0;
         process_table[i].cr3 = 0;
     }
 
@@ -95,6 +106,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].state = PROCESS_BLOCKED;
             process_table[i].pid = alloc_pid();
             process_table[i].waiting_for_pid = 0;
+            process_table[i].pipe_wait = 0;
             process_table[i].focus_group = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
             break;
@@ -108,6 +120,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     copy_name(p->name, name);
     p->entry      = 0;                   /* unused: entry is ring 3 */
     p->arg        = (void *)(uintptr_t)user_entry;  /* user process's EIP */
+    stack_mark_set(slot);
     p->stack      = process_stacks[slot];
     p->stack_size = PROCESS_STACK_SIZE;
     p->esp        = arch_stack_for_new((uint8_t *)p->stack + p->stack_size, bootstrap);
@@ -188,6 +201,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
     copy_name(child->name, parent->name);
     child->entry      = 0;    /* unused: the child resumes from its syscall frame, not a bootstrap */
     child->arg        = 0;
+    stack_mark_set(slot);
     child->stack       = process_stacks[slot];
     child->stack_size  = PROCESS_STACK_SIZE;
     child->wake_tick   = 0;
@@ -209,9 +223,10 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
        are in the unit, not in parent->fpu: save them straight into the child. */
     arch_fpu_save(child->fpu);
     for (uint32_t i = 0; i < PROCESS_ARG_MAX; i++) child->exec_arg[i] = parent->exec_arg[i];
-    child->reserved_by = 0;   /* a fork() child is made READY right here, never reserved */
+    child->reserved_by = parent->pid;   /* sys_fork() makes it READY once its fds are copied; if the parent dies first, the exit path reaps it */
     /* per-syscall-in-progress state, not identity — never inherited */
     child->waiting_for_pid = 0;
+    child->pipe_wait = 0;
 
     /* ── 2. share the address space copy-on-write ─────────────────
        Walks every present user PTE beyond the shared kernel mapping
@@ -261,7 +276,9 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
        (arch_stack_for_fork(), include/arch/context.h). */
     child->esp = arch_stack_for_fork((uint8_t *)child->stack + child->stack_size, saved_frame);
 
-    child->state = PROCESS_READY;
+    /* Still PROCESS_BLOCKED: the caller makes it READY (process_make_ready()) when the rest of the
+       child is built. It used to be READY here, so the timer could run the child before sys_fork()
+       copied the fds, with a table row left by the slot's last owner. */
     return child;
 }
 
@@ -287,7 +304,21 @@ int process_is_system_shell(const process_t *process) {
     return process && g_system_shell_pid && process->pid == g_system_shell_pid;
 }
 
-void process_exit(process_t *process) {
+void process_exit(process_t *process) { process_exit_pid(process, 0); }
+
+/* expect_pid != 0: only if the slot still holds that pid. A kill() looks the
+   slot up, then closes the victim's files (which can sleep on the disk); in
+   that time the victim may have exited and its slot gone to a new process,
+   which this must not end. The check is made with interrupts off, together
+   with the state change that follows. */
+void process_exit_pid(process_t *process, uint32_t expect_pid) {
+    if (expect_pid) {
+        uint32_t f = irq_save();
+        int same = process && process->pid == expect_pid &&
+                   process->state != PROCESS_UNUSED && process->state != PROCESS_ZOMBIE;
+        irq_restore(f);
+        if (!same) return;
+    }
     /* A program that took the screen (SYS_FB_TAKE) gives it back when it
        exits, however it exits, so the console is drawn again. */
     if (process && vga_fb_owner() == (int)process->pid)
@@ -329,8 +360,8 @@ void process_exit(process_t *process) {
        of the same process must not both free its directory (the second
        sees PROCESS_UNUSED and returns). */
     uint32_t flags = irq_save();
-    if (!process || process->state == PROCESS_UNUSED) {
-        irq_restore(flags);
+    if (!process || process->state == PROCESS_UNUSED || process->state == PROCESS_ZOMBIE) {
+        irq_restore(flags);   /* gone, or another exit of it is already finishing */
         return;
     }
     uint32_t cr3 = process->cr3;
@@ -339,12 +370,21 @@ void process_exit(process_t *process) {
         vmm_destroy_directory(cr3);
 
     uint32_t exited_pid = process->pid;
+    if (process->stack && !stack_mark_ok((int)(process - process_table)))
+    {
+        const char *t = "[PROC] kernel stack overflow: the mark under a process is gone\n";
+        while (*t) serial_putchar(*t++);
+    }
     void *kbuf0 = process->kbuf[0], *kbuf1 = process->kbuf[1];
     process->kbuf[0] = 0;
     process->kbuf[1] = 0;
 
-    process->state = PROCESS_UNUSED;
-    process->pid   = 0;
+    /* PROCESS_ZOMBIE only means "leaving": the slot is not free and not
+       schedulable until the owners below are dropped. Marking it UNUSED first
+       let a spawn or fork reuse the slot (and so the same process_t pointer)
+       before ata_process_exited()/fat16_process_exited() compared it, and
+       they would then clear a NEW process's gate, waiter or file-system lock. */
+    process->state = PROCESS_ZOMBIE;
     irq_restore(flags);
 
     /* The ATA driver keeps process pointers (IRQ waiter, gate waiters, gate
@@ -352,11 +392,19 @@ void process_exit(process_t *process) {
     ata_process_exited(process);
     /* Same for the file system lock, if it was killed inside a FAT16 call. */
     fat16_process_exited(process);
+    /* And the pipes: a waiter slot that names a dead process. */
+    pipe_process_exited(process);
+    syscall_process_exited(process);
 
     /* Heap buffers a syscall of the dead process still held (killed while
        blocked in disk I/O): nothing else will ever free them. */
     if (kbuf0) kfree(kbuf0);
     if (kbuf1) kfree(kbuf1);
+
+    flags = irq_save();
+    process->pid   = 0;
+    process->state = PROCESS_UNUSED;
+    irq_restore(flags);
 
     /* Wakes every process specifically waiting (via sys_wait(), Phase
        16) for THIS pid — not a generic "some child exited" signal, so

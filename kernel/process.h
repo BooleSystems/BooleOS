@@ -64,6 +64,8 @@ typedef struct process {
                                before blocking, cleared by process_exit()
                                (or by the waiter itself right after waking)
                                — see docs/scheduler.md → "waitpid()". */
+    uint32_t pipe_wait;     /* 0, or 1 + pipe*2 + direction (0 read, 1 write) while blocked on a pipe;
+                               pipe.c wakes every process with the key, process_exit() clears it */
     char exec_arg[PROCESS_ARG_MAX];  /* the argument this program was started
                                with, for SYS_GETARG. Before 0.31 it was one
                                global that the next exec() overwrote, so a
@@ -123,6 +125,10 @@ process_t *process_at(uint32_t index);
 process_t *process_current(void);
 void process_set_current(process_t *process);
 void process_exit(process_t *process);
+
+/* Like process_exit(), but does nothing unless the slot still holds expect_pid
+   (a kill that looked the pid up earlier, see sys_kill()). */
+void process_exit_pid(process_t *process, uint32_t expect_pid);
 
 /* The shell the kernel starts at boot (kernel/main.c). Nothing restarts it,
    so a CPU fault in it is treated like a kernel fault (crash dump, reset,

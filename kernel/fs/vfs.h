@@ -18,6 +18,9 @@ typedef struct {
     uint32_t      first;      /* ramfs: byte offset; fat16: first cluster */
     uint32_t      size;
     uint32_t      pos;
+    uint32_t      gen;        /* FAT16: fat16_generation() when first/size were last read; if the FAT
+                                  changed since (another fd wrote or truncated the file), they are
+                                  read again before use, or this fd would follow a freed chain */
     uint32_t      parent_cluster; /* FAT16 only: cluster of the directory
                                       containing this file's dirent (0 =
                                       root), captured at open/create time
@@ -48,6 +51,10 @@ int  vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd);
 
 /* Reads up to len bytes starting at fd->pos. Returns bytes read or -1. */
 int  vfs_read (vfs_fd_t *fd, char *buf, uint32_t len);
+
+/* Brings a FAT16 fd's first cluster and size up to date if another fd changed the file (0, or -1
+   if the file is gone). A no-op for other backends. */
+int  vfs_refresh(vfs_fd_t *fd);
 
 /* Closes the fd (marks it as unused). */
 void vfs_close(vfs_fd_t *fd);

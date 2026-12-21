@@ -200,6 +200,8 @@ ISR_NOERRCODE 31   ;      Reserved
 ; being dispatched right now — see the comment on it in syscall.c.
 ; -------------------------------------------------------
 isr128:
+    cli                     ; the trap gate keeps IF: no tick may run another syscall's entry
+                            ; between this store and syscall_handler() reading it
     pusha                   ; saves eax,ecx,edx,ebx,esp,ebp,esi,edi
     mov [g_syscall_frame], esp
     ; after pusha: [esp+28]=eax  [esp+16]=ebx  [esp+24]=ecx  [esp+20]=edx

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 /* booleos/kernel/pipe.c — in-kernel pipe buffers (Phase 16). See
    docs/pipes.md for the full design writeup this file implements:
-   fixed static pool, single-waiter-per-direction, symmetric
+   fixed static pool, every waiter of a direction woken, symmetric
    EOF/broken-pipe wakeups. The blocking pattern mirrors
    kernel/drivers/ata.c's ata_wait_irq()/g_irq_waiter exactly: the
    "check the condition, and if not satisfied, register as the
@@ -19,9 +19,29 @@ typedef struct {
     uint32_t   head, tail, count;
     uint8_t    used;
     uint32_t   read_refs, write_refs;
-    process_t *read_waiter;
-    process_t *write_waiter;
 } pipe_t;
+
+/* Who is blocked on a pipe is kept in the process itself (pipe_wait), not in
+   one slot per direction: with two readers (or writers) sharing a pipe the
+   second used to overwrite the first, which then slept forever, and a
+   waiter that died stayed named in the slot (docs/pipes.md). */
+#define WAIT_KEY(idx, dir) (1u + (idx) * 2u + (dir))
+
+static void wake_waiters(uint32_t key) {
+    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
+        process_t *w = process_at(i);
+        if (w && w->pipe_wait == key) {
+            w->pipe_wait = 0;
+            if (w->state == PROCESS_BLOCKED) w->state = PROCESS_READY;
+        }
+    }
+}
+
+void pipe_process_exited(process_t *dead) {
+    uint32_t f = irq_save();
+    if (dead) dead->pipe_wait = 0;
+    irq_restore(f);
+}
 
 static pipe_t pipe_table[PIPE_MAX];
 
@@ -34,8 +54,6 @@ int pipe_create(uint32_t *out_pipe_idx) {
         p->used = 1;
         p->read_refs = 1;
         p->write_refs = 1;
-        p->read_waiter = 0;
-        p->write_waiter = 0;
 
         if (out_pipe_idx) *out_pipe_idx = i;
         return 0;
@@ -57,12 +75,8 @@ int pipe_read(uint32_t pipe_idx, char *buf, uint32_t len) {
                 p->tail = (p->tail + 1) % PIPE_BUF_SIZE;
                 p->count--;
             }
-            /* freed space: wake a writer blocked on a full buffer */
-            process_t *w = p->write_waiter;
-            if (w) {
-                p->write_waiter = 0;
-                if (w->state == PROCESS_BLOCKED) w->state = PROCESS_READY;
-            }
+            /* freed space: wake the writers blocked on a full buffer */
+            wake_waiters(WAIT_KEY(pipe_idx, 1));
             cpu_irq_enable();
             return (int)read;
         }
@@ -75,7 +89,7 @@ int pipe_read(uint32_t pipe_idx, char *buf, uint32_t len) {
         process_t *self = process_current();
         if (!self) { cpu_irq_enable(); return 0; }
 
-        p->read_waiter = self;
+        self->pipe_wait = WAIT_KEY(pipe_idx, 0);
         self->state = PROCESS_BLOCKED;
         cpu_irq_enable();
 
@@ -107,12 +121,8 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
             }
             written += to_write;
 
-            /* added data: wake a reader blocked on an empty buffer */
-            process_t *r = p->read_waiter;
-            if (r) {
-                p->read_waiter = 0;
-                if (r->state == PROCESS_BLOCKED) r->state = PROCESS_READY;
-            }
+            /* added data: wake the readers blocked on an empty buffer */
+            wake_waiters(WAIT_KEY(pipe_idx, 0));
 
             if (written == len) { cpu_irq_enable(); return 0; }
             cpu_irq_enable();
@@ -122,7 +132,7 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
         process_t *self = process_current();
         if (!self) { cpu_irq_enable(); return -1; }
 
-        p->write_waiter = self;
+        self->pipe_wait = WAIT_KEY(pipe_idx, 1);
         self->state = PROCESS_BLOCKED;
         cpu_irq_enable();
 
@@ -153,11 +163,7 @@ void pipe_release_read(uint32_t pipe_idx) {
 
     if (p->read_refs == 0) {
         /* last reader gone: wake a blocked writer into broken-pipe */
-        process_t *w = p->write_waiter;
-        if (w) {
-            p->write_waiter = 0;
-            if (w->state == PROCESS_BLOCKED) w->state = PROCESS_READY;
-        }
+        wake_waiters(WAIT_KEY(pipe_idx, 1));
     }
     if (p->read_refs == 0 && p->write_refs == 0) p->used = 0;
     cpu_irq_enable();
@@ -172,11 +178,7 @@ void pipe_release_write(uint32_t pipe_idx) {
 
     if (p->write_refs == 0) {
         /* last writer gone: wake a blocked reader into EOF */
-        process_t *r = p->read_waiter;
-        if (r) {
-            p->read_waiter = 0;
-            if (r->state == PROCESS_BLOCKED) r->state = PROCESS_READY;
-        }
+        wake_waiters(WAIT_KEY(pipe_idx, 0));
     }
     if (p->read_refs == 0 && p->write_refs == 0) p->used = 0;
     cpu_irq_enable();

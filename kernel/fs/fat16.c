@@ -114,8 +114,15 @@ static void fat_mark_dirty(uint32_t c) {
         g_fat_dirty[sector / 8] |= (uint8_t)(1u << (sector % 8));
 }
 
+/* Changes whenever the FAT does (and on every mount): an open file's cached first cluster and
+   size are only trusted while this is the value they were read at (vfs.c). */
+static uint32_t g_fat_gen = 1;
+
+uint32_t fat16_generation(void) { return g_fat_gen; }
+
 static void fat_set(uint32_t c, uint32_t v) {
     if (c >= g_total_clusters) return;   /* never write outside the cached FAT */
+    g_fat_gen++;
     if (g_fat_type == 32) {
         uint32_t *e = &((uint32_t *)g_fat)[c];
         *e = (*e & 0xF0000000u) | (v & 0x0FFFFFFFu);
@@ -231,6 +238,7 @@ static void fat_release_cache(void) {
 int fat16_init(void) {
     g_ready = 0;
     g_init_error = -1;
+    g_fat_gen++;
     fat_release_cache();
 
     /* The volume may start inside an MBR partition (volume.h). */

@@ -22,6 +22,21 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.34.3] - 2026-12-22 - Security fixes
+
+A second maintenance release on the 0.34 line: more kernel race and memory-safety fixes backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. The details of the fixes follow in a later advisory.
+
+### Fixed
+- `fork()` makes the child runnable only after its files are copied, so the timer can no longer run a child with the file table of the slot's previous owner.
+- A program killed inside a disk call no longer leaves the disk marked busy, and `kill` ends a process only if its slot still holds the pid it looked up (closing the victim's files can sleep, and the slot may be reused meanwhile).
+- A process's slot is released only after the disk, file-system and pipe drivers have dropped their pointers to it, so a new process cannot inherit a dead one's lock or wait entry.
+- A pipe with several readers or writers wakes all of them; a process that died while waiting on a pipe is no longer left named in it.
+- Unmapping a user page clears its page-table entry before the frame goes back to the pool, with interrupts off; a file descriptor re-reads the file's first cluster and size when another descriptor rewrote or truncated the file, instead of following a freed cluster chain.
+- The system call entry runs with interrupts off until the call has read its saved registers, so another process's call cannot replace them in between.
+
+### Changed
+- `kernel/version.h` is `0.34.3`.
+
 ## [0.34.2] - 2026-12-21 - Security fixes
 
 A maintenance release on the 0.34 line: kernel memory-safety and race fixes backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.1 should upgrade; the details of the fixes follow in a later advisory.

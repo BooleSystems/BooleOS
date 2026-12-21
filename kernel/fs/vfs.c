@@ -7,6 +7,24 @@
 #include "../pipe.h"
 #include <stdint.h>
 
+/* Another fd of the same file may have grown, rewritten or truncated it since
+   this one last looked (vfs_write_all() frees the old chain): then first and
+   size are stale, and reading by them would follow freed clusters. They are
+   read from the directory entry again whenever the FAT changed. */
+int vfs_refresh(vfs_fd_t *fd) {
+    if (fd->backend != VFS_FAT16) return 0;
+    uint32_t g = fat16_generation();
+    if (fd->gen == g) return 0;
+    uint32_t cluster = 0, size = 0;
+    int r = fat16_find(fd->parent_cluster, fd->name, &cluster, &size, 0);
+    if (r != 1) return -1;   /* the file is gone (or the disk failed) */
+    fd->first = cluster;
+    fd->size  = size;
+    if (fd->pos > size) fd->pos = size;
+    fd->gen = fat16_generation();
+    return 0;
+}
+
 static void vfs_store_name(vfs_fd_t *fd, const char *name) {
     uint32_t i = 0;
     while (i < sizeof(fd->name) - 1 && name[i]) { fd->name[i] = name[i]; i++; }
@@ -50,6 +68,7 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
             fd->first   = cluster;
             fd->size    = size;
             fd->pos     = 0;
+            fd->gen     = fat16_generation();
             fd->parent_cluster = parent;
             vfs_store_final_component(fd, name);
             return 0;
@@ -80,6 +99,7 @@ int vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     fd->first   = cluster;
     fd->size    = size;
     fd->pos     = 0;
+    fd->gen     = fat16_generation();
     fd->parent_cluster = parent;
     vfs_store_final_component(fd, name);
     return 0;
@@ -100,6 +120,7 @@ int vfs_read(vfs_fd_t *fd, char *buf, uint32_t len) {
     }
 
     if (fd->backend == VFS_FAT16) {
+        if (vfs_refresh(fd) < 0) return -1;
         int r = fat16_read_at(fd->first, fd->pos, buf, len, fd->size);
         if (r > 0) fd->pos += (uint32_t)r;
         return r;
@@ -119,6 +140,7 @@ int vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len) {
 
     if (fd->backend != VFS_FAT16) return -1;  /* ramfs is read-only */
     if (len == 0) return 0;
+    if (vfs_refresh(fd) < 0) return -1;
 
     /* stream write: goes to fd->pos and advances it, so consecutive
        calls accumulate instead of each replacing the whole file */
@@ -129,6 +151,7 @@ int vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len) {
     fd->first = first;
     fd->size  = size;
     fd->pos  += (uint32_t)r;
+    fd->gen   = fat16_generation();
     return ((uint32_t)r == len) ? 0 : -1;   /* short write = disk full */
 }
 
@@ -144,6 +167,7 @@ int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
         fd->first = cluster;
         fd->size  = size;
         if (fd->pos > size) fd->pos = size;
+        fd->gen   = fat16_generation();
     }
     return r;
 }

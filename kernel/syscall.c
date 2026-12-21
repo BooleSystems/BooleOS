@@ -166,22 +166,22 @@ static int copy_to_user(process_t *cur, uaddr_t udst, const void *ksrc, uint32_t
    what process_fork() fabricates for a new child's first scheduling.
 
    IMPORTANT: this global is only valid synchronously, for the
-   syscall currently being dispatched. If sys_fork() below used it
-   directly during the (potentially preempted, possibly slow) page
-   copy in process_fork(), a different process's syscall entry could
-   overwrite it in the meantime, corrupting the child being built.
-   sys_fork() copies it into a LOCAL buffer as its very first action,
-   before anything else, and nothing beyond that point — in this file
-   or elsewhere — should read g_syscall_frame again for this call. */
+   syscall currently being dispatched. isr128 enters with interrupts
+   off (cli) and syscall_handler() reads it before turning them on, so
+   no other process's syscall entry can overwrite it in between (the
+   trap gate keeps IF, so before 1.0.0-rc.2 a tick could). The value
+   goes down as a parameter; sys_fork() copies the frame into a LOCAL
+   buffer as its very first action, because process_fork() is slow and
+   preemptible, and nothing else should read g_syscall_frame. */
 uintptr_t g_syscall_frame = 0;   /* written by isr128 (isr.asm) */
 
 #define SYSCALL_FRAME_WORDS ARCH_SYSCALL_FRAME_WORDS   /* include/arch/context.h */
 #define SYSCALL_FRAME_EAX   ARCH_SYSCALL_FRAME_RETVAL  /* the saved return-value register */
 
-static uint32_t sys_fork(void) {
+static uint32_t sys_fork(uintptr_t frame_ptr) {
     /* snapshot FIRST — see the comment on g_syscall_frame above */
     uint32_t frame[SYSCALL_FRAME_WORDS];
-    const uint32_t *src = (const uint32_t *)g_syscall_frame;
+    const uint32_t *src = (const uint32_t *)frame_ptr;
     for (int i = 0; i < SYSCALL_FRAME_WORDS; i++) frame[i] = src[i];
     frame[SYSCALL_FRAME_EAX] = 0;   /* the child sees fork() return 0 */
 
@@ -210,7 +210,10 @@ static uint32_t sys_fork(void) {
         }
     }
 
-    return child->pid;
+    uint32_t child_pid = child->pid;   /* read before it can run and exit */
+    child->reserved_by = 0;
+    process_make_ready(child);
+    return child_pid;
 }
 
 /* Writes are staged through a small kernel buffer and copied in with
@@ -286,6 +289,19 @@ static void close_all_fds(int slot) {
     for (uint32_t j = 0; j < FD_PER_PROC; j++)
         if (fd_table[slot][j].used)
             vfs_close(&fd_table[slot][j]);
+}
+
+/* Closes the files of the process in slot, as long as that slot still holds
+   pid: vfs_close() can sleep on the disk, and the process may exit by itself
+   meanwhile (its own exit closes its files) and the slot be reused. */
+static void close_all_fds_of(int slot, uint32_t pid) {
+    if (slot < 0) return;
+    for (uint32_t j = 0; j < FD_PER_PROC; j++) {
+        process_t *p = process_at((uint32_t)slot);
+        if (!p || p->pid != pid || p->state == PROCESS_UNUSED || p->state == PROCESS_ZOMBIE) return;
+        if (fd_table[slot][j].used)
+            vfs_close(&fd_table[slot][j]);
+    }
 }
 
 /* A child reserved by SYS_EXEC_PIPE (spawned PROCESS_BLOCKED, made ready only
@@ -1012,9 +1028,12 @@ static uint32_t sys_kill(uint32_t pid) {
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
         process_t *p = process_at(i);
         if (p && p->pid == pid && p->state != PROCESS_UNUSED) {
-            close_all_fds((int)i);   /* else its files stay "open" and pipe ends never close */
-            reap_reserved_children(p->pid);
-            process_exit(p);
+            /* The victim is looked up once and ended only if the slot still holds
+               that pid: closing its files can sleep on the disk, and it may exit by
+               itself (and the slot go to a new process) in that time. */
+            close_all_fds_of((int)i, pid);   /* else its files stay "open" and pipe ends never close */
+            reap_reserved_children(pid);
+            process_exit_pid(p, pid);        /* a no-op if it exited, or the slot was reused, meanwhile */
             /* Killing itself: process_exit() just freed the address space
                this syscall would return into (and loaded the kernel
                directory), so there is no user code left to return to.
@@ -1227,6 +1246,7 @@ static uint32_t sys_seek(uint32_t fd, uint32_t uoff, uint32_t whence) {
     vfs_fd_t *f = &fd_table[slot][idx];
     if (!f->used) return NOS_ERR(NOS_EBADF);
     if (f->backend != VFS_RAMFS && f->backend != VFS_FAT16) return NOS_ERR(NOS_ESPIPE);
+    if (vfs_refresh(f) < 0) return NOS_ERR(NOS_EIO);
 
     int64_t base;
     if (whence == NOS_SEEK_SET)      base = 0;
@@ -1249,16 +1269,26 @@ static uint32_t sys_seek(uint32_t fd, uint32_t uoff, uint32_t whence) {
    calls take turns through g_disk_busy, so two processes never drive the
    controller at the same time. */
 static volatile int g_disk_busy = 0;
+static process_t   *g_disk_owner = 0;   /* who holds it, so a process killed inside the call lets go */
 
 static int disk_claim(void) {
     uint32_t f = irq_save();
     int ok = !g_disk_busy;
-    if (ok) g_disk_busy = 1;
+    if (ok) { g_disk_busy = 1; g_disk_owner = process_current(); }
     irq_restore(f);
     return ok;
 }
 
-static void disk_release(void) { g_disk_busy = 0; }
+static void disk_release(void) { g_disk_busy = 0; g_disk_owner = 0; }
+
+/* Called by process_exit() before the slot is free again: a program killed
+   (Ctrl+C in the installer) in the middle of a disk call used to keep
+   g_disk_busy set until reboot. */
+void syscall_process_exited(process_t *dead) {
+    uint32_t f = irq_save();
+    if (g_disk_busy && g_disk_owner == dead) { g_disk_busy = 0; g_disk_owner = 0; }
+    irq_restore(f);
+}
 
 static uint32_t sys_disk_info(uint32_t uinfo) {
     process_t *cur = process_current();
@@ -1421,6 +1451,10 @@ static uint32_t sys_sleep(uint32_t ms) {
 }
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+    /* isr128 entered with interrupts off (cli) so g_syscall_frame is still this
+       call's: take it now, then let the timer in again, as the trap gate meant. */
+    uintptr_t frame_ptr = g_syscall_frame;
+    cpu_irq_enable();
     switch (num) {
         case SYS_WRITE:   return sys_write(arg1, (const char *)(uintptr_t)arg2, arg3);
         case SYS_EXIT:    return sys_exit(arg1);
@@ -1454,7 +1488,7 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_WRITE_FILE:   return sys_write_file(arg1, arg2, arg3);
         case SYS_CREATE:       return sys_create((const char *)(uintptr_t)arg1);
         case SYS_PCI_LIST:     pci_print_list(); return (uint32_t)pci_device_count();
-        case SYS_FORK:         return sys_fork();
+        case SYS_FORK:         return sys_fork(frame_ptr);
         case SYS_CHDIR:        return sys_chdir((const char *)(uintptr_t)arg1);
         case SYS_MKDIR:        return sys_mkdir((const char *)(uintptr_t)arg1);
         case SYS_PIPE:         return sys_pipe(arg1);
