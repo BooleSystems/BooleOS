@@ -153,3 +153,42 @@ follows Phase 29: a new number, and the old call kept and marked `obsolete`;
 the `compat` programs stored for 1.0 (`tools/compat/1.0/`) become the suite
 every 1.x kernel must pass, and the ones from before 1.0 are checked to be
 refused.
+
+## Review of 1.0.0-rc.1 (decided for rc.2, 2026-12-20)
+
+A second review of the candidate found the items below. The ABI stays at 1.0
+(the candidate may change in place until `v1.0.0`); the stored `compat`
+programs are rebuilt where a call changed. Each item says what was decided.
+
+| # | finding | decision |
+|---|---------|----------|
+| R-A1 | Boot image files: `unlink` and `rename` said `ENOENT`, `create` of one returned an fd and `write` on it `EBADF`. No code said "read only". | fixed: new code `EROFS` (30). A write to a boot image fd, and an `unlink` or `rename` of a name that exists only in the boot image, return it. `create` of an existing name still opens it, as for a disk file. |
+| R-A2 | The structure size rule differed: the docs promised "smaller accepted, larger if the extra bytes are zero", `stat`, `dir_read` and `sysinfo` refused smaller and did not look at the extra bytes, and `disk_info`, `disk_io`, `disk_format` and `icmp_echo` wanted the size to be exactly the kernel's. | fixed: one rule for all of them, written in [compatibility.md](compatibility.md) R5 (`user_struct_extra()`): smaller is `EINVAL` (1.0 has no smaller size), larger needs zero extra bytes. |
+| R-A3 | `fb_info_t`, `fb_rect_t` and `input_event_t` have no size field or room to grow (no pitch, pixel format or timestamp). | kept, as A9: `fb_rect_t` has its reserved field; a screen or an event with more to say gets a new call or a new event type and code, and a program ignores a type it does not know. The pixel format is always 32-bit `0x00RRGGBB` and the program asks the size, which is all a program needs to draw. |
+| R-A4 | `boot_image` with `len` 0 returned `EFAULT` for a bad pointer; `read` and `write` return 0. | fixed: 0, whatever the pointer. |
+| R-A5 | Remove `SYS_PAGEREF`, `SYS_MEMINFO` and `nos_meminfo` before the freeze; `gotoxy` and `setcolor` are tied to VGA; `ps`, `readdir`, `pci_list` and `usb_list` print in the kernel. | `SYS_MEMINFO` (7) and `nos_meminfo` removed: already obsolete, `SYS_SYSINFO` covers it, the number is never reused. `SYS_PAGEREF` (34) kept as a `testing` call outside the promise (C4): the copy-on-write selftests are the only check of the page reference counts, and they run on the shipped kernel. A program must not use it; a later 1.x may drop it, since a `testing` call promises nothing. The VGA-tied and printing calls stay as the text console's interface (A5 of the first review). |
+| R-A6 | `clock` has 10 ms resolution in nanoseconds; libnos takes a pid as `int` in some calls and `uint32_t` in others, lengths as `unsigned` and not `size_t`; `nos_seek` takes the offset by pointer. | kept and written down. The clock advances in 10 ms steps and says so in [syscalls.md](syscalls.md); a finer clock is a new `which` value. A pid is a small positive number, so `int` and `uint32_t` are the same bits in the register. `unsigned` is 32 bits as `size_t` is on this port, a 64-bit port widens it in libnos (the note for a port above). The offset travels by pointer because a 64-bit value does not fit one 32-bit register (R8). |
+| R-A7 | ELF note and loader: keys of 32 and up escaped the duplicate check; `NOS_APP_INFO` was a `static` (two units made two NAME keys, a damaged note), had literal sizes, and a 32-character name lost its 0 without the warning the comment promised; the note check did not look at class, type or machine; `e_entry` was not checked against a segment; `p_flags` were ignored. | fixed: later keys are checked for repeats (the first 16 are remembered); `NOS_APP_INFO` is a global (a second one is a link error) and a name over 31 or a version over 15 characters is a build error; the note check refuses a file `elf_load()` would refuse; `e_entry` must lie in the file data of a loaded segment. `p_flags` stay ignored, kept: 32-bit paging without PAE has no no-execute bit, and every user page is writable. `docs/security.md` says so. |
+
+### Smaller items
+
+| item | decision |
+|------|----------|
+| `stat("/")` failed without a disk while `dir_read("/")` worked | fixed: the root is a directory with or without a disk |
+| `input_event` with the flush bit cleared the queue of the process that has the focus, from one that has not | fixed: only a process that may read flushes |
+| `chdir` and `rmdir` of the same directory could cross | fixed: `fat16_chdir()` finds and stores the directory under the file system lock |
+| `wait` for the caller's own pid never returned | fixed: `-EINVAL` |
+| the unknown-call log on the serial port had no limit | fixed: the first 32 are logged |
+| the 32-bit tick wraps in about 497 days | kept: `clock` reads the 64-bit tick; the other users subtract unsigned values, which is correct across a wrap |
+| ATA polls of 0x10000000 reads (minutes on a dead drive) | fixed: 0x1000000 reads, some 16 seconds |
+| `vmm_map_mmio64` writes the kernel's page directory only | kept: only drivers call it, during boot, before the first process exists (comment in `arch/x86/vmm.c`) |
+| `linker.ld` assumes `_low_reserved` is at most 4 MB | already covered: the link fails if it passes 2 MB (`ASSERT`) |
+| an incremental `make` may not rebuild `ramfs.img` and the ISO | kept, in `docs/TODO.md`: `make test`, `make test-stable` and CI build from scratch |
+
+### Security fixes of rc.2
+
+The memory-safety and race fixes of this release (screen blit clipping, heap
+and FAT bounds, the exec argument, fork, exit, kill, pipe and installer
+ordering, the kernel and user stacks) are described in
+[security.md](security.md) after the release, as `SECURITY.md` asks: the
+details follow a few days after the code, the tag and the ISO.

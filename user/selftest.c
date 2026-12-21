@@ -2717,6 +2717,68 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
+    /* rc.2 hardening: what the review of 1.0.0-rc.1 found, as far as a
+       program can see it. A blit left of the screen by more than its width
+       must clip to nothing (it once read kernel memory), a structure bigger
+       than the kernel's is taken only with zero bytes past its end (one size
+       rule for every call), the boot image is read-only (EROFS), and a
+       process cannot wait for itself. */
+    {
+        const char *tname = "rc.2 hardening: offscreen blit, one size rule, EROFS, wait(self), boot_image(0)";
+        const char *why = 0;
+        fb_info_t fi;
+        if (nos_fb_info(&fi) == 0 && fi.owner_pid == 0 && nos_fb_take(1) == 0) {
+            static const uint32_t px[4] = { 1, 2, 3, 4 };
+            fb_rect_t r = { -100, 0, 4, 1, 0, 0 };     /* wholly left of the screen */
+            if (nos_fb_blit(&r, px) > 0) why = "a blit left of the screen reported pixels drawn";
+            r.x = -2; r.w = 4;                          /* half in: fine */
+            if (!why && nos_fb_blit(&r, px) != 0) why = "a half-offscreen blit failed";
+            r.x = 0x7FFFFFF0; r.w = 4;                  /* far right */
+            if (!why && nos_fb_blit(&r, px) > 0) why = "a blit right of the screen reported pixels drawn";
+            nos_fb_take(0);
+        }
+        if (!why) {
+            union { nos_sysinfo_t si; uint8_t raw[64]; } u;
+            memset(&u, 0, sizeof u);
+            u.si.size = sizeof(nos_sysinfo_t) + 8;
+            if (nos_sysinfo(&u.si) != 0) why = "sysinfo with a bigger size and zero extra bytes failed";
+            memset(&u, 0, sizeof u);
+            u.si.size = sizeof(nos_sysinfo_t) + 8;
+            u.raw[sizeof(nos_sysinfo_t) + 3] = 1;
+            if (!why && nos_sysinfo(&u.si) != -NOS_EINVAL) why = "sysinfo with a nonzero byte past the known size was accepted";
+        }
+        if (!why && nos_wait((int)nos_getpid()) != -NOS_EINVAL) why = "wait() for the caller's own pid did not return -EINVAL";
+        if (!why) {
+            char b;
+            if (nos_boot_image(0, &b, 0) != 0) why = "boot_image with length 0 did not return 0";
+        }
+        if (!why) {
+            nos_stat_t sb;
+            sb.size = sizeof sb;
+            if (nos_stat("/", &sb) != 0 || sb.type != NOS_FILE_DIR) why = "stat(\"/\") is not a directory";
+        }
+        if (!why) {
+            static nos_dirent_t de;
+            uint32_t i = 0;
+            int r, boot = 0;
+            de.size = sizeof de;
+            while ((r = nos_dir_read("/", i, &de)) == 1 && !boot) {
+                if (de.flags & NOS_FILE_BOOT) boot = 1; else i++;
+                de.size = sizeof de;
+            }
+            if (boot) {
+                int fd = nos_open(de.name);
+                if (fd < 0) why = "could not open a boot image file";
+                else {
+                    if (nos_write(fd, "x", 1) != -NOS_EROFS) why = "a write to a boot image file did not return -EROFS";
+                    nos_close(fd);
+                }
+            }
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));

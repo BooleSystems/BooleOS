@@ -343,6 +343,9 @@ int main(int argc, char **argv) {
             EXPECT(got == (want), "key/value note, %s: got %d, want %d", desc, got, want); } while (0)
         KV_CASE("unknown key skipped", B->version_key = 0x7777, ELF_ABI_OK);
         KV_CASE("unknown key above 31 skipped", B->version_key = 0x0040, ELF_ABI_OK);
+        KV_CASE("a key above 31 given twice (rc.2)", B->version_key = 0x0040; B->name_key = 0x0040, ELF_ABI_BAD);
+        KV_CASE("a file that is not i386 ET_EXEC (rc.2)", ((elf32_ehdr_t *)g)->e_machine = 62, ELF_ABI_BAD);
+        KV_CASE("a 64-bit class byte (rc.2)", ((elf32_ehdr_t *)g)->e_ident[4] = 2, ELF_ABI_BAD);
         KV_CASE("ABI given twice", B->name_key = NOS_NOTE_ABI; B->name_len = 4, ELF_ABI_BAD);
         KV_CASE("key repeated across notes", A->key = NOS_NOTE_REQUIRES, ELF_ABI_BAD);
         KV_CASE("no ABI entry", A->key = 0x7000, ELF_ABI_BAD);

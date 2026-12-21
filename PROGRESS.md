@@ -13,10 +13,11 @@ Do not duplicate README/docs content here. `README.md` is the public front page
 
 ## Current status
 
-Current version: **1.0.0-rc.1** (`kernel/version.h`), a pre-release on
+Current version: **1.0.0-rc.2** (`kernel/version.h`), a pre-release on
 GitHub. Last closed phase: **Phase 35** (ABI review, the 1.0 candidate, DOOM
-ready to run in the boot image, the site demo). Next: the owner tests rc.1 on a
-real PC; fixes go out as `rc.2` and so on. `v1.0.0` is tagged only by the
+ready to run in the boot image, the site demo). rc.2 is the review round on rc.1
+(kernel hardening, two ABI changes: `SYS_MEMINFO` removed, `EROFS`). Next: the owner tests rc.2 on a
+real PC; fixes go out as `rc.3` and so on. `v1.0.0` is tagged only by the
 owner's word. `nightly` is `1.0.0-nightly`. The kernel image claims 1-4 MB (linker.ld), and a ramfs module
 GRUB leaves below 8 MB is moved above it (docs/memory.md).
 
@@ -51,7 +52,7 @@ restricted shell (`safemode`) and the GRUB previous-release entry
   30 fault isolation, FAT lock; 31 polish, floating point, `SYS_SEEK`,
   PS/2 mouse; 32 FAT32, MBR partitions, the installer; 33 the suite on Bochs;
   34 DOOM, the C library, memory and sleep calls; 35 ABI 1.0 candidate
-  (`1.0.0-rc.1`). Phases up to 34 closed as `0.N.0`; the patches are in
+  (`1.0.0-rc.1`, `1.0.0-rc.2`). Phases up to 34 closed as `0.N.0`; the patches are in
   CHANGELOG.md.
 
 ### Next: v1.0.0, after the owner tests the release candidate

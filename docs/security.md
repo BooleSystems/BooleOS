@@ -78,3 +78,7 @@ arch/x86/
 include/arch/
   cpu.h               irq_save()/irq_restore()
 ```
+
+## The ELF loader and the program note (rc.2)
+
+`elf_load()` also requires the entry point to lie in the file data of one of the loaded segments, and the note check (`elf_abi_check_req()`) refuses a file that is not a 32-bit little-endian i386 executable, a key of 32 or more given twice in the notes, and a damaged note. The segment flags (`p_flags`) are not used: 32-bit paging without PAE has no no-execute bit and every user page is writable, so the flags would promise something the CPU mode cannot give.
