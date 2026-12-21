@@ -55,6 +55,10 @@ uint32_t fat16_bytes_per_cluster(void);
 
 /* 1 if the driver initialized successfully. */
 int fat16_available(void);
+
+/* Changes whenever the FAT does (and on every mount). An open file's cached first cluster and
+   size are only trusted while this is the value they were read at (vfs.c). */
+uint32_t fat16_generation(void);
 /* 16 or 32 once mounted (Phase 32), 0 if no volume is mounted. */
 int fat16_type(void);
 /* The msg() id of why the last fat16_init() failed, -1 if it did not fail
@@ -125,6 +129,8 @@ int fat16_readdir(uint32_t dir_cluster, uint32_t idx, char *name, uint32_t name_
    Returns 1 (and fills *out_cluster) on success, 0 if it doesn't exist,
    -1 on I/O error, -2 if it exists but names a file, not a directory. */
 int fat16_resolve_dir(uint32_t cwd_cluster, const char *path, uint32_t *out_cluster);
+/* chdir: resolve path from *cwd and store the result in *cwd under one lock: 1 and *cwd changed, 0 missing, -2 not a directory, -1 I/O error. */
+int fat16_chdir(uint32_t *cwd, const char *path);
 
 /* Reconstructs the absolute path ("/", "/FOO", "/FOO/BAR") of the
    directory at dir_cluster into out (NUL-terminated), by walking up

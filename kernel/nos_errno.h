@@ -37,6 +37,7 @@
 #define NOS_EMFILE        24   /* the process has no free file descriptor */
 #define NOS_ENOSPC        28   /* the disk or the directory is full */
 #define NOS_ESPIPE        29   /* not a file with a position (a pipe, the keyboard or the screen) */
+#define NOS_EROFS         30   /* a boot image file: it can be read, never changed, renamed or deleted */
 #define NOS_EPIPE         32   /* a pipe with no read end left */
 #define NOS_ERANGE        34   /* the buffer is too small for the result */
 #define NOS_ENAMETOOLONG  36   /* a path or program name is too long */

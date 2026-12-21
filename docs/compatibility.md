@@ -177,9 +177,17 @@ numbers are still 32-bit (2 TB); that can widen without an ABI change.
   does not know.
 - `reserved` fields in structures the program passes in must be zero, or the
   call fails.
-- A structure that may grow carries its own size as its first field. The
-  kernel accepts a smaller size from an older program and fills in defaults; it
-  accepts a larger size only if the extra bytes are zero.
+- A structure that may grow carries its own size as its first field, and one
+  rule holds for every call that has one (`user_struct_extra()` in
+  `kernel/syscall.c`): a size smaller than the structure the kernel knows is
+  `-EINVAL`, a larger one is accepted only if every byte past the known end
+  is zero (and the whole thing is at most 4096 bytes), and the kernel reads
+  and writes only the bytes it knows. ABI 1.0 has one size of each structure,
+  so no older program can send a smaller one; a later minor version that adds
+  fields keeps the old size working by filling in defaults, and the rule for
+  an older size is written then. Since `1.0.0-rc.2` the calls that compared
+  the size with `==` (`disk_info`, `disk_io`, `disk_format`, `icmp_echo`)
+  follow it too.
 
 *Why:* Linux `openat()` ignores unknown flag bits, so for years new flags could
 not be added safely to it; `openat2()` was added to fix that, with a size field

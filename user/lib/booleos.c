@@ -55,12 +55,6 @@ uint32_t nos_getpid(void) {
     return ret;
 }
 
-int nos_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
-    int ret;
-    ret = (int)nos_arch_syscall(SYS_MEMINFO, (uintptr_t)(pmm_pages), (uintptr_t)(heap_bytes), (uintptr_t)(nprocs));
-    return ret;
-}
-
 int nos_ps(void) {
     int ret;
     ret = (int)nos_arch_syscall(SYS_PS, 0, 0, 0);

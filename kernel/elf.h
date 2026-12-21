@@ -47,8 +47,10 @@ typedef struct {
 
 /* Program headers and segments must lie in [0x00800000, ELF_USER_LIMIT): below
    is the kernel's shared identity map (vmm_map_user_page() refuses it), and
-   ELF_USER_LIMIT is where exec() puts the user stack (USER_STACK_VIRT). */
-#define ELF_USER_LIMIT 0x02000000u
+   above it is one page left unmapped, then the user stack (USER_STACK_VIRT,
+   0x02000000): a stack that grows past its end faults on that guard page
+   instead of running into the program's last segment. */
+#define ELF_USER_LIMIT 0x01FFF000u
 
 /* At most this many program headers are examined. */
 #define ELF_MAX_PHNUM  64

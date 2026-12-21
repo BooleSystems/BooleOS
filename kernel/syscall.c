@@ -148,6 +148,28 @@ static int copy_from_user(process_t *cur, void *kdst, uaddr_t usrc, uint32_t len
     return 0;
 }
 
+/* The one size rule for a structure that carries its size first (ABI review
+   A2, docs/compatibility.md R5): the size a program gives must be at least
+   the size this kernel knows, and the bytes past it must be zero (a program
+   that asks for fields this kernel does not have gets an error, not a half
+   answer). 0, or the error to return. `known` is the kernel's size; 1.0 has
+   no older size, so a smaller one is refused too. */
+#define USER_STRUCT_MAX 4096u
+static int user_struct_extra(process_t *cur, uaddr_t u, uint32_t size, uint32_t known) {
+    if (size < known) return -NOS_EINVAL;
+    if (size == known) return 0;
+    if (size > USER_STRUCT_MAX) return -NOS_EINVAL;
+    if (!user_ptr_valid(cur, u, size)) return -NOS_EFAULT;
+    for (uint32_t off = known; off < size; ) {
+        uint8_t chunk[64];
+        uint32_t n = size - off < sizeof chunk ? size - off : (uint32_t)sizeof chunk;
+        if (copy_from_user(cur, chunk, u + off, n) != 0) return -NOS_EFAULT;
+        for (uint32_t i = 0; i < n; i++) if (chunk[i]) return -NOS_EINVAL;
+        off += n;
+    }
+    return 0;
+}
+
 /* Same as copy_from_user, opposite direction: writes len bytes from the
    kernel buffer ksrc into cur's userland address udst. */
 static int copy_to_user(process_t *cur, uaddr_t udst, const void *ksrc, uint32_t len) {
@@ -170,22 +192,22 @@ static int copy_to_user(process_t *cur, uaddr_t udst, const void *ksrc, uint32_t
    what process_fork() fabricates for a new child's first scheduling.
 
    IMPORTANT: this global is only valid synchronously, for the
-   syscall currently being dispatched. If sys_fork() below used it
-   directly during the (potentially preempted, possibly slow) page
-   copy in process_fork(), a different process's syscall entry could
-   overwrite it in the meantime, corrupting the child being built.
-   sys_fork() copies it into a LOCAL buffer as its very first action,
-   before anything else, and nothing beyond that point — in this file
-   or elsewhere — should read g_syscall_frame again for this call. */
+   syscall currently being dispatched. isr128 enters with interrupts
+   off (cli) and syscall_handler() reads it before turning them on, so
+   no other process's syscall entry can overwrite it in between (the
+   trap gate keeps IF, so before 1.0.0-rc.2 a tick could). The value
+   goes down as a parameter; sys_fork() copies the frame into a LOCAL
+   buffer as its very first action, because process_fork() is slow and
+   preemptible, and nothing else should read g_syscall_frame. */
 uintptr_t g_syscall_frame = 0;   /* written by isr128 (isr.asm) */
 
 #define SYSCALL_FRAME_WORDS ARCH_SYSCALL_FRAME_WORDS   /* include/arch/context.h */
 #define SYSCALL_FRAME_EAX   ARCH_SYSCALL_FRAME_RETVAL  /* the saved return-value register */
 
-static uint32_t sys_fork(void) {
+static uint32_t sys_fork(uintptr_t frame_ptr) {
     /* snapshot FIRST — see the comment on g_syscall_frame above */
     uint32_t frame[SYSCALL_FRAME_WORDS];
-    const uint32_t *src = (const uint32_t *)g_syscall_frame;
+    const uint32_t *src = (const uint32_t *)frame_ptr;
     for (int i = 0; i < SYSCALL_FRAME_WORDS; i++) frame[i] = src[i];
     frame[SYSCALL_FRAME_EAX] = 0;   /* the child sees fork() return 0 */
 
@@ -214,7 +236,10 @@ static uint32_t sys_fork(void) {
         }
     }
 
-    return child->pid;
+    uint32_t child_pid = child->pid;   /* read before it can run and exit */
+    child->reserved_by = 0;
+    process_make_ready(child);
+    return child_pid;
 }
 
 /* Writes are staged through a small kernel buffer and copied in with
@@ -293,6 +318,19 @@ static void close_all_fds(int slot) {
     for (uint32_t j = 0; j < FD_PER_PROC; j++)
         if (fd_table[slot][j].used)
             vfs_close(&fd_table[slot][j]);
+}
+
+/* Closes the files of the process in slot, as long as that slot still holds
+   pid: vfs_close() can sleep on the disk, and the process may exit by itself
+   meanwhile (its own exit closes its files) and the slot be reused. */
+static void close_all_fds_of(int slot, uint32_t pid) {
+    if (slot < 0) return;
+    for (uint32_t j = 0; j < FD_PER_PROC; j++) {
+        process_t *p = process_at((uint32_t)slot);
+        if (!p || p->pid != pid || p->state == PROCESS_UNUSED || p->state == PROCESS_ZOMBIE) return;
+        if (fd_table[slot][j].used)
+            vfs_close(&fd_table[slot][j]);
+    }
 }
 
 /* A child reserved by SYS_EXEC_PIPE (spawned PROCESS_BLOCKED, made ready only
@@ -496,51 +534,9 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
     return n;
 }
 
-/* pmm_uaddr/heap_uaddr/procs_uaddr are raw userland addresses (0 = "skip
-   this one", matching the old NULL-pointer-skips-it behavior) — each is
-   copied out individually via copy_to_user() rather than dereferenced
-   directly, so a bad address just fails that one output instead of
-   writing 4 bytes wherever it happened to point. */
-static uint32_t sys_meminfo(uint32_t pmm_uaddr, uint32_t heap_uaddr, uint32_t procs_uaddr) {
-    process_t *cur = process_current();
-    if (!cur) return NOS_ERR(NOS_ESRCH);
-
-    uint32_t pmm_val = pmm_free_pages();
-    if (pmm_uaddr && copy_to_user(cur, pmm_uaddr, &pmm_val, sizeof(pmm_val)) < 0)
-        return NOS_ERR(NOS_EFAULT);
-
-    uint32_t heap_val = heap_free_bytes();
-    if (heap_uaddr && copy_to_user(cur, heap_uaddr, &heap_val, sizeof(heap_val)) < 0)
-        return NOS_ERR(NOS_EFAULT);
-
-    if (procs_uaddr) {
-        uint32_t n = 0;
-        for (uint32_t i = 0; i < PROCESS_MAX; i++) {
-            process_t *p = process_at(i);
-            if (p && p->state != PROCESS_UNUSED) n++;
-        }
-        if (copy_to_user(cur, procs_uaddr, &n, sizeof(n)) < 0) return NOS_ERR(NOS_EFAULT);
-    }
-    return 0;
-}
-
 static uint32_t sys_ps(void) {
     process_dump();
     return 0;
-}
-
-/* the argument of the exec() in progress (e.g. filename for the editor);
-   every new process keeps its own copy in process_t.exec_arg (Phase 31) */
-static char exec_arg[PROCESS_ARG_MAX];
-
-const char *syscall_exec_arg(void) { return exec_arg; }
-
-/* The argument the next exec() from the kernel itself gets (kmain's shell,
-   the Super key's Raster): SYS_GETARG returns it. */
-void syscall_set_boot_arg(const char *s) {
-    uint32_t n = 0;
-    while (s && s[n] && n < sizeof(exec_arg) - 1) { exec_arg[n] = s[n]; n++; }
-    exec_arg[n] = '\0';
 }
 
 /* Paths and program names from a program: up to 255 bytes and the NUL
@@ -679,10 +675,14 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
     int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
     if (bad) return (uint32_t)bad;
 
-    /* copies the optional argument (e.g. filename for the editor) */
-    exec_arg[0] = '\0';
+    /* copies the optional argument (e.g. filename for the editor). It lives
+       on this call's own stack and goes down to the new process as a
+       parameter: a global would be overwritten by another exec()/spawn()
+       while this one waits on the disk for the program file. */
+    char arg[PROCESS_ARG_MAX];
+    arg[0] = '\0';
     if (user_arg) {
-        int e = copy_user_str(cur, user_arg, exec_arg, sizeof(exec_arg));
+        int e = copy_user_str(cur, user_arg, arg, sizeof arg);
         if (e) return NOS_ERR(e == -NOS_ENAMETOOLONG ? NOS_E2BIG : NOS_EFAULT);
     }
 
@@ -691,7 +691,7 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
        its focus group, so exec() would report a failure for a program that
        ran, and the write would land on whatever reused the slot. */
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, arg, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;   /* a program started from a Raster the Super key opened */
     uint32_t pid = p->pid;
@@ -713,7 +713,7 @@ static uint32_t sys_exec(const char *user_name, uint32_t user_arg) {
    preemptive timer tick landing in between could let the scheduler
    run it with a stdin/stdout redirect index that doesn't point at
    anything yet. */
-static uint32_t spawn_with_fds(const char *kname, uint32_t stdin_fd, uint32_t stdout_fd);
+static uint32_t spawn_with_fds(const char *kname, const char *arg, uint32_t stdin_fd, uint32_t stdout_fd);
 
 static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t stdout_fd) {
     if (!user_name) return NOS_ERR(NOS_EFAULT);
@@ -724,13 +724,8 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     int bad = copy_user_str(cur, (uaddr_t)user_name, kname, USER_STR_MAX);
     if (bad) return (uint32_t)bad;
 
-    /* SYS_EXEC_PIPE carries no argument, but exec_arg is one global that only
-       sys_exec() ever reset — without clearing it here, the new process's
-       SYS_GETARG would return whatever argument the LAST plain exec() left
-       behind (e.g. "cat" after "cat notes.txt" would then try to open
-       notes.txt instead of reading its redirected stdin). */
-    exec_arg[0] = '\0';
-    return spawn_with_fds(kname, stdin_fd, stdout_fd);
+    /* SYS_EXEC_PIPE carries no argument: the new process gets an empty one. */
+    return spawn_with_fds(kname, "", stdin_fd, stdout_fd);
 }
 
 /* spawn(req) (0.35, ABI review A6): exec() with an argument and the
@@ -742,7 +737,8 @@ static uint32_t sys_spawn(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t size;
     if (copy_from_user(cur, &size, ureq, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
-    if (size < sizeof(nos_spawn_t)) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, size, sizeof(nos_spawn_t));
+    if (sbad) return (uint32_t)sbad;
     nos_spawn_t rq;
     if (copy_from_user(cur, &rq, ureq, sizeof rq) != 0) return NOS_ERR(NOS_EFAULT);
     if (rq.flags || rq.reserved) return NOS_ERR(NOS_EINVAL);
@@ -753,19 +749,20 @@ static uint32_t sys_spawn(uint32_t ureq) {
     char kname[USER_STR_MAX];
     int bad = copy_user_str(cur, (uaddr_t)rq.name, kname, USER_STR_MAX);
     if (bad) return (uint32_t)bad;
-    exec_arg[0] = '\0';
+    char arg[PROCESS_ARG_MAX];
+    arg[0] = '\0';
     if (rq.arg) {
-        int e = copy_user_str(cur, (uaddr_t)rq.arg, exec_arg, sizeof(exec_arg));
-        if (e) { exec_arg[0] = '\0'; return NOS_ERR(e == -NOS_ENAMETOOLONG ? NOS_E2BIG : NOS_EFAULT); }
+        int e = copy_user_str(cur, (uaddr_t)rq.arg, arg, sizeof arg);
+        if (e) return NOS_ERR(e == -NOS_ENAMETOOLONG ? NOS_E2BIG : NOS_EFAULT);
     }
-    return spawn_with_fds(kname, (uint32_t)rq.stdin_fd, (uint32_t)rq.stdout_fd);
+    return spawn_with_fds(kname, arg, (uint32_t)rq.stdin_fd, (uint32_t)rq.stdout_fd);
 }
 
-/* Starts kname with the argument already in exec_arg, fd 0 and fd 1/2 read
+/* Starts kname with the argument arg, fd 0 and fd 1/2 read
    from and written to the caller's own fds stdin_fd and stdout_fd
    ((uint32_t)-1: the keyboard and the screen, as usual). The pid, or an
    error. Shared by SYS_EXEC_PIPE and SYS_SPAWN. */
-static uint32_t spawn_with_fds(const char *kname, uint32_t stdin_fd, uint32_t stdout_fd) {
+static uint32_t spawn_with_fds(const char *kname, const char *arg, uint32_t stdin_fd, uint32_t stdout_fd) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     int slot = proc_slot();
@@ -789,7 +786,7 @@ static uint32_t spawn_with_fds(const char *kname, uint32_t stdin_fd, uint32_t st
     }
 
     int err = 0;
-    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, &err);
+    process_t *p = exec_err(kname, cur->cwd_cluster, 1 /* start_blocked */, arg, &err);
     if (!p) return err ? (uint32_t)err : NOS_ERR(NOS_ENOEXEC);
     p->focus_group = cur->focus_group;
 
@@ -906,9 +903,10 @@ static uint32_t sys_readdir(const char *user_path) {
     if (fat16_available()) {
         console_puts(msg(MSG_SYS_FAT16));
         /* From the heap: a long name takes 256 bytes, on top of kpath on
-           the 4 KB kernel stack. */
+           the 8 KB kernel stack. */
         char *name = kmalloc(FAT16_NAME_MAX + 1);
         if (!name) return NOS_ERR(NOS_ENOMEM);
+        process_track_kbuf(PROCESS_KBUF_WRITE, name);   /* freed by process_exit() if killed inside the disk calls */
         uint32_t size;
         uint8_t is_dir;
         for (uint32_t idx = 0; fat16_readdir(list_cluster, idx, name, FAT16_NAME_MAX + 1, &size, &is_dir); idx++) {
@@ -922,6 +920,7 @@ static uint32_t sys_readdir(const char *user_path) {
             }
             any = 1;
         }
+        process_track_kbuf(PROCESS_KBUF_WRITE, 0);
         kfree(name);
     }
 
@@ -969,6 +968,12 @@ static int fat16_entry_busy(uint32_t parent_cluster, const uint8_t name83[11],
     return 0;
 }
 
+/* True when name is a file of the boot image (the read-only ramfs). */
+static int boot_image_has(const char *name) {
+    uint32_t off, sz;
+    return ramfs_base && ramfs_find(name, &off, &sz);
+}
+
 static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
     if (!user_name) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
@@ -981,11 +986,14 @@ static uint32_t sys_unlink_rmdir(const char *user_name, int is_dir) {
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
     int r = is_dir ? fat16_rmdir(cur->cwd_cluster, kname, fat16_entry_busy)
                    : fat16_unlink(cur->cwd_cluster, kname, fat16_entry_busy);
+    /* A name that is not on the disk but is a boot image file: read-only, not
+       missing (ABI review A1) */
+    if (r == -NOS_ENOENT && boot_image_has(kname)) r = -NOS_EROFS;
     return r < 0 ? (uint32_t)r : 0;
 }
 
 /* rename(old, new) on the disk (0.35, fat16_rename()). The two paths come
-   from the heap: 2 x 256 bytes is too much for the 4 KB kernel stack. */
+   from the heap: 2 x 256 bytes is too much for the 8 KB kernel stack. */
 static uint32_t sys_rename(const char *user_old, const char *user_new) {
     if (!user_old || !user_new) return NOS_ERR(NOS_EFAULT);
     process_t *cur = process_current();
@@ -993,11 +1001,14 @@ static uint32_t sys_rename(const char *user_old, const char *user_new) {
 
     char *kold = kmalloc(2 * USER_STR_MAX);
     if (!kold) return NOS_ERR(NOS_ENOMEM);
+    process_track_kbuf(PROCESS_KBUF_WRITE, kold);
     char *knew = kold + USER_STR_MAX;
     int r = copy_user_str(cur, (uaddr_t)user_old, kold, USER_STR_MAX);
     if (!r) r = copy_user_str(cur, (uaddr_t)user_new, knew, USER_STR_MAX);
     if (!r) r = fat16_available() ? fat16_rename(cur->cwd_cluster, kold, knew, fat16_entry_busy)
                                   : -NOS_ENODEV;
+    if (r == -NOS_ENOENT && boot_image_has(kold)) r = -NOS_EROFS;   /* A1 */
+    process_track_kbuf(PROCESS_KBUF_WRITE, 0);
     kfree(kold);
     return r < 0 ? (uint32_t)r : 0;
 }
@@ -1018,11 +1029,8 @@ static uint32_t sys_chdir(const char *user_path) {
 
     if (!fat16_available()) return NOS_ERR(NOS_ENODEV);
 
-    uint32_t new_cluster;
-    int r = fat16_resolve_dir(cur->cwd_cluster, kpath, &new_cluster);
+    int r = fat16_chdir(&cur->cwd_cluster, kpath);
     if (r != 1) return r == -2 ? NOS_ERR(NOS_ENOTDIR) : (r == 0 ? NOS_ERR(NOS_ENOENT) : NOS_ERR(NOS_EIO));
-
-    cur->cwd_cluster = new_cluster;
     return 0;
 }
 
@@ -1081,6 +1089,7 @@ static uint32_t sys_set_raw_mode(uint32_t enable) {
 static uint32_t sys_wait(uint32_t pid) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (pid == cur->pid) return NOS_ERR(NOS_EINVAL);   /* waiting for yourself never ends */
 
     for (;;) {
         cpu_irq_disable();
@@ -1111,7 +1120,7 @@ static uint32_t sys_wait(uint32_t pid) {
    reading the keyboard (100 ms at 100 Hz): a game polls once a frame. */
 #define WAIT_INPUT_QUIET 10
 
-static void end_process_slot(uint32_t i);
+static void end_process_slot(uint32_t i, uint32_t pid);
 
 static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
     process_t *cur = process_current();
@@ -1120,7 +1129,8 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
     if (pid == 0 || pid == cur->pid) return NOS_ERR(NOS_EINVAL);
     uint32_t size;
     if (copy_from_user(cur, &size, ust, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
-    if (size < sizeof(nos_wait_status_t)) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ust, size, sizeof(nos_wait_status_t));
+    if (sbad) return (uint32_t)sbad;
     if (!user_ptr_valid(cur, ust, sizeof(nos_wait_status_t))) return NOS_ERR(NOS_EFAULT);
 
     for (;;) {
@@ -1152,7 +1162,7 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
             if (!reader && input_take_ctrl_c()) {
                 cpu_irq_enable();
                 console_puts(msg(MSG_SYS_CTRL_C));
-                end_process_slot(slot);
+                end_process_slot(slot, pid);
                 continue;   /* the next pass finds its exit record */
             }
             cpu_irq_enable();
@@ -1175,7 +1185,7 @@ static int user_struct_check(process_t *cur, uaddr_t u, uint32_t need) {
     if (copy_from_user(cur, &size, u, sizeof size) != 0) return -NOS_EFAULT;
     if (size < need) return -NOS_EINVAL;
     if (!user_ptr_valid(cur, u, need)) return -NOS_EFAULT;
-    return 0;
+    return user_struct_extra(cur, u, size, need);
 }
 
 /* stat(path, st) (0.35, ABI review A5): what path names, in the same order
@@ -1194,7 +1204,9 @@ static uint32_t sys_stat(uint32_t upath, uint32_t ust) {
 
     nos_stat_t st = { sizeof(nos_stat_t), 0, 0, 0, 0 };
     uint32_t off, sz;
-    if (ramfs_base && ramfs_find(kpath, &off, &sz)) {
+    if (kpath[0] == '/' && kpath[1] == 0) {
+        st.type = NOS_FILE_DIR;   /* the root exists with or without a disk: dir_read lists it too */
+    } else if (ramfs_base && ramfs_find(kpath, &off, &sz)) {
         st.type = NOS_FILE_REGULAR; st.flags = NOS_FILE_BOOT; st.bytes = sz;
     } else {
         if (!fat16_available()) return NOS_ERR(NOS_ENOENT);
@@ -1286,11 +1298,13 @@ static uint32_t sys_dir_read(uint32_t upath, uint32_t index, uint32_t uent) {
     nos_stat_t head = { sizeof(nos_dirent_t), 0, 0, 0, 0 };
     char *name = kmalloc(NOS_NAME_MAX + 1);
     if (!name) return NOS_ERR(NOS_ENOMEM);
+    process_track_kbuf(PROCESS_KBUF_WRITE, name);
     uint32_t r = dir_read_fill(dir, index, &head, name);
-    if (r != 1) { kfree(name); return r; }
+    if (r != 1) { process_track_kbuf(PROCESS_KBUF_WRITE, 0); kfree(name); return r; }
     uint32_t len = 0;
     while (name[len]) len++;
     r = dir_read_copy(cur, uent, &head, name, len);
+    process_track_kbuf(PROCESS_KBUF_WRITE, 0);
     kfree(name);
     return r;
 }
@@ -1317,18 +1331,19 @@ static uint32_t sys_sysinfo(uint32_t uinfo) {
 
 /* Ends process slot i as kill does: its files closed, the children it
    reserved reaped. Never the caller (sys_kill handles that case itself). */
-static void end_process_slot(uint32_t i) {
+static void end_process_slot(uint32_t i, uint32_t pid) {
     process_t *p = process_at(i);
-    close_all_fds((int)i);   /* else its files stay "open" and pipe ends never close */
-    reap_reserved_children(p->pid);
-    process_exit(p);
+    if (!p || p->pid != pid) return;
+    close_all_fds_of((int)i, pid);   /* else its files stay "open" and pipe ends never close */
+    reap_reserved_children(pid);
+    process_exit_pid(p, pid);        /* a no-op if it exited, or the slot was reused, meanwhile */
 }
 
 static uint32_t sys_kill(uint32_t pid) {
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
         process_t *p = process_at(i);
         if (p && p->pid == pid && p->state != PROCESS_UNUSED) {
-            end_process_slot(i);
+            end_process_slot(i, pid);
             /* Killing itself: process_exit() just freed the address space
                this syscall would return into (and loaded the kernel
                directory), so there is no user code left to return to.
@@ -1410,7 +1425,9 @@ static uint32_t sys_input_event(uint32_t uev, uint32_t flags) {
     /* Unknown bits fail, so they can be given a meaning later
        (docs/compatibility.md, R5). */
     if (flags & ~(uint32_t)(INPUT_EV_BLOCK | INPUT_EV_FLUSH)) return NOS_ERR(NOS_EINVAL);
-    if (flags & INPUT_EV_FLUSH) input_flush_events();
+    /* Only a process that may read flushes: one without the focus must not
+       throw away the events of the one that has it. */
+    if ((flags & INPUT_EV_FLUSH) && launcher_may_read(cur)) input_flush_events();
     boot_mark_up();
     input_event_t ev;
     cur->input_tick = timer_get_ticks();
@@ -1435,8 +1452,15 @@ static void serial_put_dec_s(uint32_t v) {
     while (n) serial_putchar(b[--n]);
 }
 
+/* Only the first few are logged: a program can call an unknown number in a
+   loop, and the serial port is slow (minor item, rc.2). */
+#define UNKNOWN_SYSCALL_LOG_MAX 32
+static uint32_t g_unknown_syscalls;
+
 static void serial_log_unknown_syscall(uint32_t num) {
     process_t *cur = process_current();
+    if (g_unknown_syscalls >= UNKNOWN_SYSCALL_LOG_MAX) return;
+    g_unknown_syscalls++;
     serial_puts_s(msg(MSG_SYS_UNKNOWN_SYSCALL));
     serial_put_dec_s(num);
     serial_puts_s(" (pid ");
@@ -1546,6 +1570,8 @@ static uint32_t sys_seek(uint32_t fd, uint32_t uoff, uint32_t whence) {
     vfs_fd_t *f = &fd_table[slot][idx];
     if (!f->used) return NOS_ERR(NOS_EBADF);
     if (f->backend != VFS_RAMFS && f->backend != VFS_FAT16) return NOS_ERR(NOS_ESPIPE);
+    int rf = vfs_refresh(f);
+    if (rf < 0) return (uint32_t)rf;
 
     int64_t base;
     if (whence == NOS_SEEK_SET)      base = 0;
@@ -1568,23 +1594,35 @@ static uint32_t sys_seek(uint32_t fd, uint32_t uoff, uint32_t whence) {
    calls take turns through g_disk_busy, so two processes never drive the
    controller at the same time. */
 static volatile int g_disk_busy = 0;
+static process_t   *g_disk_owner = 0;   /* who holds it, so a process killed inside the call lets go */
 
 static int disk_claim(void) {
     uint32_t f = irq_save();
     int ok = !g_disk_busy;
-    if (ok) g_disk_busy = 1;
+    if (ok) { g_disk_busy = 1; g_disk_owner = process_current(); }
     irq_restore(f);
     return ok;
 }
 
-static void disk_release(void) { g_disk_busy = 0; }
+static void disk_release(void) { g_disk_busy = 0; g_disk_owner = 0; }
+
+/* Called by process_exit() before the slot is free again: a program killed
+   (Ctrl+C in the installer) in the middle of a disk call used to keep
+   g_disk_busy set until reboot. */
+void syscall_process_exited(process_t *dead) {
+    uint32_t f = irq_save();
+    if (g_disk_busy && g_disk_owner == dead) { g_disk_busy = 0; g_disk_owner = 0; }
+    irq_restore(f);
+}
 
 static uint32_t sys_disk_info(uint32_t uinfo) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_info_t info;
     if (copy_from_user(cur, &info, uinfo, sizeof info) < 0) return NOS_ERR(NOS_EFAULT);
-    if (info.size != sizeof info || info.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, uinfo, info.size, sizeof info);
+    if (sbad) return (uint32_t)sbad;
+    if (info.reserved != 0) return NOS_ERR(NOS_EINVAL);
     const char *name = block_backend_name();
     uint32_t n = block_sector_count();
     info.flags = 0;
@@ -1606,7 +1644,9 @@ static uint32_t sys_disk_io(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_io_t req;
     if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    if (req.size != sizeof req || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    if (sbad) return (uint32_t)sbad;
+    if (req.reserved != 0) return NOS_ERR(NOS_EINVAL);
     if (req.op != NOS_DISK_READ && req.op != NOS_DISK_WRITE) return NOS_ERR(NOS_EINVAL);
     if (req.count == 0 || req.count > NOS_DISK_IO_MAX) return NOS_ERR(NOS_EINVAL);
     uint64_t total = block_sector_count();
@@ -1638,7 +1678,9 @@ static uint32_t sys_disk_format(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_format_t req;
     if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    if (req.size != sizeof req || req.flags != 0 || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    if (sbad) return (uint32_t)sbad;
+    if (req.flags != 0 || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
     if (block_backend_name()[0] == 'n') return NOS_ERR(NOS_ENODEV);
     uint64_t total = block_sector_count();
     if (req.sectors == 0 || req.start >= total || req.sectors > total - req.start)
@@ -1658,6 +1700,7 @@ static uint32_t sys_disk_format(uint32_t ureq) {
 static uint32_t sys_boot_image(uint32_t off, uint32_t ubuf, uint32_t len) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
+    if (len == 0) return 0;   /* like read() and write(): nothing asked, nothing done (A4) */
     uint32_t size = ramfs_image_size();
     if (!size) return NOS_ERR(NOS_ENOENT);
     if (off >= size) return 0;
@@ -1673,7 +1716,9 @@ static uint32_t sys_icmp_echo(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_echo_t req;
     if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    if (req.size != sizeof req || req.seq > 0xFFFFu) return NOS_ERR(NOS_EINVAL);
+    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    if (sbad) return (uint32_t)sbad;
+    if (req.seq > 0xFFFFu) return NOS_ERR(NOS_EINVAL);
     uint32_t hz = timer_freq();
     if (hz == 0) return NOS_ERR(NOS_ENODEV);
     uint32_t ms = req.timeout_ms ? req.timeout_ms : 1000u;
@@ -1740,13 +1785,16 @@ static uint32_t sys_sleep(uint32_t ms) {
 }
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+    /* isr128 entered with interrupts off (cli) so g_syscall_frame is still this
+       call's: take it now, then let the timer in again, as the trap gate meant. */
+    uintptr_t frame_ptr = g_syscall_frame;
+    cpu_irq_enable();
     switch (num) {
         case SYS_WRITE:   return sys_write(arg1, (const char *)(uintptr_t)arg2, arg3);
         case SYS_EXIT:    return sys_exit(arg1);
         case SYS_YIELD:   return sys_yield();
         case SYS_GETPID:  return sys_getpid();
         case SYS_READ:    return sys_read(arg1, (char *)(uintptr_t)arg2, arg3);
-        case SYS_MEMINFO: return sys_meminfo(arg1, arg2, arg3);
         case SYS_PS:      return sys_ps();
         case SYS_KILL:    return sys_kill(arg1);
         case SYS_EXEC:    return sys_exec((const char *)(uintptr_t)arg1, arg2);
@@ -1779,7 +1827,7 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
         case SYS_WRITE_FILE:   return sys_write_file(arg1, arg2, arg3);
         case SYS_CREATE:       return sys_create((const char *)(uintptr_t)arg1);
         case SYS_PCI_LIST:     pci_print_list(); return (uint32_t)pci_device_count();
-        case SYS_FORK:         return sys_fork();
+        case SYS_FORK:         return sys_fork(frame_ptr);
         case SYS_CHDIR:        return sys_chdir((const char *)(uintptr_t)arg1);
         case SYS_MKDIR:        return sys_mkdir((const char *)(uintptr_t)arg1);
         case SYS_PIPE:         return sys_pipe(arg1);

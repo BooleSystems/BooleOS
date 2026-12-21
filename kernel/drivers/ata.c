@@ -269,16 +269,21 @@ static void ata_gate_release(void) {
 }
 
 /* ── helpers (use g_base/g_ctrl) ───────────────────────────── */
+/* How many status reads a poll may spend (minor item, rc.2). Each read of
+   the port takes about a microsecond on real hardware, so this is some 16
+   seconds, long enough for a drive spinning up and not the 4 minutes the old
+   0x10000000 (268 million) reads would have taken on a dead one. */
+#define ATA_POLL_LIMIT 0x01000000u
 static void ata_delay(void) {
     inb(g_ctrl); inb(g_ctrl); inb(g_ctrl); inb(g_ctrl);
 }
 static int wait_not_busy(void) {
-    for (uint32_t i = 0; i < 0x10000000; i++)
+    for (uint32_t i = 0; i < ATA_POLL_LIMIT; i++)
         if (!(inb(g_base + REG_STATUS) & ATA_SR_BSY)) return 0;
     return -1;
 }
 static int wait_drq(void) {
-    for (uint32_t i = 0; i < 0x10000000; i++) {
+    for (uint32_t i = 0; i < ATA_POLL_LIMIT; i++) {
         uint8_t s = inb(g_base + REG_STATUS);
         if (s & ATA_SR_ERR) return -1;
         if (s & ATA_SR_DRQ) return 0;
@@ -369,10 +374,10 @@ static int probe(uint16_t base, uint16_t ctrl, uint8_t drive_sel) {
     if (st == 0x00) return 0;   /* drive doesn't exist */
 
     /* wait for BSY=0 (quick timeout) */
-    for (uint32_t i = 0; i < 0x10000000; i++) {
+    for (uint32_t i = 0; i < ATA_POLL_LIMIT; i++) {
         if (!(inb(base + REG_STATUS) & ATA_SR_BSY)) break;
-        if (i == 0x0FFFFFFF) return 0;
     }
+    if (inb(base + REG_STATUS) & ATA_SR_BSY) return 0;   /* still busy: no drive worth using */
 
     uint8_t lba_mid = inb(base + REG_LBA_MID);
     uint8_t lba_hi  = inb(base + REG_LBA_HI);
@@ -381,12 +386,12 @@ static int probe(uint16_t base, uint16_t ctrl, uint8_t drive_sel) {
     if (lba_mid == ATAPI_MID && lba_hi == ATAPI_HI) return 0;
 
     /* wait for DRQ */
-    for (uint32_t i = 0; i < 0x10000000; i++) {
+    for (uint32_t i = 0; i < ATA_POLL_LIMIT; i++) {
         st = inb(base + REG_STATUS);
         if (st & ATA_SR_ERR) { return 0; }
         if (st & ATA_SR_DRQ) break;
-        if (i == 0x0FFFFFFF) { return 0; }
     }
+    if (!(st & ATA_SR_DRQ)) return 0;
 
     /* read the 256 IDENTIFY words; 60-61 are the LBA28 sector count */
     uint32_t lo = 0, hi = 0;

@@ -22,7 +22,28 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [1.0.0-rc.2] - 2026-12-21 - Phase 35: review of the release candidate
+
+A second release candidate: the review of `rc.1` found memory-safety and race problems in the kernel and a few rough edges in the interface. They are fixed here. The ABI is still the 1.0 candidate and is frozen at `v1.0.0`.
+
+### Security
+- Memory-safety and ordering fixes in the kernel: the screen, the heap, the FAT file system, process start and exit, `kill`, pipes, the installer and the stacks. As `SECURITY.md` asks for a critical fix, the code, the tag and the image go out together and the explanation follows a few days after the release.
+
+### Changed
+- **`SYS_MEMINFO` (7) and `nos_meminfo` are gone.** It was already obsolete: use `sysinfo`. The number is never reused. `SYS_PAGEREF` stays as a test call outside the promise.
+- **One rule for the size of a structure** in every call that has one: smaller than the kernel's is `EINVAL`, larger is taken only if the extra bytes are zero (docs/compatibility.md, R5). `disk_info`, `disk_io`, `disk_format` and `icmp_echo` used to want the exact size.
+- **A new error, `EROFS` (30)**, for the boot image's files: a write, `unlink` or `rename` that used to say `EBADF` or `ENOENT`.
+- The kernel stack of a process is 8 KB, and the user stack has a guard page below it.
+- `kernel/version.h` is `1.0.0-rc.2`; `tools/prev/` holds the v1.0.0-rc.1 snapshot.
+
+### Fixed
+- `boot_image` with a length of 0 returns 0. `wait` for the caller's own pid returns `EINVAL` instead of never returning. `stat("/")` works without a disk. A program without the keyboard focus no longer empties the focused program's input queue with the flush bit. `chdir` and `rmdir` of the same directory cannot cross. The log of unknown calls on the serial port stops after 32 lines. A dead ATA drive is given up after about 16 seconds, not minutes.
+- The program note: a key of 32 or more given twice is refused, the note check refuses a file that is not an i386 executable, and the entry point has to be inside a loaded segment. `NOS_APP_INFO` is a global, so a second one is a link error, and a name or version that is too long stops the build.
+- `release_checklist` orders release candidates, so `rc.1` counts as older than `rc.2` when it checks the previous-release snapshot.
+- Wrong comments and docs: the argument limit of `spawn`, the note sizes, the stack size, `getcwd` names, an IRQ gate message, the file of the page-fault handler, and where `make test` runs.
+
+### Added
+- A selftest case for the offscreen blit, the size rule, `EROFS`, `wait` of the caller and `boot_image` of length 0, and three cases in the host test of the ELF loader.
 
 ## [1.0.0-rc.1] - 2026-12-14 - Phase 35: ABI 1.0 release candidate
 

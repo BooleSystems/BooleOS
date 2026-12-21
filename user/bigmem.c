@@ -30,8 +30,10 @@ void _start(void) {
     for (uint32_t i = 0; i < BIGMEM_SIZE; i++)
         if (p[i] != (uint8_t)(i ^ (i >> 12) ^ 0x5A)) { put("bigmem: FAIL readback\n"); nos_exit(1); }
 
-    uint32_t pmm = 0, heap = 0, nprocs = 0;
-    nos_meminfo(&pmm, &heap, &nprocs);
+    nos_sysinfo_t si;
+    si.size = sizeof si;
+    uint32_t pmm = 0;
+    if (nos_sysinfo(&si) == 0) pmm = (uint32_t)(si.mem_free / si.page_size);
     char nbuf[16];
     put("bigmem: OK ");
     put(nos_uitoa(pmm, nbuf, sizeof(nbuf)));

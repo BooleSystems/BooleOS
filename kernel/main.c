@@ -461,9 +461,8 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
         console_puts(msg(MSG_BOOT_LOADING_SHELL));
         // Default GRUB entry ("gui" flag): the shell opens Raster first. Not on
         // a GUI debug boot, and not without a framebuffer (text mode).
-        if (boot_has_flag("gui") && !g_gui_debug_once && vga_framebuffer_mode())
-            syscall_set_boot_arg("gui");
-        process_t *shell = exec("shell", 0, 0);   /* no launcher process at boot — starts at the root */
+        const char *shell_arg = (boot_has_flag("gui") && !g_gui_debug_once && vga_framebuffer_mode()) ? "gui" : "";
+        process_t *shell = exec("shell", 0, 0, shell_arg);   /* no launcher process at boot — starts at the root */
         if (shell) {
             process_set_system_shell(shell->pid);
         } else {

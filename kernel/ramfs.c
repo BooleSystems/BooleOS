@@ -47,7 +47,7 @@ int ramfs_find(const char *name, uint32_t *out_offset, uint32_t *out_size) {
         if (*a != *b)
             continue;
 
-        if (e->offset + e->size > ramfs_size)
+        if (e->offset > ramfs_size || e->size > ramfs_size - e->offset)   /* not offset + size: it wraps */
             return 0;  /* corrupted entry */
 
         if (out_offset) *out_offset = e->offset;

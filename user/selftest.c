@@ -153,10 +153,23 @@ static int st_make_file(const char *path, const char *content) {
 
 /* ── memory release on exit (Phase 23-B) ─────────────────────────── */
 
-/* Free PMM pages right now, as SYS_MEMINFO reports them. */
+/* Free memory pages, free kernel heap bytes and running processes right
+   now, from sysinfo (SYS_MEMINFO went away in rc.2). */
+static int st_meminfo(uint32_t *pmm_pages, uint32_t *heap_bytes, uint32_t *nprocs) {
+    nos_sysinfo_t si;
+    si.size = sizeof si;
+    int r = nos_sysinfo(&si);
+    if (r != 0) return r;
+    *pmm_pages = (uint32_t)(si.mem_free / si.page_size);
+    *heap_bytes = (uint32_t)si.kheap_free;
+    *nprocs = si.procs;
+    return 0;
+}
+
+/* Free PMM pages right now. */
 static uint32_t st_pmm_free(void) {
     uint32_t pmm = 0, heap = 0, nprocs = 0;
-    nos_meminfo(&pmm, &heap, &nprocs);
+    st_meminfo(&pmm, &heap, &nprocs);
     return pmm;
 }
 
@@ -362,17 +375,17 @@ void _start(int argc, char **argv, char **envp) {
 
     /* 1. Memory: there's no userland-facing syscall that allocates a
        raw heap block directly, so this exercises the closest available
-       memory operation (SYS_MEMINFO, which reads pmm_free_pages() and
+       memory operation (SYS_SYSINFO, which reads pmm_free_pages() and
        heap_free_bytes() from the kernel side) and checks it doesn't
        error and reports at least this process in the table. */
     {
         uint32_t pmm = 0, heap = 0, nprocs = 0;
-        nos_meminfo(&pmm, &heap, &nprocs);
+        st_meminfo(&pmm, &heap, &nprocs);
         if (nprocs == 0)
-            st_fail("memory: SYS_MEMINFO reports pmm/heap/process stats",
+            st_fail("memory: SYS_SYSINFO reports pmm/heap/process stats",
                      "nprocs == 0 (expected >= 1 for this process)");
         else
-            st_pass("memory: SYS_MEMINFO reports pmm/heap/process stats");
+            st_pass("memory: SYS_SYSINFO reports pmm/heap/process stats");
     }
 
     /* 2. Process: fork(). The child exits immediately and silently so
@@ -1697,7 +1710,7 @@ void _start(int argc, char **argv, char **envp) {
         const char *why = 0;
         uint32_t pmm0 = 0, heap0 = 0, np0 = 0, pmm1 = 0, heap1 = 0, np1 = 0;
         st_settle();
-        nos_meminfo(&pmm0, &heap0, &np0);
+        st_meminfo(&pmm0, &heap0, &np0);
         for (int i = 0; i < 200 && !why; i++) {
             int r = nos_fork();
             if (r == 0) {
@@ -1713,7 +1726,7 @@ void _start(int argc, char **argv, char **envp) {
             nos_wait(r);
         }
         st_settle();
-        nos_meminfo(&pmm1, &heap1, &np1);
+        st_meminfo(&pmm1, &heap1, &np1);
         uint32_t heap_diff = heap1 > heap0 ? heap1 - heap0 : heap0 - heap1;
         if (why)                  st_fail(tname, why);
         else if (pmm1 != pmm0)    st_fail_pages(tname, pmm0, pmm1);
@@ -2049,16 +2062,14 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && nos_spawn(&rq) != -NOS_EBADF) why = "spawn with a bad fd did not return -EBADF";
             if (!why && nos_spawn((const nos_spawn_t *)0) != -NOS_EFAULT) why = "spawn from a null pointer did not return -EFAULT";
         }
-        /* sysinfo (0.35, ABI review A7): the same counts as meminfo, in bytes. */
+        /* sysinfo (0.35, ABI review A7): memory in bytes, the page size and the process limit. */
         if (!why) {
             nos_sysinfo_t si;
-            uint32_t pages = 0, heap = 0, procs = 0;
             si.size = sizeof si;
             if (nos_sysinfo(&si) != 0) why = "sysinfo failed";
-            else if (nos_meminfo(&pages, &heap, &procs) != 0) why = "meminfo failed";
             else if (si.page_size != 4096 || si.procs == 0 || si.procs > si.procs_max || si.mem_total == 0 ||
-                     si.mem_free > si.mem_total || si.mem_free / si.page_size + 64 < pages || si.mem_free / si.page_size > pages + 64)
-                why = "sysinfo does not agree with meminfo";
+                     si.mem_free > si.mem_total || si.kheap_free == 0)
+                why = "sysinfo reports numbers that cannot be true";
             si.size = 4;
             if (!why && nos_sysinfo(&si) != -NOS_EINVAL) why = "sysinfo with a short size did not return -EINVAL";
             if (!why && nos_sysinfo((nos_sysinfo_t *)0) != -NOS_EFAULT) why = "sysinfo into a null pointer did not return -EFAULT";
@@ -2703,6 +2714,68 @@ void _start(int argc, char **argv, char **envp) {
         nos_unlink("st_big2.bin");
 
         if (why) st_fail_disk(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* rc.2 hardening: what the review of 1.0.0-rc.1 found, as far as a
+       program can see it. A blit left of the screen by more than its width
+       must clip to nothing (it once read kernel memory), a structure bigger
+       than the kernel's is taken only with zero bytes past its end (one size
+       rule for every call), the boot image is read-only (EROFS), and a
+       process cannot wait for itself. */
+    {
+        const char *tname = "rc.2 hardening: offscreen blit, one size rule, EROFS, wait(self), boot_image(0)";
+        const char *why = 0;
+        fb_info_t fi;
+        if (nos_fb_info(&fi) == 0 && fi.owner_pid == 0 && nos_fb_take(1) == 0) {
+            static const uint32_t px[4] = { 1, 2, 3, 4 };
+            fb_rect_t r = { -100, 0, 4, 1, 0, 0 };     /* wholly left of the screen */
+            if (nos_fb_blit(&r, px) > 0) why = "a blit left of the screen reported pixels drawn";
+            r.x = -2; r.w = 4;                          /* half in: fine */
+            if (!why && nos_fb_blit(&r, px) != 0) why = "a half-offscreen blit failed";
+            r.x = 0x7FFFFFF0; r.w = 4;                  /* far right */
+            if (!why && nos_fb_blit(&r, px) > 0) why = "a blit right of the screen reported pixels drawn";
+            nos_fb_take(0);
+        }
+        if (!why) {
+            union { nos_sysinfo_t si; uint8_t raw[64]; } u;
+            memset(&u, 0, sizeof u);
+            u.si.size = sizeof(nos_sysinfo_t) + 8;
+            if (nos_sysinfo(&u.si) != 0) why = "sysinfo with a bigger size and zero extra bytes failed";
+            memset(&u, 0, sizeof u);
+            u.si.size = sizeof(nos_sysinfo_t) + 8;
+            u.raw[sizeof(nos_sysinfo_t) + 3] = 1;
+            if (!why && nos_sysinfo(&u.si) != -NOS_EINVAL) why = "sysinfo with a nonzero byte past the known size was accepted";
+        }
+        if (!why && nos_wait((int)nos_getpid()) != -NOS_EINVAL) why = "wait() for the caller's own pid did not return -EINVAL";
+        if (!why) {
+            char b;
+            if (nos_boot_image(0, &b, 0) != 0) why = "boot_image with length 0 did not return 0";
+        }
+        if (!why) {
+            nos_stat_t sb;
+            sb.size = sizeof sb;
+            if (nos_stat("/", &sb) != 0 || sb.type != NOS_FILE_DIR) why = "stat(\"/\") is not a directory";
+        }
+        if (!why) {
+            static nos_dirent_t de;
+            uint32_t i = 0;
+            int r, boot = 0;
+            de.size = sizeof de;
+            while ((r = nos_dir_read("/", i, &de)) == 1 && !boot) {
+                if (de.flags & NOS_FILE_BOOT) boot = 1; else i++;
+                de.size = sizeof de;
+            }
+            if (boot) {
+                int fd = nos_open(de.name);
+                if (fd < 0) why = "could not open a boot image file";
+                else {
+                    if (nos_write(fd, "x", 1) != -NOS_EROFS) why = "a write to a boot image file did not return -EROFS";
+                    nos_close(fd);
+                }
+            }
+        }
+        if (why) st_fail(tname, why);
         else     st_pass(tname);
     }
 

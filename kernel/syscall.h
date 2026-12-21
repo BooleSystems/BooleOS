@@ -18,7 +18,7 @@
 #define SYS_GETPID  4  /* getpid()                          → pid           */
 #define SYS_READ    5  /* read(fd, buf, len)                → bytes read, or an error */
 /*      6: removed at 1.0 (was SYS_UPTIME); never reused                     */
-#define SYS_MEMINFO 7  /* meminfo(*pmm_pages, *heap_bytes, *nprocs) → 0; obsolete since 1.0: use SYS_SYSINFO */
+/*      7: removed in 1.0.0-rc.2 (was SYS_MEMINFO, replaced by SYS_SYSINFO); never reused */
 #define SYS_PS      8  /* ps()   — prints process table via VGA → 0        */
 #define SYS_KILL    9  /* kill(pid)                         → 0, or an error */
 #define SYS_EXEC   10  /* exec(name, arg)                   → pid, or an error */
@@ -127,12 +127,10 @@
 
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3);
 
-/* The argument the next exec() from the kernel itself gets (SYS_GETARG). */
-void syscall_set_boot_arg(const char *s);
-
-/* The argument the exec() in progress passes on: process_spawn_user() copies
-   it into the new process and exec builds argv from it (Phase 31). */
-const char *syscall_exec_arg(void);
+/* Called by process_exit(): drops what a system call of the dying process held
+   (the installer's disk claim). */
+struct process;
+void syscall_process_exited(struct process *dead);
 
 /* A CPU fault in a program (ring 3) ends that program (Phase 30). Called
    from the architecture's exception handler; returns 0 when the fault must

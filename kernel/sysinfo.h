@@ -3,8 +3,9 @@
 // and processes (0.35, ABI review A7). Shared with userland: fixed-size types
 // only, part of the syscall interface.
 //
-// It replaces SYS_MEMINFO, which hands back 32-bit page counts in pages of a
-// size it does not say, through three pointers, and cannot grow.
+// It replaced SYS_MEMINFO (removed in 1.0.0-rc.2), which handed back 32-bit
+// page counts in pages of a size it did not say, through three pointers, and
+// could not grow.
 
 #ifndef BOOLEOS_SYSINFO_H
 #define BOOLEOS_SYSINFO_H
@@ -13,8 +14,8 @@
 #include "abi.h"
 
 /* The program sets size; the kernel fills the rest. 40 bytes. A smaller
-   size is -EINVAL; a larger one is accepted and only these fields are
-   written (R5). Memory is in bytes, 64 bits. */
+   size is -EINVAL; a larger one is accepted only when the bytes past 40 are
+   zero, and only these fields are written (R5). Memory is in bytes, 64 bits. */
 typedef struct {
     uint32_t size;          /* in: sizeof(nos_sysinfo_t) */
     uint32_t procs;         /* out: processes running now, the caller included */

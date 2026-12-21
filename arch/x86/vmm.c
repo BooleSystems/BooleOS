@@ -110,6 +110,7 @@ uint32_t vmm_get_phys_from_dir(uint32_t pd_phys, uint32_t virt) {
    its own cloned 0-8MB identity map (kernel heap, page tables, ...) and
    have it treated as "mapped, therefore fine to read/write". */
 uint32_t vmm_get_user_phys_from_dir(uint32_t pd_phys, uint32_t virt) {
+    if (!pd_phys) return 0;   /* a process that is already gone (process_exit() clears cr3) */
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
     pde_t *pd = dir_ptr(pd_phys);
@@ -162,6 +163,7 @@ int vmm_map_user_page_flags(uint32_t pd_phys, uint32_t virt, uint32_t phys, uint
 }
 
 uint32_t *vmm_get_user_pte(uint32_t pd_phys, uint32_t virt) {
+    if (!pd_phys) return 0;
     uint32_t di = virt >> 22;
     uint32_t ti = (virt >> 12) & 0x3FF;
     pde_t *pd = dir_ptr(pd_phys);
@@ -222,12 +224,18 @@ int vmm_cow_break(uint32_t pd_phys, uint32_t virt) {
 }
 
 void vmm_unmap_user_page(uint32_t pd_phys, uint32_t virt) {
+    /* Interrupts off, and the PTE cleared BEFORE the frame is released: a tick in
+       between would let another process get the frame while this directory still
+       maps it, or run with the entry half-removed. */
+    uint32_t flags = irq_save();
     uint32_t *pte = vmm_get_user_pte(pd_phys, virt);
-    if (!pte || !(*pte & VMM_PRESENT)) return;
-    pmm_free_page(*pte & 0xFFFFF000);
+    if (!pte || !(*pte & VMM_PRESENT)) { irq_restore(flags); return; }
+    uint32_t frame = *pte & 0xFFFFF000;
     *pte = 0;
-    if (read_cr3() == pd_phys) 
+    if (read_cr3() == pd_phys)
         __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
+    pmm_free_page(frame);
+    irq_restore(flags);
 }
 
 uint32_t vmm_create_directory(void) {

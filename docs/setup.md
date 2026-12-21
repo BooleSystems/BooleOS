@@ -260,7 +260,7 @@ what `-no-reboot` in the plain `make run` would do (see `docs/safemode.md`).
 
 `make run-net` is `make run` plus an explicit e1000 card on a user-mode network backend and a packet dump in `build/net.pcap` (see `docs/network.md`).
 
-`make test` is the headless harness: it builds into `build-test/` (never `build/`), boots QEMU without a display once per case and prints a PASS/FAIL table. It needs the same tools as `make` plus `qemu-system-x86_64` and `python3` (standard library only). `make test-fast` adds `-icount`: quick, not faithful, never counts as "done". `make test-stable` is the release gate: it builds the release zip and runs the same cases plus the `stable`-only ones against it; it needs `ovmf`, `zip` and `unzip` as well, and a `kernel/version.h` without `-nightly`. Details in `docs/testing.md`.
+`make test` (run it from `tools/`: there is no Makefile at the top of the tree) is the headless harness: it builds into `build-test/` (never `build/`), boots QEMU without a display once per case and prints a PASS/FAIL table. It needs the same tools as `make` plus `qemu-system-x86_64` and `python3` (standard library only). `make test-fast` adds `-icount`: quick, not faithful, never counts as "done". `make test-stable` is the release gate: it builds the release zip and runs the same cases plus the `stable`-only ones against it; it needs `ovmf`, `zip` and `unzip` as well, and a `kernel/version.h` without `-nightly`. Details in `docs/testing.md`.
 
 `make test-elf` builds the kernel's ELF loader (`kernel/elf.c`) for the host and
 tests it on every built user program, plus truncated, corrupted and hostile images
