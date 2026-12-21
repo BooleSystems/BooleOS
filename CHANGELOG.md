@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `1.0.0-nightly`.
+- `tools/prev/` holds the v1.0.0-rc.2 snapshot.
+
 ## [1.0.0-rc.2] - 2026-12-21 - Phase 35: review of the release candidate
 
 A second release candidate: the review of `rc.1` found memory-safety and race problems in the kernel and a few rough edges in the interface. They are fixed here. The ABI is still the 1.0 candidate and is frozen at `v1.0.0`.
