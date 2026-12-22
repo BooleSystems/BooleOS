@@ -11,6 +11,8 @@ int  ata_init(void);
    Returns 0 on success, -1 on error.                 */
 int  ata_read_sector (uint32_t lba, void *buf);
 int  ata_write_sector(uint32_t lba, const void *buf);
+/* FLUSH CACHE, reporting a timeout or an error: 0 or -1. */
+int  ata_flush(void);
 
 /* Sectors on the disk (IDENTIFY words 60-61, LBA28) or 0 if none (Phase 32-B). */
 uint32_t ata_sector_count(void);

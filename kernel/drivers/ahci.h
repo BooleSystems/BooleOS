@@ -25,6 +25,8 @@ int  ahci_vmm_ready(void);
    from any context (process, Safe Mode, crash handler) and take no lock. */
 int  ahci_read_sector (uint32_t lba, void *buf);
 int  ahci_write_sector(uint32_t lba, const void *buf);
+/* FLUSH CACHE EXT: what was written is on the medium. 0 or -1. */
+int  ahci_flush(void);
 
 /* Sectors on the disk (IDENTIFY words 100-103, LBA48) or 0 if not ready. */
 uint32_t ahci_sector_count(void);

@@ -1712,6 +1712,9 @@ static uint32_t sys_disk_io(uint32_t ureq) {
             else if (block_write_sector(lba, g_disk_sec) < 0) ret = NOS_ERR(NOS_EIO);
         }
     }
+    /* A raw write is what an installer does: it is on the medium before
+       the call says so. */
+    if (req.op == NOS_DISK_WRITE && ret == 0 && block_flush() < 0) ret = NOS_ERR(NOS_EIO);
     disk_release();
     return ret;
 }
@@ -1734,6 +1737,7 @@ static uint32_t sys_disk_format(uint32_t ureq) {
     if (!disk_claim()) return NOS_ERR(NOS_EBUSY);
     if (fat16_available()) { disk_release(); return NOS_ERR(NOS_EBUSY); }
     int e = fat_format32((uint32_t)req.start, (uint32_t)req.sectors, req.label);
+    if (e == 0 && block_flush() < 0) e = NOS_EIO;
     if (e == 0 && !fat16_remount()) e = NOS_EIO;
     disk_release();
     return e ? NOS_ERR(e) : 0;

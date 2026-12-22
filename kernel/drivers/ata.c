@@ -568,6 +568,18 @@ int ata_write_sector(uint32_t lba, const void *buf) {
     return 0;
 }
 
+int ata_flush(void) {
+    if (!g_present) return -1;
+    ata_gate_acquire();
+    if (wait_not_busy() < 0) { ata_gate_release(); return -1; }
+    g_irq_fired = 0;
+    outb(g_base + REG_CMD, CMD_FLUSH);
+    int r = process_current() ? ata_wait_irq("flush") : wait_not_busy();
+    if (r >= 0 && (inb(g_base + REG_STATUS) & ATA_SR_ERR)) r = -1;
+    ata_gate_release();
+    return r < 0 ? -1 : 0;
+}
+
 /* ── crash path: polling-only sector I/O ────────────────────────
    Used ONLY from the exception handler (see ata.h). Deliberately does not use
    ata_gate_acquire()/ata_wait_irq()/process_current(): inside an exception

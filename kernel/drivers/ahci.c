@@ -53,6 +53,7 @@
 #define ATA_CMD_IDENTIFY       0xEC
 #define ATA_CMD_READ_DMA_EXT   0x25
 #define ATA_CMD_WRITE_DMA_EXT  0x35
+#define ATA_CMD_FLUSH_EXT      0xEA
 
 /* Upper bound for every MMIO polling loop (reads of an uncached register). */
 #define SPIN_LIMIT 2000000u
@@ -144,7 +145,8 @@ static int run_command(uint8_t ata_cmd, uint32_t lba, int write, int count) {
         if (i == SPIN_LIMIT - 1) goto out_recover;
     }
 
-    g_cmd_list[0].dw0 = 5u | (write ? (1u << 6) : 0u) | (1u << 16);
+    g_cmd_list[0].dw0 = 5u | (write ? (1u << 6) : 0u)
+        | (ata_cmd == ATA_CMD_FLUSH_EXT ? 0u : 1u << 16);   /* FLUSH moves no data: no PRD */
     g_cmd_list[0].prdbc = 0;
     g_cmd_list[0].ctba = (uint32_t)(uintptr_t)&g_table;
     g_cmd_list[0].ctbau = 0;
@@ -293,6 +295,11 @@ int ahci_read_sector(uint32_t lba, void *buf) {
     }
     irq_restore(flags);
     return rc;
+}
+
+int ahci_flush(void) {
+    if (!g_ready) return -1;
+    return run_command(ATA_CMD_FLUSH_EXT, 0, 0, 0);
 }
 
 int ahci_write_sector(uint32_t lba, const void *buf) {
