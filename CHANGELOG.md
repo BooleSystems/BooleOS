@@ -26,11 +26,14 @@ at the time.
 
 ### Changed
 - `kernel/version.h` is `1.0.0-nightly`.
+- The changelog holds the releases of the `release-0.34` maintenance branch (0.34.2 to 0.34.4) below the release candidates, ordered by version, and each candidate says which of them it includes. CLAUDE.md has the rule for the next ones.
 - `tools/prev/` holds the v1.0.0-rc.3 snapshot.
 
 ## [1.0.0-rc.3] - 2026-12-22 - Phase 35: review of the second release candidate
 
 The third release candidate of 1.0, from two reviews of rc.2. It has security fixes: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system call numbers and structures of rc.2 are unchanged; three error codes changed (below).
+
+Includes the fixes of 0.34.4 (maintenance branch `release-0.34`, entry below).
 
 ### Changed
 - `kernel/version.h` is `1.0.0-rc.3`; selftest at 55 tests.
@@ -59,6 +62,8 @@ The third release candidate of 1.0, from two reviews of rc.2. It has security fi
 
 A second release candidate: the review of `rc.1` found memory-safety and race problems in the kernel and a few rough edges in the interface. They are fixed here. The ABI is still the 1.0 candidate and is frozen at `v1.0.0`.
 
+Includes the fixes of 0.34.2 and 0.34.3 (maintenance branch `release-0.34`, entries below).
+
 ### Security
 - Memory-safety and ordering fixes in the kernel: the screen, the heap, the FAT file system, process start and exit, `kill`, pipes, the installer and the stacks. As `SECURITY.md` asks for a critical fix, the code, the tag and the image go out together and the explanation follows a few days after the release.
 
@@ -81,6 +86,8 @@ A second release candidate: the review of `rc.1` found memory-safety and race pr
 ## [1.0.0-rc.1] - 2026-12-14 - Phase 35: ABI 1.0 release candidate
 
 This is a release candidate, not 1.0. The interface between programs and the kernel is set to ABI 1.0, but it can still change while the candidates are tested; it is frozen at `v1.0.0`.
+
+Includes the fixes of 0.34.1 (UEFI boot, entry below).
 
 ### Added
 - **DOOM ready to run.** The boot image carries `freedoom1.wad`, the first level of Freedoom 0.13.0, censored (no blood, remains, corpses or gore decorations) and cut down to 5.7 MB, with its licence. `run doom` and Raster's new DOOM tile start it, and a WAD on the disk comes first. The tile asks which WAD to play when there are several. A loading screen shows the keys while the game file is read.
@@ -106,6 +113,53 @@ This is a release candidate, not 1.0. The interface between programs and the ker
 - `exec_pipe` no longer keeps a copy of its input open when it fails halfway.
 - The kernel copies the bootloader's information block before paging starts. GRUB may leave it above 8 MB, where reading the command line later ended in a page fault at boot.
 - The `uefi_boot` test reads the GRUB menu of firmware with a wide console (Fedora's OVMF).
+
+## [0.34.4] - 2026-12-22 - Security fixes [release-0.34]
+
+A third maintenance release on the 0.34 line: security fixes in the kernel entry code and in races between processes, backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on an earlier 0.34 release should upgrade; the details of the fixes follow in a later advisory.
+
+### Changed
+- `kernel/version.h` is `0.34.4`; selftest at 52 tests.
+- The C library has `nos_debug_syscall_dirty()` for tests: a raw call made with a null DS/ES and the direction flag set.
+- Test harness: the `fat32` case waits up to 600 s (was 300 s) for the selftest on the FAT32 disk, which takes about 5 minutes under Bochs on a CI runner.
+
+### Fixed
+- Security: fixes in the kernel entry code and in races between processes (details in a later advisory).
+- A slot reserved for a new process is tied to its creator from the moment it is claimed.
+- `disk_io` and `disk_format` check again for a mounted volume once they hold the disk.
+- `fork()` copies the file table and counts the pipe ends with interrupts off until the child is ready.
+
+## [0.34.3] - 2026-12-22 - Security fixes [release-0.34]
+
+A second maintenance release on the 0.34 line: more kernel race and memory-safety fixes backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. The details of the fixes follow in a later advisory.
+
+### Fixed
+- `fork()` makes the child runnable only after its files are copied, so the timer can no longer run a child with the file table of the slot's previous owner.
+- A program killed inside a disk call no longer leaves the disk marked busy, and `kill` ends a process only if its slot still holds the pid it looked up (closing the victim's files can sleep, and the slot may be reused meanwhile).
+- A process's slot is released only after the disk, file-system and pipe drivers have dropped their pointers to it, so a new process cannot inherit a dead one's lock or wait entry.
+- A pipe with several readers or writers wakes all of them; a process that died while waiting on a pipe is no longer left named in it.
+- Unmapping a user page clears its page-table entry before the frame goes back to the pool, with interrupts off; a file descriptor re-reads the file's first cluster and size when another descriptor rewrote or truncated the file, instead of following a freed cluster chain.
+- The system call entry runs with interrupts off until the call has read its saved registers, so another process's call cannot replace them in between.
+
+### Changed
+- `kernel/version.h` is `0.34.3`.
+- Test harness: the `installer` case waits up to 600 s (was 300 s) for the install and for the installed system's selftest, which take about 5 minutes under Bochs on a CI runner.
+
+## [0.34.2] - 2026-12-21 - Security fixes [release-0.34]
+
+A maintenance release on the 0.34 line: kernel memory-safety and race fixes backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.1 should upgrade; the details of the fixes follow in a later advisory.
+
+### Fixed
+- The framebuffer drawing calls clip every rectangle and pixel row in 64-bit arithmetic, so a row or rectangle that ends left of or above the screen draws nothing, and a framebuffer mode the driver cannot draw into keeps the text console.
+- The kernel heap allocator keeps its block list consistent when the timer switches processes inside a system call.
+- A FAT volume with a damaged or hostile boot sector (sizes that overflow 32 bits, a cluster size that is not a power of two) or a damaged FAT chain (a link outside the volume, a chain that loops) is refused or ends the chain, instead of reading or writing outside the volume or the cached FAT; a file size near 4 GB no longer wraps a read length. A ramfs entry whose offset plus size wraps is treated as corrupt.
+- The argument of `exec()` is passed down to the new process instead of through one kernel global, so two programs started at about the same time can no longer get each other's argument.
+- A kernel stack is 8 KB instead of 4 KB, which a deep file-system call chain could run out of.
+
+### Changed
+- `kernel/version.h` is `0.34.2`.
+- CI also runs on the `release-0.34` maintenance branch, with the release gate.
+- Test harness: the UEFI menu reader accepts the three-digit cursor positions of Fedora's OVMF (the `uefi_boot` case failed on a host with it).
 
 ## [0.34.1] - 2026-12-14 - UEFI boot
 
