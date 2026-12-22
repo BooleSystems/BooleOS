@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `1.0.0-nightly`.
+- `tools/prev/` holds the v1.0.0-rc.3 snapshot.
+
 ## [1.0.0-rc.3] - 2026-12-22 - Phase 35: review of the second release candidate
 
 The third release candidate of 1.0, from two reviews of rc.2. It has security fixes: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system call numbers and structures of rc.2 are unchanged; three error codes changed (below).
