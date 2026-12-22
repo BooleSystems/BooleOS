@@ -2785,18 +2785,7 @@ void _start(int argc, char **argv, char **envp) {
     {
         const char *tname = "rc.3: syscall with a null DS and DF set, pipe read of one full chunk";
         const char *why = 0;
-        uint32_t pid = 0;
-        __asm__ volatile ("push %%ds\n\t"
-                          "push %%es\n\t"
-                          "xor %%ecx, %%ecx\n\t"
-                          "mov %%cx, %%ds\n\t"
-                          "mov %%cx, %%es\n\t"
-                          "std\n\t"
-                          "int $0x80\n\t"
-                          "cld\n\t"
-                          "pop %%es\n\t"
-                          "pop %%ds"
-                          : "=a"(pid) : "a"(SYS_GETPID) : "ecx", "memory", "cc");
+        uint32_t pid = (uint32_t)nos_debug_syscall_dirty(SYS_GETPID, 0, 0, 0);
         if (pid != (uint32_t)nos_getpid()) why = "getpid() with a null DS did not return the pid";
         int pf[2];
         if (!why && nos_pipe(pf) == 0) {

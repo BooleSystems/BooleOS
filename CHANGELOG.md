@@ -32,6 +32,7 @@ The third release candidate of 1.0, from two reviews of rc.2. It has security fi
 - A pipe call with every pipe in use is `-EAGAIN` (was `-ENOMEM`), `open` of a directory is `-EISDIR` (was `-ENOENT`), `write_file` on a ramfs file is `-EROFS` (was `-EBADF`).
 - A structure's 1.0 size stays accepted when a later 1.x appends fields to it (docs/compatibility.md, R5).
 - `errno.h` of the C library defines every `NOS_E*`.
+- The C library has `nos_debug_syscall_dirty()` for tests: a raw call made with a null DS/ES and the direction flag set.
 - `fb_info_t` stays at 16 bytes without a size field: more about the screen would come from a new call.
 
 ### Fixed
