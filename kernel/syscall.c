@@ -228,6 +228,9 @@ static uint32_t sys_fork(uintptr_t frame_ptr) {
        that end while the other copy is still genuinely open (see
        docs/pipes.md). ramfs/FAT16 entries aren't refcounted, so
        vfs_dup() is a no-op for them, same as always. */
+    /* Interrupts off until the child is ready: a parent killed between a
+       copied entry and its vfs_dup() would leave a pipe's count wrong. */
+    uint32_t flags = irq_save();
     int child_slot = slot_of(child);
     if (child_slot >= 0) {
         for (uint32_t j = 0; j < FD_PER_PROC; j++) {
@@ -239,6 +242,7 @@ static uint32_t sys_fork(uintptr_t frame_ptr) {
     uint32_t child_pid = child->pid;   /* read before it can run and exit */
     child->reserved_by = 0;
     process_make_ready(child);
+    irq_restore(flags);
     return child_pid;
 }
 
@@ -321,16 +325,19 @@ static void close_all_fds(int slot) {
 }
 
 /* Closes the files of the process in slot, as long as that slot still holds
-   pid: vfs_close() can sleep on the disk, and the process may exit by itself
-   meanwhile (its own exit closes its files) and the slot be reused. */
+   pid: the process may have exited by itself (its own exit closes its files)
+   and the slot been reused. */
 static void close_all_fds_of(int slot, uint32_t pid) {
     if (slot < 0) return;
-    for (uint32_t j = 0; j < FD_PER_PROC; j++) {
-        process_t *p = process_at((uint32_t)slot);
-        if (!p || p->pid != pid || p->state == PROCESS_UNUSED || p->state == PROCESS_ZOMBIE) return;
-        if (fd_table[slot][j].used)
-            vfs_close(&fd_table[slot][j]);
-    }
+    /* vfs_close() does not sleep, so the check and the closes are one
+       interrupt-off section: the slot cannot change owner in between. */
+    uint32_t flags = irq_save();
+    process_t *p = process_at((uint32_t)slot);
+    if (p && p->pid == pid && p->state != PROCESS_UNUSED && p->state != PROCESS_ZOMBIE)
+        for (uint32_t j = 0; j < FD_PER_PROC; j++)
+            if (fd_table[slot][j].used)
+                vfs_close(&fd_table[slot][j]);
+    irq_restore(flags);
 }
 
 /* A child reserved by SYS_EXEC_PIPE (spawned PROCESS_BLOCKED, made ready only

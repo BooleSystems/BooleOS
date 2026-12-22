@@ -350,8 +350,12 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
     }
     /* A program that took the screen (SYS_FB_TAKE) gives it back when it
        exits, however it exits, so the console is drawn again. */
-    if (process && vga_fb_owner() == (int)process->pid)
-        vga_fb_release((int)process->pid);
+    if (process) {
+        uint32_t f = irq_save();
+        if ((!expect_pid || process->pid == expect_pid) && vga_fb_owner() == (int)process->pid)
+            vga_fb_release((int)process->pid);
+        irq_restore(f);
+    }
 
     /* Frees the whole address space right here (Phase 23-B): the process's
        reference to each user page (a page still shared copy-on-write with
@@ -389,8 +393,9 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
        of the same process must not both free its directory (the second
        sees PROCESS_UNUSED and returns). */
     uint32_t flags = irq_save();
-    if (!process || process->state == PROCESS_UNUSED || process->state == PROCESS_ZOMBIE) {
-        irq_restore(flags);   /* gone, or another exit of it is already finishing */
+    if (!process || process->state == PROCESS_UNUSED || process->state == PROCESS_ZOMBIE ||
+        (expect_pid && process->pid != expect_pid)) {
+        irq_restore(flags);   /* gone, another exit of it is already finishing, or the slot was reused */
         return;
     }
     uint32_t cr3 = process->cr3;
