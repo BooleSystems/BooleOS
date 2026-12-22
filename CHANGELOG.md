@@ -22,10 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [1.0.0-rc.3] - 2026-12-22 - Phase 35: review of the second release candidate
+
+The third release candidate of 1.0, from two reviews of rc.2. It has security fixes: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system call numbers and structures of rc.2 are unchanged; three error codes changed (below).
 
 ### Changed
-- `kernel/version.h` is `1.0.0-nightly`.
+- `kernel/version.h` is `1.0.0-rc.3`; selftest at 55 tests.
 - `tools/prev/` holds the v1.0.0-rc.2 snapshot.
 - A pipe call with every pipe in use is `-EAGAIN` (was `-ENOMEM`), `open` of a directory is `-EISDIR` (was `-ENOENT`), `write_file` on a ramfs file is `-EROFS` (was `-EBADF`).
 - A structure's 1.0 size stays accepted when a later 1.x appends fields to it (docs/compatibility.md, R5).
@@ -33,6 +35,7 @@ at the time.
 - `fb_info_t` stays at 16 bytes without a size field: more about the screen would come from a new call.
 
 ### Fixed
+- Security: fixes in the kernel entry code and in races between processes (details in a later advisory).
 - `read` from a pipe returns what it holds; it waited for more when exactly one internal chunk had been written.
 - `kill` waits for the target to leave a file system operation, so a rename or a write is never left half done.
 - A whole-file write puts the new cluster chain on disk before the directory entry points at it; on a full disk the file is emptied first.
