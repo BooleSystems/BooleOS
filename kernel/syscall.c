@@ -155,9 +155,31 @@ static int copy_from_user(process_t *cur, void *kdst, uaddr_t usrc, uint32_t len
    answer). 0, or the error to return. `known` is the kernel's size; 1.0 has
    no older size, so a smaller one is refused too. */
 #define USER_STRUCT_MAX 4096u
-static int user_struct_extra(process_t *cur, uaddr_t u, uint32_t size, uint32_t known) {
-    if (size < known) return -NOS_EINVAL;
-    if (size == known) return 0;
+/* R5: the size of each structure as ABI 1.0 first had it. A structure may
+   grow at the end in a later 1.x; a program built before passes the old size,
+   which stays accepted: only the first size bytes are read or written, and a
+   field it does not have reads as 0. These numbers never change. */
+#define SPAWN_SIZE_V1        40u
+#define WAIT_STATUS_SIZE_V1  16u
+#define STAT_SIZE_V1         24u
+#define DIRENT_SIZE_V1       280u
+#define SYSINFO_SIZE_V1      40u
+#define DISK_INFO_SIZE_V1    40u
+#define DISK_IO_SIZE_V1      32u
+#define DISK_FORMAT_SIZE_V1  40u
+#define ECHO_SIZE_V1         24u
+_Static_assert(sizeof(nos_spawn_t) >= SPAWN_SIZE_V1 && sizeof(nos_wait_status_t) >= WAIT_STATUS_SIZE_V1
+    && sizeof(nos_stat_t) >= STAT_SIZE_V1 && sizeof(nos_dirent_t) >= DIRENT_SIZE_V1
+    && sizeof(nos_sysinfo_t) >= SYSINFO_SIZE_V1 && sizeof(nos_disk_info_t) >= DISK_INFO_SIZE_V1
+    && sizeof(nos_echo_t) >= ECHO_SIZE_V1
+    && sizeof(nos_disk_io_t) >= DISK_IO_SIZE_V1 && sizeof(nos_disk_format_t) >= DISK_FORMAT_SIZE_V1,
+    "a 1.x structure only grows");
+
+static uint32_t struct_len(uint32_t size, uint32_t known) { return size < known ? size : known; }
+
+static int user_struct_extra(process_t *cur, uaddr_t u, uint32_t size, uint32_t v1, uint32_t known) {
+    if (size < v1) return -NOS_EINVAL;
+    if (size <= known) return 0;
     if (size > USER_STRUCT_MAX) return -NOS_EINVAL;
     if (!user_ptr_valid(cur, u, size)) return -NOS_EFAULT;
     for (uint32_t off = known; off < size; ) {
@@ -168,6 +190,14 @@ static int user_struct_extra(process_t *cur, uaddr_t u, uint32_t size, uint32_t 
         off += n;
     }
     return 0;
+}
+
+/* Reads a program's structure of size bytes into dst (known bytes): the
+   fields past size are 0. */
+static int copy_struct_in(process_t *cur, void *dst, uint32_t known, uaddr_t u, uint32_t size) {
+    uint8_t *d = dst;
+    for (uint32_t i = 0; i < known; i++) d[i] = 0;
+    return copy_from_user(cur, dst, u, struct_len(size, known));
 }
 
 /* Same as copy_from_user, opposite direction: writes len bytes from the
@@ -741,10 +771,10 @@ static uint32_t sys_spawn(uint32_t ureq) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t size;
     if (copy_from_user(cur, &size, ureq, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
-    int sbad = user_struct_extra(cur, ureq, size, sizeof(nos_spawn_t));
+    int sbad = user_struct_extra(cur, ureq, size, SPAWN_SIZE_V1, sizeof(nos_spawn_t));
     if (sbad) return (uint32_t)sbad;
     nos_spawn_t rq;
-    if (copy_from_user(cur, &rq, ureq, sizeof rq) != 0) return NOS_ERR(NOS_EFAULT);
+    if (copy_struct_in(cur, &rq, sizeof rq, ureq, size) != 0) return NOS_ERR(NOS_EFAULT);
     if (rq.flags || rq.reserved) return NOS_ERR(NOS_EINVAL);
     if (!rq.name || (rq.name >> 32) || (rq.arg >> 32)) return NOS_ERR(NOS_EFAULT);
     if (rq.stdin_fd < -1 || rq.stdout_fd < -1) return NOS_ERR(NOS_EBADF);
@@ -1133,9 +1163,9 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
     if (pid == 0 || pid == cur->pid) return NOS_ERR(NOS_EINVAL);
     uint32_t size;
     if (copy_from_user(cur, &size, ust, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
-    int sbad = user_struct_extra(cur, ust, size, sizeof(nos_wait_status_t));
+    int sbad = user_struct_extra(cur, ust, size, WAIT_STATUS_SIZE_V1, sizeof(nos_wait_status_t));
     if (sbad) return (uint32_t)sbad;
-    if (!user_ptr_valid(cur, ust, sizeof(nos_wait_status_t))) return NOS_ERR(NOS_EFAULT);
+    if (!user_ptr_valid(cur, ust, struct_len(size, sizeof(nos_wait_status_t)))) return NOS_ERR(NOS_EFAULT);
 
     for (;;) {
         cpu_irq_disable();
@@ -1149,7 +1179,7 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
             cpu_irq_enable();
             nos_wait_status_t st = { size, pid, 0, 0 };
             if (!process_exit_record(pid, &st.how, &st.code)) return NOS_ERR(NOS_ESRCH);
-            if (copy_to_user(cur, ust, &st, sizeof st) != 0) return NOS_ERR(NOS_EFAULT);
+            if (copy_to_user(cur, ust, &st, struct_len(size, sizeof st)) != 0) return NOS_ERR(NOS_EFAULT);
             return 1;
         }
         if (flags & NOS_WAIT_NOHANG) { cpu_irq_enable(); return 0; }
@@ -1184,12 +1214,13 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
 
 /* Reads the size field a program put first in a structure and checks the
    whole structure is writable: 0, or the error to return. */
-static int user_struct_check(process_t *cur, uaddr_t u, uint32_t need) {
+static int user_struct_check(process_t *cur, uaddr_t u, uint32_t v1, uint32_t known, uint32_t *psize) {
     uint32_t size;
     if (copy_from_user(cur, &size, u, sizeof size) != 0) return -NOS_EFAULT;
-    if (size < need) return -NOS_EINVAL;
-    if (!user_ptr_valid(cur, u, need)) return -NOS_EFAULT;
-    return user_struct_extra(cur, u, size, need);
+    if (size < v1) return -NOS_EINVAL;
+    if (!user_ptr_valid(cur, u, struct_len(size, known))) return -NOS_EFAULT;
+    *psize = size;
+    return user_struct_extra(cur, u, size, v1, known);
 }
 
 /* stat(path, st) (0.35, ABI review A5): what path names, in the same order
@@ -1199,7 +1230,8 @@ static uint32_t sys_stat(uint32_t upath, uint32_t ust) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     if (!upath) return NOS_ERR(NOS_EFAULT);
-    int bad = user_struct_check(cur, ust, sizeof(nos_stat_t));
+    uint32_t size = 0;
+    int bad = user_struct_check(cur, ust, STAT_SIZE_V1, sizeof(nos_stat_t), &size);
     if (bad) return (uint32_t)bad;
     char kpath[USER_STR_MAX];
     bad = copy_user_str(cur, (uaddr_t)upath, kpath, USER_STR_MAX);
@@ -1226,7 +1258,7 @@ static uint32_t sys_stat(uint32_t upath, uint32_t ust) {
             else return NOS_ERR(NOS_ENOENT);
         }
     }
-    if (copy_to_user(cur, ust, &st, sizeof st) != 0) return NOS_ERR(NOS_EFAULT);
+    if (copy_to_user(cur, ust, &st, struct_len(size, sizeof st)) != 0) return NOS_ERR(NOS_EFAULT);
     return 0;
 }
 
@@ -1277,7 +1309,8 @@ static uint32_t dir_read_copy(process_t *cur, uaddr_t uent, const nos_stat_t *he
 static uint32_t sys_dir_read(uint32_t upath, uint32_t index, uint32_t uent) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
-    int bad = user_struct_check(cur, uent, sizeof(nos_dirent_t));
+    uint32_t esize = 0;   /* the name is inside V1: what a 1.x adds comes after it */
+    int bad = user_struct_check(cur, uent, DIRENT_SIZE_V1, sizeof(nos_dirent_t), &esize);
     if (bad) return (uint32_t)bad;
 
     uint32_t dir = cur->cwd_cluster;
@@ -1319,7 +1352,8 @@ static uint32_t sys_dir_read(uint32_t upath, uint32_t index, uint32_t uent) {
 static uint32_t sys_sysinfo(uint32_t uinfo) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
-    int bad = user_struct_check(cur, uinfo, sizeof(nos_sysinfo_t));
+    uint32_t size = 0;
+    int bad = user_struct_check(cur, uinfo, SYSINFO_SIZE_V1, sizeof(nos_sysinfo_t), &size);
     if (bad) return (uint32_t)bad;
     nos_sysinfo_t si = { sizeof(nos_sysinfo_t), 0, PROCESS_MAX, PAGE_SIZE, 0, 0, 0 };
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
@@ -1329,7 +1363,7 @@ static uint32_t sys_sysinfo(uint32_t uinfo) {
     si.mem_total = (uint64_t)pmm_total_pages() * PAGE_SIZE;
     si.mem_free = (uint64_t)pmm_free_pages() * PAGE_SIZE;
     si.kheap_free = heap_free_bytes();
-    if (copy_to_user(cur, uinfo, &si, sizeof si) != 0) return NOS_ERR(NOS_EFAULT);
+    if (copy_to_user(cur, uinfo, &si, struct_len(size, sizeof si)) != 0) return NOS_ERR(NOS_EFAULT);
     return 0;
 }
 
@@ -1623,9 +1657,10 @@ static uint32_t sys_disk_info(uint32_t uinfo) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_info_t info;
-    if (copy_from_user(cur, &info, uinfo, sizeof info) < 0) return NOS_ERR(NOS_EFAULT);
-    int sbad = user_struct_extra(cur, uinfo, info.size, sizeof info);
+    uint32_t size = 0;
+    int sbad = user_struct_check(cur, uinfo, DISK_INFO_SIZE_V1, sizeof info, &size);
     if (sbad) return (uint32_t)sbad;
+    if (copy_struct_in(cur, &info, sizeof info, uinfo, size) < 0) return NOS_ERR(NOS_EFAULT);
     if (info.reserved != 0) return NOS_ERR(NOS_EINVAL);
     const char *name = block_backend_name();
     uint32_t n = block_sector_count();
@@ -1638,7 +1673,7 @@ static uint32_t sys_disk_info(uint32_t uinfo) {
     int i = 0;
     for (; i < 7 && name[i]; i++) info.backend[i] = name[i];
     for (; i < 8; i++) info.backend[i] = 0;
-    return copy_to_user(cur, uinfo, &info, sizeof info) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
+    return copy_to_user(cur, uinfo, &info, struct_len(size, sizeof info)) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
 }
 
 static uint8_t g_disk_sec[512];
@@ -1647,9 +1682,10 @@ static uint32_t sys_disk_io(uint32_t ureq) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_io_t req;
-    if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    uint32_t size = 0;
+    int sbad = user_struct_check(cur, ureq, DISK_IO_SIZE_V1, sizeof req, &size);
     if (sbad) return (uint32_t)sbad;
+    if (copy_struct_in(cur, &req, sizeof req, ureq, size) < 0) return NOS_ERR(NOS_EFAULT);
     if (req.reserved != 0) return NOS_ERR(NOS_EINVAL);
     if (req.op != NOS_DISK_READ && req.op != NOS_DISK_WRITE) return NOS_ERR(NOS_EINVAL);
     if (req.count == 0 || req.count > NOS_DISK_IO_MAX) return NOS_ERR(NOS_EINVAL);
@@ -1684,9 +1720,10 @@ static uint32_t sys_disk_format(uint32_t ureq) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_disk_format_t req;
-    if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    uint32_t size = 0;
+    int sbad = user_struct_check(cur, ureq, DISK_FORMAT_SIZE_V1, sizeof req, &size);
     if (sbad) return (uint32_t)sbad;
+    if (copy_struct_in(cur, &req, sizeof req, ureq, size) < 0) return NOS_ERR(NOS_EFAULT);
     if (req.flags != 0 || req.reserved != 0) return NOS_ERR(NOS_EINVAL);
     if (block_backend_name()[0] == 'n') return NOS_ERR(NOS_ENODEV);
     uint64_t total = block_sector_count();
@@ -1723,9 +1760,10 @@ static uint32_t sys_icmp_echo(uint32_t ureq) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     nos_echo_t req;
-    if (copy_from_user(cur, &req, ureq, sizeof req) < 0) return NOS_ERR(NOS_EFAULT);
-    int sbad = user_struct_extra(cur, ureq, req.size, sizeof req);
+    uint32_t size = 0;
+    int sbad = user_struct_check(cur, ureq, ECHO_SIZE_V1, sizeof req, &size);
     if (sbad) return (uint32_t)sbad;
+    if (copy_struct_in(cur, &req, sizeof req, ureq, size) < 0) return NOS_ERR(NOS_EFAULT);
     if (req.seq > 0xFFFFu) return NOS_ERR(NOS_EINVAL);
     uint32_t hz = timer_freq();
     if (hz == 0) return NOS_ERR(NOS_ENODEV);
@@ -1743,7 +1781,7 @@ static uint32_t sys_icmp_echo(uint32_t ureq) {
     }
     if (r < 0) return NOS_ERR(NOS_EIO);
     req.rtt_ns = (uint64_t)(uint32_t)r * (uint64_t)(1000000000u / hz);
-    return copy_to_user(cur, ureq, &req, sizeof req) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
+    return copy_to_user(cur, ureq, &req, struct_len(size, sizeof req)) < 0 ? NOS_ERR(NOS_EFAULT) : 0;
 }
 
 /* SYS_MEM_RESERVE (Phase 34-B). The block sits at a fixed address far above
