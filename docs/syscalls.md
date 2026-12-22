@@ -61,7 +61,7 @@ since 0.29: see [Errors](#errors).
 | 25 | `SYS_FORK` | 0.13 | testing | `fork() → child's pid (parent) / 0 (child), or -EAGAIN (no free slot or no memory)` (duplicates the caller: address space and open fds; since Phase 21 the user pages are shared copy-on-write and copied on the first write, see `docs/memory.md`) |
 | 26 | `SYS_CHDIR` | 0.15 | testing | `chdir(path) → 0, or -ENOENT, -ENOTDIR, -ENODEV, -ENAMETOOLONG, -EFAULT, -EIO` (changes the caller's FAT16 cwd; only mutates it on confirmed success — a missing path, a path naming a file, or an I/O error all leave the cwd untouched) |
 | 27 | `SYS_MKDIR` | 0.15 | testing | `mkdir(path) → 0, or -EEXIST, -ENOENT, -ENOSPC, -ENODEV, -EINVAL, -ENAMETOOLONG, -EFAULT, -EIO` (creates a directory on FAT16; idempotent if a directory of that name already exists, fails if a file does) |
-| 28 | `SYS_PIPE` | 0.16 | testing | `pipe(fds[2]) → 0, or -EFAULT, -EMFILE, -ENOMEM` (creates a pipe; `fds[0]`=read end, `fds[1]`=write end — both plain fds, usable with `SYS_READ`/`SYS_WRITE` like any other. See `docs/pipes.md`.) |
+| 28 | `SYS_PIPE` | 0.16 | testing | `pipe(fds[2]) → 0, or -EFAULT, -EMFILE, -EAGAIN` (every pipe in use) (creates a pipe; `fds[0]`=read end, `fds[1]`=write end — both plain fds, usable with `SYS_READ`/`SYS_WRITE` like any other. See `docs/pipes.md`.) |
 | 29 | `SYS_EXEC_PIPE` | 0.16 | testing | `exec_pipe(name, stdin_fd, stdout_fd) → pid, or the errors of exec and -EBADF (a redirect fd that is not open)` (like `SYS_EXEC` — same name resolution, ramfs then FAT16 — but the new process's fd 0/1 are redirected to the caller's already-open `stdin_fd`/`stdout_fd`; either may be `(uint32_t)-1` for "don't redirect that one". Used by the shell's `cmd1 \| cmd2` and `cmd < file` / `cmd > file` — the kernel copies whatever fd it is given, pipe end or file, see `docs/pipes.md`. No `arg` parameter: all 3 registers are spent on `name`+`stdin_fd`+`stdout_fd`, so a piped command can't also take a `SYS_EXEC`-style argument in this first cut.) |
 | 30 | `SYS_GETCWD` | 0.17 | testing | `getcwd(buf, len) → path length, or -ERANGE, -EFAULT, -EINVAL, -EIO` (writes the caller's cwd as an absolute path — `"/"`, `"/FOO/BAR"`, the names as they are listed, long names included — NUL-terminated into `buf`; `-ERANGE` if `buf` is too small, `-EIO` if the path can't be rebuilt. A process only stores its cwd's *cluster*, so the kernel reconstructs the path by walking up through each directory's `..` entry — see `fat16_get_path()`, `docs/filesystem.md`.) |
 | 31 | `SYS_REBOOT` | 0.17 | testing | `reboot() → does not return; -EIO if the reset had no effect` (keyboard-controller reset, port 0x64 ← 0xFE — `kernel/power.c`) |
@@ -162,8 +162,10 @@ Since 0.35 the errors from below the system calls keep their names too
 not `-EIO`. A stream `write` that fills the disk part way returns the bytes
 that fit, and the next `write` returns `-ENOSPC`. A write to a file deleted
 since it was opened is `-ENOENT`. A write to a pipe with no reader left is
-`-EPIPE`; writing to a pipe's read end, reading from its write end and
-writing to a ramfs file are `-EBADF`. `getarg` copies the whole argument
+`-EPIPE`; writing to a pipe's read end and reading from its write end are
+`-EBADF`; writing to a ramfs file (`write` or `write_file`) is `-EROFS`;
+`open` of a directory is `-EISDIR`; a `read` from a pipe returns what is
+there, without waiting for the rest of the length asked for. `getarg` copies the whole argument
 and its final 0 or nothing: a buffer too small is `-ERANGE` and a null or
 unwritable one `-EFAULT`. `write_file` of 0 bytes maps its errors like any
 other length.

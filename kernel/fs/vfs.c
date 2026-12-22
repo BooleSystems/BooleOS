@@ -64,6 +64,8 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
             return 0;
         }
         if (found < 0) return -NOS_EIO;
+        uint32_t dir = 0;
+        if (fat16_resolve_dir(cwd_cluster, name, &dir) == 1) return -NOS_EISDIR;
     }
 
     return -NOS_ENOENT;
@@ -155,6 +157,7 @@ int vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len) {
 
 int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
     if (!fd || !fd->used) return -NOS_EBADF;
+    if (fd->backend == VFS_RAMFS) return -NOS_EROFS;
     if (fd->backend != VFS_FAT16) return -NOS_EBADF;
     int r = fat16_write_file(fd->parent_cluster, fd->name, buf, len);
     /* The old chain was freed and a new one may start elsewhere: refresh

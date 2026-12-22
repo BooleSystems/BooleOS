@@ -129,6 +129,9 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].state = PROCESS_BLOCKED;
             process_table[i].pid = alloc_pid();
             process_table[i].waiting_for_pid = 0;
+            /* With the claim, so the creator's death cannot leave a blocked
+               slot that nobody reaps. */
+            process_table[i].reserved_by = (start_blocked && process_current()) ? process_current()->pid : 0;
             process_table[i].focus_group = 0;
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
@@ -215,6 +218,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
                PROCESS_READY once the child is fully formed, so
                scheduler_run_once() can't pick it up half-built. */
             process_table[i].state = PROCESS_BLOCKED;
+            process_table[i].reserved_by = parent->pid;
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
             process_table[i].end_code = 0;

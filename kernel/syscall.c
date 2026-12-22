@@ -479,6 +479,10 @@ static uint32_t sys_read(uint32_t fd, char *buf, uint32_t len) {
 
             total += (uint32_t)r;
             if ((uint32_t)r < want) break;   /* short read: EOF mid-chunk */
+            /* A pipe returns what it has: asking it for the rest would block
+               a reader that already holds data (a read of more than one chunk
+               when exactly one chunk was written). */
+            if (f->backend == VFS_PIPE_READ) break;
         }
         return total;
     }
@@ -571,7 +575,7 @@ static uint32_t sys_pipe(uint32_t user_fds) {
     if (slot < 0) return NOS_ERR(NOS_ESRCH);
 
     uint32_t pipe_idx;
-    if (pipe_create(&pipe_idx) < 0) return NOS_ERR(NOS_ENOMEM);   /* every pipe is in use */
+    if (pipe_create(&pipe_idx) < 0) return NOS_ERR(NOS_EAGAIN);   /* every pipe is in use */
 
     int read_j = -1;
     for (uint32_t j = 0; j < FD_PER_PROC; j++) {

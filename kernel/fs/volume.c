@@ -42,7 +42,12 @@ uint32_t volume_base(void) {
         for (int i = 0; i < 4; i++) {
             const uint8_t *e = &g_sec[446 + i * 16];
             uint32_t start = le32(&e[8]), count = le32(&e[12]);
-            if (volume_is_fat_type(e[4]) && start != 0 && count != 0) { counts[n] = count; starts[n++] = start; }
+            /* A partition that runs past the end of the disk (64-bit: the
+               sum can pass 32 bits) is not used. 0 = disk size unknown. */
+            uint64_t end = (uint64_t)start + count;
+            uint32_t disk = block_sector_count();
+            if (volume_is_fat_type(e[4]) && start != 0 && count != 0
+                && end <= 0xFFFFFFFFull && (disk == 0 || end <= disk)) { counts[n] = count; starts[n++] = start; }
         }
         for (int i = 0; i < n; i++) {
             if (block_read_sector(starts[i], g_sec) < 0) continue;
