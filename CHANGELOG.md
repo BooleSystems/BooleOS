@@ -43,6 +43,7 @@ at the time.
 - Media and other unmapped keys and the Pause key type nothing; a key or button release is never dropped by a full queue; a half-received PS/2 mouse packet is discarded.
 - A slot reserved for a new process is tied to its creator from the moment it is claimed.
 - A heap expansion that fails gives its pages back.
+- The `fat32` and `installer` test cases wait 600 s for the selftest under Bochs (the `fat32` run took 300 s and timed out on the CI run).
 
 ## [1.0.0-rc.2] - 2026-12-21 - Phase 35: review of the release candidate
 
