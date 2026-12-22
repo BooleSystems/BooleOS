@@ -9,10 +9,14 @@ extern int errno;
 
 #define EPERM        NOS_EPERM
 #define ENOENT       NOS_ENOENT
+#define ESRCH        NOS_ESRCH
 #define EIO          NOS_EIO
+#define E2BIG        NOS_E2BIG
+#define ENOEXEC      NOS_ENOEXEC
 #define EBADF        NOS_EBADF
 #define EAGAIN       NOS_EAGAIN
 #define ENOMEM       NOS_ENOMEM
+#define EFAULT       NOS_EFAULT
 #define EBUSY        NOS_EBUSY
 #define EEXIST       NOS_EEXIST
 #define ENODEV       NOS_ENODEV
@@ -21,7 +25,13 @@ extern int errno;
 #define EINVAL       NOS_EINVAL
 #define EMFILE       NOS_EMFILE
 #define ENOSPC       NOS_ENOSPC
+#define ESPIPE       NOS_ESPIPE
+#define EROFS        NOS_EROFS
 #define EPIPE        NOS_EPIPE
 #define ERANGE       NOS_ERANGE
+#define ENAMETOOLONG NOS_ENAMETOOLONG
+#define ENOSYS       NOS_ENOSYS
 #define ENOTEMPTY    NOS_ENOTEMPTY
+#define ETIMEDOUT    NOS_ETIMEDOUT
+#define EHOSTUNREACH NOS_EHOSTUNREACH
 #endif

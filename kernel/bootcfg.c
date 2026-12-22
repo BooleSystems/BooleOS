@@ -100,15 +100,18 @@ static int guard_ok(void) {
     uint32_t reserved = (uint32_t)s0[14] | ((uint32_t)s0[15] << 8);
     uint32_t fatsz16  = (uint32_t)s0[22] | ((uint32_t)s0[23] << 8);
     if (bps != SECTOR_SIZE) return 0;
+    uint32_t lba;
     if (fatsz16 != 0) {
         if (reserved <= 1) return 0;
-        g_lba = base + 1;
-        return 1;
+        lba = 1;
+    } else {
+        uint32_t fsinfo = (uint32_t)s0[48] | ((uint32_t)s0[49] << 8);
+        uint32_t backup = (uint32_t)s0[50] | ((uint32_t)s0[51] << 8);
+        lba = 2;
+        if (reserved <= lba || fsinfo == lba || backup == lba || backup + 1 == lba) return 0;
     }
-    uint32_t fsinfo = (uint32_t)s0[48] | ((uint32_t)s0[49] << 8);
-    uint32_t backup = (uint32_t)s0[50] | ((uint32_t)s0[51] << 8);
-    uint32_t lba = 2;
-    if (reserved <= lba || fsinfo == lba || backup == lba || backup + 1 == lba) return 0;
+    /* On either FAT type the sector is taken only if it is empty or already
+       ours: something else may keep data in the reserved area. */
     if (block_read_sector(base + lba, s0) < 0) return 0;
     if (!has_magic((const char *)s0)) {
         for (int i = 0; i < SECTOR_SIZE; i++) if (s0[i]) return 0;

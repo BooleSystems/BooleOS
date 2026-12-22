@@ -1661,6 +1661,9 @@ static uint32_t sys_disk_io(uint32_t ureq) {
     if (!user_ptr_valid(cur, ubuf, req.count * 512u)) return NOS_ERR(NOS_EFAULT);
     if (fat16_available()) return NOS_ERR(NOS_EBUSY);
     if (!disk_claim()) return NOS_ERR(NOS_EBUSY);
+    /* Checked again with the disk held: a format can have mounted a volume
+       between the check above and the claim. */
+    if (fat16_available()) { disk_release(); return NOS_ERR(NOS_EBUSY); }
     uint32_t ret = 0;
     for (uint32_t i = 0; i < req.count && ret == 0; i++) {
         uint32_t lba = (uint32_t)req.lba + i;
@@ -1692,6 +1695,7 @@ static uint32_t sys_disk_format(uint32_t ureq) {
     req.label[11] = 0;
     if (fat16_available()) return NOS_ERR(NOS_EBUSY);
     if (!disk_claim()) return NOS_ERR(NOS_EBUSY);
+    if (fat16_available()) { disk_release(); return NOS_ERR(NOS_EBUSY); }
     int e = fat_format32((uint32_t)req.start, (uint32_t)req.sectors, req.label);
     if (e == 0 && !fat16_remount()) e = NOS_EIO;
     disk_release();

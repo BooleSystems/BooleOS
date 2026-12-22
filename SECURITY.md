@@ -16,6 +16,10 @@ Useful things to include: the version or commit, what you did, what you expected
 
 This is a hobby project. There is no formal response time and no bug bounty, and replies are best effort. The maintainer does commit to confirming that the report arrived and to not ignoring it.
 
+## By design
+
+BooleOS has no users or permissions. Any program can end any other (`kill`), reboot or power off the machine, and read, write or format the raw disk (`disk_io`, `disk_format`, refused only while a volume is mounted). That is not a vulnerability; a program that can do one of these without the call for it, or that can corrupt or read the kernel or another program's memory, is.
+
 ## Technical notes
 
 How userland pointers are validated before the kernel touches them, the memory-safety bugs fixed in Phase 14, and the rule that the ELF loader does not trust the file (Phase 19) are described in [docs/security.md](docs/security.md). They are not repeated here.
