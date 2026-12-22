@@ -29,6 +29,7 @@ A third maintenance release on the 0.34 line: security fixes in the kernel entry
 ### Changed
 - `kernel/version.h` is `0.34.4`; selftest at 52 tests.
 - The C library has `nos_debug_syscall_dirty()` for tests: a raw call made with a null DS/ES and the direction flag set.
+- Test harness: the `fat32` case waits up to 600 s (was 300 s) for the selftest on the FAT32 disk, which takes about 5 minutes under Bochs on a CI runner.
 
 ### Fixed
 - Security: fixes in the kernel entry code and in races between processes (details in a later advisory).
