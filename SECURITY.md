@@ -4,7 +4,7 @@ BooleOS is a hobby operating system, pre-1.0, written by one maintainer with AI 
 
 ## Supported versions
 
-Only the latest released tag gets security fixes. Today that is `v1.0.0-rc.2`. This line is updated whenever a new version is released.
+Only the latest released tag gets security fixes. Today that is `v1.0.0-rc.3`. This line is updated whenever a new version is released.
 
 `current` and `nightly` are development branches and come with no guarantee. There is no long-term-support table: an older release is not patched, upgrade to the latest tag.
 
@@ -15,6 +15,10 @@ Report it in private with [Report a vulnerability](https://github.com/BooleSyste
 Useful things to include: the version or commit, what you did, what you expected and what happened, and a way to reproduce it (a program, a shell session, a QEMU command line).
 
 This is a hobby project. There is no formal response time and no bug bounty, and replies are best effort. The maintainer does commit to confirming that the report arrived and to not ignoring it.
+
+## By design
+
+BooleOS has no users or permissions. Any program can end any other (`kill`), reboot or power off the machine, and read, write or format the raw disk (`disk_io`, `disk_format`, refused only while a volume is mounted). That is not a vulnerability; a program that can do one of these without the call for it, or that can corrupt or read the kernel or another program's memory, is.
 
 ## Technical notes
 

@@ -15,7 +15,7 @@
  *     Shift bits (what `edit` reads);
  *   - mouse motion and buttons are events only, never characters;
  *   - reading one queue leaves the others alone, flush empties them;
- *   - a full queue drops new entries and keeps the old ones intact, and the
+ *   - a full queue merges motion, never loses a release, and the
  *     indexes wrap correctly after many rounds.
  *
  * Prints one line per check and "ALL OK" at the end; exit status 1 on any
@@ -110,16 +110,25 @@ int main(void) {
     input_flush_events();
     check(input_read_event(&ev) == 0, "input_flush_events() empties the event queue");
 
-    /* 7. full queue: 255 entries fit (one slot stays free), the rest drop */
+    /* 7. full queue: the last 32 of the 255 slots are kept for releases, so 223
+       motions are queued and the later ones are added to the last of them */
     uint32_t before = input_event_count();
     for (int i = 0; i < 300; i++) input_move(16, i + 1, 0);
     int n = 0, in_order = 1;
     while (input_read_event(&ev)) {
-        if (ev.dx != n + 1) in_order = 0;
         n++;
+        if (ev.dx != (n < 223 ? n : (223 + 300) * 78 / 2)) in_order = 0;
     }
-    check(n == 255 && in_order, "a full queue keeps the first 255 events intact and drops the rest");
+    check(n == 223 && in_order, "a full queue merges further motion into the last entry");
     check(input_event_count() - before == 300, "every event pushed is counted, dropped ones too");
+
+    /* releases get in even when nothing else does: past 255 the oldest goes */
+    for (int i = 0; i < 300; i++) input_move(16, 1, 0);
+    for (int i = 0; i < 40; i++) input_button(16, BTN_LEFT, 0);
+    n = 0;
+    int ups = 0;
+    while (input_read_event(&ev)) { n++; if (ev.type == INPUT_EV_BUTTON_UP) ups++; }
+    check(n == 255 && ups == 40, "a release is never dropped");
 
     /* 8. wrap-around: many rounds of push and read */
     ok = 1;

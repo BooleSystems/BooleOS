@@ -36,6 +36,7 @@ void power_reboot_request(void) {
 }
 
 int power_reboot(void) {
+    (void)block_flush();   /* best effort: no disk is not a reason to stay on */
     power_reboot_request();
 
     wait_for_request_to_take_effect();
@@ -44,6 +45,7 @@ int power_reboot(void) {
 }
 
 int power_shutdown(void) {
+    (void)block_flush();
     uint8_t bus, dev, fn;
     if (!pci_find_device(PIIX4_VENDOR, PIIX4_PM_DEVICE, &bus, &dev, &fn)) {
         console_puts(msg(MSG_POWER_SHUTDOWN_UNSUPPORTED));

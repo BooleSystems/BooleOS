@@ -180,6 +180,8 @@ int fat16_rename(uint32_t dir_cluster, const char *old_path, const char *new_pat
 /* process_exit() calls this: a process killed in the middle of a file system
    call gives the lock back (Phase 30). */
 struct process;
+/* 1 while the process is inside a file system operation (holds the lock). */
+int fat16_held_by(const struct process *process);
 void fat16_process_exited(struct process *process);
 
 #endif

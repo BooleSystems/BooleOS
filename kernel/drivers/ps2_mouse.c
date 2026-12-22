@@ -14,6 +14,7 @@
 
 #include "ps2_mouse.h"
 #include "../input.h"
+#include "../timer.h"
 #include "arch/io.h"
 #include "arch/interrupts.h"
 #include "arch/cpu.h"
@@ -123,6 +124,13 @@ static void mouse_irq(uint32_t int_no) {
     /* A keyboard byte: IRQ1 reads it. Reading it here would take a key away
        from the keyboard driver. */
     if (!(st & ST_AUX)) return;
+    /* The three bytes of a packet come together. After a 50 ms gap the rest
+       of a half-received one is not coming: start over, or every packet from
+       here on would be read one byte out of step. */
+    static uint32_t last;
+    uint32_t now = timer_get_ticks();
+    if (g_have && now - last > timer_freq() / 20) { g_have = 0; g_dropped++; }
+    last = now;
     ps2_mouse_byte(inb(PS2_DATA));
 }
 

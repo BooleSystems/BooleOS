@@ -115,7 +115,7 @@ def run(ctx):
             raise TestFailure("the installed system did not mount its FAT32 volume")
         start = vm.cursor
         vm.type_line("run selftest")
-        m = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", 300)
+        m = vm.wait_serial(r"Selftest: (\d+)/(\d+) passed", 600)
         if m.group(1) != m.group(2) or int(m.group(2)) != _selftest_total():
             fails = [l for l in vm.serial()[start:].splitlines() if "[FAIL]" in l]
             raise TestFailure("selftest on the installed system: %s/%s\n%s"

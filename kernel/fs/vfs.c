@@ -5,6 +5,7 @@
 #include "fat16.h"
 #include "../ramfs.h"
 #include "../pipe.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 /* Another fd of the same file may have grown, rewritten or truncated it since
@@ -64,6 +65,8 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
             return 0;
         }
         if (found < 0) return -NOS_EIO;
+        uint32_t dir = 0;
+        if (fat16_resolve_dir(cwd_cluster, name, &dir) == 1) return -NOS_EISDIR;
     }
 
     return -NOS_ENOENT;
@@ -155,6 +158,7 @@ int vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len) {
 
 int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
     if (!fd || !fd->used) return -NOS_EBADF;
+    if (fd->backend == VFS_RAMFS) return -NOS_EROFS;
     if (fd->backend != VFS_FAT16) return -NOS_EBADF;
     int r = fat16_write_file(fd->parent_cluster, fd->name, buf, len);
     /* The old chain was freed and a new one may start elsewhere: refresh
@@ -172,11 +176,16 @@ int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
 
 void vfs_close(vfs_fd_t *fd) {
     if (!fd) return;
+    /* The entry is marked closed before its pipe end is released, in one
+       interrupt-off section: two closers of one fd (the process itself and a
+       kill) must not release the same reference twice. */
+    uint32_t flags = irq_save();
     if (fd->used) {
+        fd->used = 0;
         if (fd->backend == VFS_PIPE_READ)  pipe_release_read(fd->first);
         if (fd->backend == VFS_PIPE_WRITE) pipe_release_write(fd->first);
     }
-    fd->used = 0;
+    irq_restore(flags);
 }
 
 void vfs_dup(vfs_fd_t *fd) {

@@ -56,11 +56,18 @@ static uint8_t extended(uint8_t make) {
     case 0x5B: return KEY_LEFTMETA;
     case 0x5C: return KEY_RIGHTMETA;
     case 0x2A: case 0x36: return KEY_NONE;   /* fake shifts around PrtSc */
-    default:   return g_plain[make];
+    /* The navigation block, whose codes are the keypad's own. */
+    case 0x47: case 0x48: case 0x49: case 0x4B: case 0x4D:
+    case 0x4F: case 0x50: case 0x51: case 0x52: case 0x53:
+        return g_plain[make];
+    /* Anything else (media and power keys, PrtSc, unknown) is not a key
+       here: read as the plain code it would type a letter. */
+    default:   return KEY_NONE;
     }
 }
 
 static int g_e0 = 0;
+static int g_e1_skip = 0;
 static int g_dropped = 0;
 
 int keyboard_dropped_at_init(void) { return g_dropped; }
@@ -80,7 +87,10 @@ static void keyboard_callback(uint32_t int_no) {
     uint8_t sc = inb(KB_DATA_PORT);
 
     if (sc == 0xE0) { g_e0 = 1; return; }
-    if (sc == 0xE1) { g_e0 = 0; return; }   /* Pause: not mapped */
+    /* Pause sends E1 1D 45, then E1 9D C5: not mapped, and the two bytes
+       after each E1 must not read as Ctrl and Num Lock. */
+    if (sc == 0xE1) { g_e0 = 0; g_e1_skip = 2; return; }
+    if (g_e1_skip) { g_e1_skip--; return; }
 
     uint8_t make = sc & 0x7F;
     uint8_t code = g_e0 ? extended(make) : g_plain[make];

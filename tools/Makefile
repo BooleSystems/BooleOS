@@ -296,7 +296,7 @@ test-elf: user
 # key, button and mouse events. No QEMU, no USB device.
 test-input:
 	@mkdir -p $(BUILD)
-	gcc -std=gnu99 -O1 -Wall -Wextra -I$(ROOT)/kernel \
+	gcc -std=gnu99 -O1 -Wall -Wextra -I$(ROOT)/kernel -I$(ROOT)/tools/hoststub \
 	    -o $(BUILD)/test_input_queue $(ROOT)/tools/test_input_queue.c $(ROOT)/kernel/input.c
 	$(BUILD)/test_input_queue
 

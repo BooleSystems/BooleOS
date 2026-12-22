@@ -129,9 +129,13 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].state = PROCESS_BLOCKED;
             process_table[i].pid = alloc_pid();
             process_table[i].waiting_for_pid = 0;
+            /* With the claim, so the creator's death cannot leave a blocked
+               slot that nobody reaps. */
+            process_table[i].reserved_by = (start_blocked && process_current()) ? process_current()->pid : 0;
             process_table[i].focus_group = 0;
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
+            process_table[i].dying = 0;
             process_table[i].end_code = 0;
             process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
@@ -215,8 +219,10 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
                PROCESS_READY once the child is fully formed, so
                scheduler_run_once() can't pick it up half-built. */
             process_table[i].state = PROCESS_BLOCKED;
+            process_table[i].reserved_by = parent->pid;
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
+            process_table[i].dying = 0;
             process_table[i].end_code = 0;
             process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
@@ -350,8 +356,12 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
     }
     /* A program that took the screen (SYS_FB_TAKE) gives it back when it
        exits, however it exits, so the console is drawn again. */
-    if (process && vga_fb_owner() == (int)process->pid)
-        vga_fb_release((int)process->pid);
+    if (process) {
+        uint32_t f = irq_save();
+        if ((!expect_pid || process->pid == expect_pid) && vga_fb_owner() == (int)process->pid)
+            vga_fb_release((int)process->pid);
+        irq_restore(f);
+    }
 
     /* Frees the whole address space right here (Phase 23-B): the process's
        reference to each user page (a page still shared copy-on-write with
@@ -389,8 +399,9 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
        of the same process must not both free its directory (the second
        sees PROCESS_UNUSED and returns). */
     uint32_t flags = irq_save();
-    if (!process || process->state == PROCESS_UNUSED || process->state == PROCESS_ZOMBIE) {
-        irq_restore(flags);   /* gone, or another exit of it is already finishing */
+    if (!process || process->state == PROCESS_UNUSED || process->state == PROCESS_ZOMBIE ||
+        (expect_pid && process->pid != expect_pid)) {
+        irq_restore(flags);   /* gone, another exit of it is already finishing, or the slot was reused */
         return;
     }
     uint32_t cr3 = process->cr3;

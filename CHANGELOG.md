@@ -22,6 +22,33 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [1.0.0-rc.3] - 2026-12-22 - Phase 35: review of the second release candidate
+
+The third release candidate of 1.0, from two reviews of rc.2. It has security fixes: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system call numbers and structures of rc.2 are unchanged; three error codes changed (below).
+
+### Changed
+- `kernel/version.h` is `1.0.0-rc.3`; selftest at 55 tests.
+- `tools/prev/` holds the v1.0.0-rc.2 snapshot.
+- A pipe call with every pipe in use is `-EAGAIN` (was `-ENOMEM`), `open` of a directory is `-EISDIR` (was `-ENOENT`), `write_file` on a ramfs file is `-EROFS` (was `-EBADF`).
+- A structure's 1.0 size stays accepted when a later 1.x appends fields to it (docs/compatibility.md, R5).
+- `errno.h` of the C library defines every `NOS_E*`.
+- The C library has `nos_debug_syscall_dirty()` for tests: a raw call made with a null DS/ES and the direction flag set.
+- `fb_info_t` stays at 16 bytes without a size field: more about the screen would come from a new call.
+
+### Fixed
+- Security: fixes in the kernel entry code and in races between processes (details in a later advisory).
+- `read` from a pipe returns what it holds; it waited for more when exactly one internal chunk had been written.
+- `kill` waits for the target to leave a file system operation, so a rename or a write is never left half done.
+- A whole-file write puts the new cluster chain on disk before the directory entry points at it; on a full disk the file is emptied first.
+- The drive's write cache is flushed after raw disk writes and a format, and before reboot and power off.
+- A partition that runs past the end of the disk is ignored.
+- `disk_io` and `disk_format` check again for a mounted volume once they hold the disk.
+- The boot-config sector of a FAT16 volume is used only when it is empty or BooleOS's own.
+- Media and other unmapped keys and the Pause key type nothing; a key or button release is never dropped by a full queue; a half-received PS/2 mouse packet is discarded.
+- A slot reserved for a new process is tied to its creator from the moment it is claimed.
+- A heap expansion that fails gives its pages back.
+- The `fat32` and `installer` test cases wait 600 s for the selftest under Bochs (the `fat32` run took 300 s and timed out on the CI run).
+
 ## [1.0.0-rc.2] - 2026-12-21 - Phase 35: review of the release candidate
 
 A second release candidate: the review of `rc.1` found memory-safety and race problems in the kernel and a few rough edges in the interface. They are fixed here. The ABI is still the 1.0 candidate and is frozen at `v1.0.0`.

@@ -209,6 +209,8 @@ pids, paths and pointers already fail when they are bad. `SYS_GOTOXY` keeps
 clipping to the screen, because the console size depends on the screen, not
 on the program.
 
+Since 1.0.0-rc.3: the size a structure had in 1.0 is the smallest the kernel accepts, for good. When a later 1.x appends fields, a program built before passes the old size and keeps working: the kernel reads and writes only that many bytes, and takes a field the program does not have as 0 (`kernel/syscall.c`, `*_SIZE_V1`).
+
 ### R6. One error convention, written down
 
 Results from -4095 to -1 are errors, each with a named constant in a shared

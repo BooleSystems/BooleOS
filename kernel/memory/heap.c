@@ -50,23 +50,38 @@ static uintptr_t       heap_end       = HEAP_START;
 // the identity-mapped 4-8 MB, had to take the frame with the same address
 // (pmm_alloc_page_at()), and could not grow once processes owned the pages
 // after it.
+/* A failed expansion gives back the pages it had already mapped: no block
+   was made for them, so they would be lost. */
+static void heap_shrink_to(uint32_t end) {
+    while (heap_end > end) {
+        heap_end -= PAGE_SIZE;
+        uint32_t phys = vmm_get_phys(heap_end);
+        vmm_unmap_page(heap_end);
+        if (phys) pmm_free_page(phys & ~(uint32_t)(PAGE_SIZE - 1));
+    }
+}
+
 static int heap_expand(uint32_t size) {
+    uint32_t start_end = heap_end;
     uint32_t pages_needed = (size + PAGE_SIZE - 1) / PAGE_SIZE;
     uint32_t i;
 
     for (i = 0; i < pages_needed; i++) {
         if (heap_end + PAGE_SIZE > HEAP_MAX) {
             console_puts(msg(MSG_HEAP_ERROR_NO_ROOM_TO));
+            heap_shrink_to(start_end);
             return 0;
         }
         uint32_t phys = pmm_alloc_page();
         if (!phys) {
             console_puts(msg(MSG_HEAP_ERROR_OUT_OF_PHYSICAL));
+            heap_shrink_to(start_end);
             return 0;
         }
         if (vmm_map_page(heap_end, phys, VMM_KERNEL) != 0) {
             pmm_free_page(phys);
             console_puts(msg(MSG_HEAP_ERROR_OUT_OF_PAGE));
+            heap_shrink_to(start_end);
             return 0;
         }
         heap_end += PAGE_SIZE;

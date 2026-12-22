@@ -14,6 +14,7 @@
 // nest; a reader only moves its own tail.
 
 #include "input.h"
+#include "arch/cpu.h"
 
 #define QSIZE 256u   /* power of two; the indexes wrap with & (QSIZE - 1) */
 
@@ -110,11 +111,32 @@ static uint32_t modifiers(void) {
     return m;
 }
 
-/* A full queue drops the new entry, like the PS/2 ring always did. */
+/* The last slots of the queue are kept for releases: a press or a motion is
+   dropped before they are touched. */
+#define EV_RESERVE 32u
+
+/* A release is never lost (a program would see the key held for ever): in a
+   completely full queue it takes the place of the oldest event. Motion that
+   finds no room is added to the motion already at the end of the queue. */
 static void push_event(uint16_t type, uint16_t code, int dx, int dy, uint32_t dev) {
+    uint32_t flags = irq_save();
     uint32_t next = (g_ev_head + 1) & (QSIZE - 1);
+    uint32_t used = (g_ev_head - g_ev_tail) & (QSIZE - 1);
+    int release = type == INPUT_EV_KEY_UP || type == INPUT_EV_BUTTON_UP;
     g_ev_total++;
-    if (next == g_ev_tail) return;
+    if (!release && used >= QSIZE - 1 - EV_RESERVE) {
+        if (type == INPUT_EV_MOVE && used) {
+            input_event_t *last = &g_events[(g_ev_head - 1) & (QSIZE - 1)];
+            if (last->type == INPUT_EV_MOVE && last->device_id == dev) {
+                int x = last->dx + dx, y = last->dy + dy;
+                last->dx = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+                last->dy = (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : y);
+            }
+        }
+        irq_restore(flags);
+        return;
+    }
+    if (next == g_ev_tail) g_ev_tail = (g_ev_tail + 1) & (QSIZE - 1);
     input_event_t *e = &g_events[g_ev_head];
     e->type = type;
     e->code = code;
@@ -123,6 +145,7 @@ static void push_event(uint16_t type, uint16_t code, int dx, int dy, uint32_t de
     e->device_id = dev;
     e->modifiers = modifiers();
     g_ev_head = next;
+    irq_restore(flags);
 }
 
 static void push_char(char c) {
@@ -185,25 +208,39 @@ void input_button(uint32_t device_id, uint16_t button, int down) {
     push_event(down ? INPUT_EV_BUTTON_DOWN : INPUT_EV_BUTTON_UP, button, 0, 0, device_id);
 }
 
+/* The readers run with interrupts on and more than one process can read:
+   each take is one interrupt-off step. */
 int input_read_char(void) {
-    if (g_chars_head == g_chars_tail) return -1;
-    char c = g_chars[g_chars_tail];
-    g_chars_tail = (g_chars_tail + 1) & (QSIZE - 1);
-    return (int)(unsigned char)c;
+    uint32_t flags = irq_save();
+    int r = -1;
+    if (g_chars_head != g_chars_tail) {
+        r = (unsigned char)g_chars[g_chars_tail];
+        g_chars_tail = (g_chars_tail + 1) & (QSIZE - 1);
+    }
+    irq_restore(flags);
+    return r;
 }
 
 int input_read_legacy_raw(void) {
-    if (g_raw_head == g_raw_tail) return -1;
-    uint16_t v = g_raw[g_raw_tail];
-    g_raw_tail = (g_raw_tail + 1) & (QSIZE - 1);
-    return (int)v;
+    uint32_t flags = irq_save();
+    int r = -1;
+    if (g_raw_head != g_raw_tail) {
+        r = g_raw[g_raw_tail];
+        g_raw_tail = (g_raw_tail + 1) & (QSIZE - 1);
+    }
+    irq_restore(flags);
+    return r;
 }
 
 int input_read_event(input_event_t *ev) {
-    if (g_ev_head == g_ev_tail) return 0;
-    *ev = g_events[g_ev_tail];
-    g_ev_tail = (g_ev_tail + 1) & (QSIZE - 1);
-    return 1;
+    uint32_t flags = irq_save();
+    int got = g_ev_head != g_ev_tail;
+    if (got) {
+        *ev = g_events[g_ev_tail];
+        g_ev_tail = (g_ev_tail + 1) & (QSIZE - 1);
+    }
+    irq_restore(flags);
+    return got;
 }
 
 void input_flush_all(void) {

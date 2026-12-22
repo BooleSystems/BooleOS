@@ -413,6 +413,10 @@ void nos_debug_fault(int kind) {
     nos_arch_fault(kind);
 }
 
+int nos_debug_syscall_dirty(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+    return (int)nos_arch_syscall_dirty(num, a, b, c);
+}
+
 uint32_t nos_debug_flags(void) {
     return nos_arch_flags();
 }

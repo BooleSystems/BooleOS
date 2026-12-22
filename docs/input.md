@@ -68,7 +68,10 @@ A key press with no character (an arrow, F1) goes only to the events and raw
 queues. Shift and Ctrl presses are not queued as characters or raw codes; they
 set the modifier state. The modifier state is shared by all keyboards: Shift
 held on one keyboard and a letter on another gives the capital letter. A full
-queue drops the new entry, never an old one.
+text queue drops the new entry, never an old one. The event queue keeps its last
+32 places for releases: a press or a motion is dropped before they are used (a
+motion is added to the motion at the end of the queue instead), and a release
+that finds the queue completely full takes the place of the oldest event.
 
 The legacy raw queue keeps the editor's 0.25 interface working unchanged with
 a USB keyboard: a USB arrow key arrives as the PS/2 make code of that arrow.

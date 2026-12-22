@@ -72,6 +72,12 @@ int block_write_sector(uint32_t lba, const void *buf) {
     return -1;
 }
 
+int block_flush(void) {
+    if (g_block == BLOCK_ATA)  return ata_flush();
+    if (g_block == BLOCK_AHCI) return ahci_flush();
+    return -1;
+}
+
 int block_read_sector_polled(uint32_t lba, void *buf) {
     if (g_block == BLOCK_ATA)  return ata_crash_read_sector(lba, buf);
     if (g_block == BLOCK_AHCI) return ahci_read_sector(lba, buf);

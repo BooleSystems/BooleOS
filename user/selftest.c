@@ -2779,6 +2779,26 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
+    /* rc.3: the kernel takes nothing from the caller's DS/ES or direction
+       flag (a null DS at int 0x80 once reset the machine), and a read from a
+       pipe returns what is there. */
+    {
+        const char *tname = "rc.3: syscall with a null DS and DF set, pipe read of one full chunk";
+        const char *why = 0;
+        uint32_t pid = (uint32_t)nos_debug_syscall_dirty(SYS_GETPID, 0, 0, 0);
+        if (pid != (uint32_t)nos_getpid()) why = "getpid() with a null DS did not return the pid";
+        int pf[2];
+        if (!why && nos_pipe(pf) == 0) {
+            static char chunk[128], in[256];
+            if (nos_write(pf[1], chunk, sizeof chunk) < 0) why = "could not write into a pipe";
+            else if (nos_read(pf[0], in, sizeof in) != (int)sizeof chunk) why = "a read of 256 from a pipe holding 128 did not return 128";
+            nos_close(pf[0]);
+            nos_close(pf[1]);
+        } else if (!why) why = "nos_pipe() failed";
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));

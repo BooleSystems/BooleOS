@@ -40,6 +40,26 @@ static inline void nos_arch_fault(int kind) {
     }
 }
 
+/* A system call made with DS and ES loaded with the null selector and the
+   direction flag set, as a program that did not clean up after itself would
+   leave them. The kernel must take nothing from either (rc.3). The program's
+   own segments and flag are restored on return. */
+static inline uint32_t nos_arch_syscall_dirty(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+    uint32_t ret;
+    __asm__ volatile ("push %%ds\n\t"
+                      "push %%es\n\t"
+                      "xor %%esi, %%esi\n\t"
+                      "mov %%si, %%ds\n\t"
+                      "mov %%si, %%es\n\t"
+                      "std\n\t"
+                      "int $0x80\n\t"
+                      "cld\n\t"
+                      "pop %%es\n\t"
+                      "pop %%ds"
+        : "=a"(ret) : "0"(num), "b"(a), "c"(b), "d"(c) : "esi", "memory", "cc");
+    return ret;
+}
+
 /* The flags register (EFLAGS) as the program sees it. */
 static inline uint32_t nos_arch_flags(void) {
     uint32_t f;

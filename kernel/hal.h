@@ -89,6 +89,7 @@ const char *block_backend_name(void);
 int block_read_sector(uint32_t lba, void *buf);
 uint32_t block_sector_count(void);   // 512-byte sectors on the disk, 0 if unknown (Phase 32-B)
 int block_write_sector(uint32_t lba, const void *buf);
+int block_flush(void);   /* the drive's write cache to the medium: 0 or -1 */
 
 // Polling-only, interrupt-independent variants for the crash path (an exception
 // handler: interrupts off, scheduler unusable). They take no lock, use no IRQ
