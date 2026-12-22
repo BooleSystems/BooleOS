@@ -36,6 +36,11 @@ static inline void nos_arch_fault(int kind) {
     }
 }
 
+/* No segment state to dirty in 64-bit mode: an ordinary call. */
+static inline uint32_t nos_arch_syscall_dirty(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+    return nos_arch_syscall(num, a, b, c);
+}
+
 /* The flags register (RFLAGS, low 32 bits) as the program sees it. */
 static inline uint32_t nos_arch_flags(void) {
     uint64_t f;

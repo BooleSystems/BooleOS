@@ -5,6 +5,7 @@
 #include "fat16.h"
 #include "../ramfs.h"
 #include "../pipe.h"
+#include "arch/cpu.h"
 #include <stdint.h>
 
 /* Another fd of the same file may have grown, rewritten or truncated it since
@@ -175,11 +176,16 @@ int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
 
 void vfs_close(vfs_fd_t *fd) {
     if (!fd) return;
+    /* The entry is marked closed before its pipe end is released, in one
+       interrupt-off section: two closers of one fd (the process itself and a
+       kill) must not release the same reference twice. */
+    uint32_t flags = irq_save();
     if (fd->used) {
+        fd->used = 0;
         if (fd->backend == VFS_PIPE_READ)  pipe_release_read(fd->first);
         if (fd->backend == VFS_PIPE_WRITE) pipe_release_write(fd->first);
     }
-    fd->used = 0;
+    irq_restore(flags);
 }
 
 void vfs_dup(vfs_fd_t *fd) {

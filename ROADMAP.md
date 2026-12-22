@@ -4,7 +4,7 @@ What is planned. What already shipped is in [CHANGELOG.md](CHANGELOG.md), and ho
 
 ## v1.0.0
 
-`v1.0.0-rc.2` carries the ABI 1.0 candidate ([docs/abi-review-1.0.md](docs/abi-review-1.0.md)) and DOOM ready to run.
+`v1.0.0-rc.3` carries the ABI 1.0 candidate ([docs/abi-review-1.0.md](docs/abi-review-1.0.md)) and DOOM ready to run.
 
 - The owner tests the release candidate on a real PC, DOOM included. A problem found goes out as `v1.0.0-rc.3` and so on; while the candidates are tested, the ABI may still change.
 - `v1.0.0` is tagged only after the owner has tested it and said so. From then on a change follows Phase 29: a new number, the old call kept and marked `obsolete`, and the stored `compat` programs (`tools/compat/1.0/`) are the suite every 1.x kernel must pass in CI.
