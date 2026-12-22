@@ -46,6 +46,9 @@ void pipe_process_exited(process_t *dead) {
 static pipe_t pipe_table[PIPE_MAX];
 
 int pipe_create(uint32_t *out_pipe_idx) {
+    /* Find and claim in one interrupt-off section: two processes must not
+       both take the same free pipe. */
+    uint32_t flags = irq_save();
     for (uint32_t i = 0; i < PIPE_MAX; i++) {
         pipe_t *p = &pipe_table[i];
         if (p->used) continue;
@@ -55,9 +58,11 @@ int pipe_create(uint32_t *out_pipe_idx) {
         p->read_refs = 1;
         p->write_refs = 1;
 
+        irq_restore(flags);
         if (out_pipe_idx) *out_pipe_idx = i;
         return 0;
     }
+    irq_restore(flags);
     return -1;  /* pool exhausted */
 }
 
@@ -142,23 +147,23 @@ int pipe_write(uint32_t pipe_idx, const char *buf, uint32_t len) {
 
 void pipe_add_read_ref(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
-    cpu_irq_disable();
+    uint32_t flags = irq_save();
     pipe_table[pipe_idx].read_refs++;
-    cpu_irq_enable();
+    irq_restore(flags);
 }
 
 void pipe_add_write_ref(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
-    cpu_irq_disable();
+    uint32_t flags = irq_save();
     pipe_table[pipe_idx].write_refs++;
-    cpu_irq_enable();
+    irq_restore(flags);
 }
 
 void pipe_release_read(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
     pipe_t *p = &pipe_table[pipe_idx];
 
-    cpu_irq_disable();
+    uint32_t flags = irq_save();
     if (p->read_refs > 0) p->read_refs--;
 
     if (p->read_refs == 0) {
@@ -166,14 +171,14 @@ void pipe_release_read(uint32_t pipe_idx) {
         wake_waiters(WAIT_KEY(pipe_idx, 1));
     }
     if (p->read_refs == 0 && p->write_refs == 0) p->used = 0;
-    cpu_irq_enable();
+    irq_restore(flags);
 }
 
 void pipe_release_write(uint32_t pipe_idx) {
     if (pipe_idx >= PIPE_MAX) return;
     pipe_t *p = &pipe_table[pipe_idx];
 
-    cpu_irq_disable();
+    uint32_t flags = irq_save();
     if (p->write_refs > 0) p->write_refs--;
 
     if (p->write_refs == 0) {
@@ -181,5 +186,5 @@ void pipe_release_write(uint32_t pipe_idx) {
         wake_waiters(WAIT_KEY(pipe_idx, 0));
     }
     if (p->read_refs == 0 && p->write_refs == 0) p->used = 0;
-    cpu_irq_enable();
+    irq_restore(flags);
 }

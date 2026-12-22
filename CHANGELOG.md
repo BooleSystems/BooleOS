@@ -22,6 +22,20 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.34.4] - 2026-12-22 - Security fixes
+
+A third maintenance release on the 0.34 line: security fixes in the kernel entry code and in races between processes, backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on an earlier 0.34 release should upgrade; the details of the fixes follow in a later advisory.
+
+### Changed
+- `kernel/version.h` is `0.34.4`; selftest at 52 tests.
+- The C library has `nos_debug_syscall_dirty()` for tests: a raw call made with a null DS/ES and the direction flag set.
+
+### Fixed
+- Security: fixes in the kernel entry code and in races between processes (details in a later advisory).
+- A slot reserved for a new process is tied to its creator from the moment it is claimed.
+- `disk_io` and `disk_format` check again for a mounted volume once they hold the disk.
+- `fork()` copies the file table and counts the pipe ends with interrupts off until the child is ready.
+
 ## [0.34.3] - 2026-12-22 - Security fixes
 
 A second maintenance release on the 0.34 line: more kernel race and memory-safety fixes backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. The details of the fixes follow in a later advisory.

@@ -6,6 +6,7 @@
    tool, and expected to grow as more subsystems get their own test. */
 
 #include "lib/booleos.h"
+#include "syscall.h"      /* SYS_GETPID, for a raw call made with a dirty CPU state (test 52) */
 #if defined(__i386__) || defined(__x86_64__)
 #include <cpuid.h>
 
@@ -2285,6 +2286,29 @@ void _start(int argc, char **argv, char **envp) {
             if (!why && b - a < 50000000u) why = "sleep(50) returned before 50 ms";
             if (!why && b - a > 2000000000u) why = "sleep(50) took over 2 s";
             if (!why && nos_sleep(0) != 0) why = "sleep(0) failed";
+        }
+        if (why) st_fail(tname, why);
+        else     st_pass(tname);
+    }
+
+    /* 52. The kernel takes nothing from the caller's DS/ES or direction flag
+       (a null DS at int 0x80 once reset the machine), and a pipe is claimed
+       whole. */
+    {
+        const char *tname = "syscall with a null DS and DF set (34.4)";
+        const char *why = 0;
+        uint32_t pid = (uint32_t)nos_debug_syscall_dirty(SYS_GETPID, 0, 0, 0);
+        if (pid != (uint32_t)nos_getpid()) why = "getpid() with a null DS did not return the pid";
+        int pf[2];
+        if (!why) {
+            if (nos_pipe(pf) != 0) why = "nos_pipe() failed";
+            else {
+                char c = 'x', r = 0;
+                if (nos_write(pf[1], &c, 1) != 1 || nos_read(pf[0], &r, 1) != 1 || r != 'x')
+                    why = "a byte did not pass through a new pipe";
+                nos_close(pf[0]);
+                nos_close(pf[1]);
+            }
         }
         if (why) st_fail(tname, why);
         else     st_pass(tname);

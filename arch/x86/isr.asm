@@ -53,6 +53,33 @@ extern g_syscall_frame
 ; -------------------------------------------------------
 ; idt_flush / lidt
 ; -------------------------------------------------------
+; -------------------------------------------------------
+; A program can load anything it may load into DS/ES/FS/GS (a null selector
+; included) and set DF before it traps or an IRQ lands. Every stub therefore
+; gives the kernel its own data segments and a clear direction flag right
+; after pusha, and puts the flat user segment back on the way to ring 3.
+; DF comes back with EFLAGS on iret.
+; -------------------------------------------------------
+%macro KERNEL_ENTER 0       ; after pusha; clobbers eax (pusha saved it)
+    mov ax, 0x10            ; GDT_KERNEL_DATA
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    cld
+%endmacro
+
+%macro KERNEL_LEAVE 1       ; before popa; %1 = offset of the saved CS from esp
+    test byte [esp + %1], 3
+    jz %%ring0
+    mov ax, 0x23            ; GDT_USER_DATA, RPL 3
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+%%ring0:
+%endmacro
+
 idt_flush:
     mov eax, [esp+4]
     lidt [eax]
@@ -72,10 +99,12 @@ irq%1:
     push dword 0
     push dword (32 + %1)
     pusha
+    KERNEL_ENTER
     mov eax, (32 + %1)
     push eax
     call irq_handler
     add esp, 4
+    KERNEL_LEAVE 44
     popa
     add esp, 8
     iret
@@ -106,6 +135,7 @@ IRQ_STUB i
 ; -------------------------------------------------------
 isr_exc_common:
     pusha
+    KERNEL_ENTER
     mov eax, [esp + 32]   ; int_no
     mov ecx, [esp + 36]   ; err_code
     mov edx, [esp + 40]   ; EIP (from CPU frame)
@@ -116,6 +146,7 @@ isr_exc_common:
     push eax              ; arg1: int_no
     call exception_handler
     add esp, 16
+    KERNEL_LEAVE 44
     popa
     add esp, 8            ; discard int_no + err_code
     iret
@@ -203,6 +234,7 @@ isr128:
     cli                     ; the trap gate keeps IF: no tick may run another syscall's entry
                             ; between this store and syscall_handler() reading it
     pusha                   ; saves eax,ecx,edx,ebx,esp,ebp,esi,edi
+    KERNEL_ENTER
     mov [g_syscall_frame], esp
     ; after pusha: [esp+28]=eax  [esp+16]=ebx  [esp+24]=ecx  [esp+20]=edx
     mov eax, [esp + 28]     ; num   (original eax)
@@ -217,5 +249,6 @@ isr128:
     add esp, 16
     mov [esp + 28], eax     ; write the return value into the pusha frame's EAX slot
 isr128_resume:
+    KERNEL_LEAVE 36         ; a fork() child starts here too
     popa                    ; restore regs; eax = syscall return value (0 for a fresh fork() child)
     iret
