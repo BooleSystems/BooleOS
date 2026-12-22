@@ -1372,6 +1372,13 @@ static uint32_t sys_sysinfo(uint32_t uinfo) {
 static void end_process_slot(uint32_t i, uint32_t pid) {
     process_t *p = process_at(i);
     if (!p || p->pid != pid) return;
+    /* A process in the middle of a file system operation finishes it first:
+       ending it half way would leave a rename or a write half done. */
+    uint32_t f = irq_save();
+    if (p->pid == pid && p != process_current()) p->dying = 1;
+    irq_restore(f);
+    while (p->pid == pid && p != process_current() && p->state != PROCESS_ZOMBIE && fat16_held_by(p))
+        scheduler_sleep_current(1);
     close_all_fds_of((int)i, pid);   /* else its files stay "open" and pipe ends never close */
     reap_reserved_children(pid);
     process_exit_pid(p, pid);        /* a no-op if it exited, or the slot was reused, meanwhile */

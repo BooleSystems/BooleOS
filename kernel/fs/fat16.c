@@ -1315,6 +1315,12 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
     if (needed > free_now) {
         if (needed > free_now + fat16_chain_length(old_first)) return -NOS_ENOSPC;
         replace_in_place = 1;
+        /* The file is emptied on disk before its clusters are reused: a
+           write cut short leaves an empty file, never a name that points at
+           freed or half-written clusters. */
+        de_set_first(entry, 0);
+        entry->size = 0;
+        if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
         fat16_free_chain(old_first);
     }
 
@@ -1347,6 +1353,9 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
         }
         written += (bpc < (len - written)) ? bpc : (len - written);
     }
+
+    /* The new chain is on disk before anything points at it. */
+    if (fat16_flush_fat() < 0) goto fail;
 
     /* update the dir entry: first_cluster and size */
     de_set_first(entry, (len == 0) ? 0 : first_new);
@@ -1970,7 +1979,9 @@ static void fs_lock(void) {
     if (!me) return;
     for (;;) {
         uint32_t f = irq_save();
-        if (!g_fs_owner || g_fs_owner == me) {
+        /* A process being killed takes no new operation: its killer is
+           waiting for it to be outside one (sys_kill()). */
+        if (g_fs_owner == me || (!g_fs_owner && !me->dying)) {
             g_fs_owner = me;
             g_fs_depth++;
             irq_restore(f);
@@ -1989,6 +2000,8 @@ static void fs_unlock(void) {
         g_fs_owner = 0;
     irq_restore(f);
 }
+
+int fat16_held_by(const process_t *process) { return g_fs_owner == process; }
 
 void fat16_process_exited(process_t *process) {
     uint32_t f = irq_save();

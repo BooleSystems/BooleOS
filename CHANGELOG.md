@@ -27,6 +27,22 @@ at the time.
 ### Changed
 - `kernel/version.h` is `1.0.0-nightly`.
 - `tools/prev/` holds the v1.0.0-rc.2 snapshot.
+- A pipe call with every pipe in use is `-EAGAIN` (was `-ENOMEM`), `open` of a directory is `-EISDIR` (was `-ENOENT`), `write_file` on a ramfs file is `-EROFS` (was `-EBADF`).
+- A structure's 1.0 size stays accepted when a later 1.x appends fields to it (docs/compatibility.md, R5).
+- `errno.h` of the C library defines every `NOS_E*`.
+- `fb_info_t` stays at 16 bytes without a size field: more about the screen would come from a new call.
+
+### Fixed
+- `read` from a pipe returns what it holds; it waited for more when exactly one internal chunk had been written.
+- `kill` waits for the target to leave a file system operation, so a rename or a write is never left half done.
+- A whole-file write puts the new cluster chain on disk before the directory entry points at it; on a full disk the file is emptied first.
+- The drive's write cache is flushed after raw disk writes and a format, and before reboot and power off.
+- A partition that runs past the end of the disk is ignored.
+- `disk_io` and `disk_format` check again for a mounted volume once they hold the disk.
+- The boot-config sector of a FAT16 volume is used only when it is empty or BooleOS's own.
+- Media and other unmapped keys and the Pause key type nothing; a key or button release is never dropped by a full queue; a half-received PS/2 mouse packet is discarded.
+- A slot reserved for a new process is tied to its creator from the moment it is claimed.
+- A heap expansion that fails gives its pages back.
 
 ## [1.0.0-rc.2] - 2026-12-21 - Phase 35: review of the release candidate
 

@@ -135,6 +135,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].focus_group = 0;
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
+            process_table[i].dying = 0;
             process_table[i].end_code = 0;
             process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
@@ -221,6 +222,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
             process_table[i].reserved_by = parent->pid;
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
+            process_table[i].dying = 0;
             process_table[i].end_code = 0;
             process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
