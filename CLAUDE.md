@@ -438,6 +438,18 @@ is `stable`.
   `stable`, run `make test`, merge it into `stable`, tagged as a patch (e.g.
   v1.0.1), then merge `stable` back into `current` and `nightly` before
   continuing the work. Never delete or force-push any of the three branches.
+- **Releases of a maintenance branch (`release-0.X`, for example 0.34.4) are
+  copied into the changelog of `nightly` too.** There is one CHANGELOG, ordered
+  by version and not by date: the entry of each maintenance release is copied
+  from its branch with its date and the mark `[release-0.X]`, below the
+  entries of the main line (so 0.34.4 sits under the 1.0 release candidates
+  although it came out later). Every release candidate of the main line gets
+  a line, right after its first paragraph, saying which maintenance releases
+  it includes ("Includes the fixes of 0.34.4"). When 1.0.0 closes, its entry
+  summarizes the changes since 0.34.0, the point where the two lines split,
+  and says that everything from 0.34.1 to the last 0.34.x is included. A
+  security entry keeps the details out until the advisory, as everywhere
+  else. Do this in the same task as the maintenance release.
 - When the work on `nightly` is feature-complete to close a version: final
   polish (README, CHANGELOG, version.h, ROADMAP up to date) → `make test`
   passing → push to `nightly` → CI green → promote to `current` (fast-forward
