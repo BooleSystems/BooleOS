@@ -13,12 +13,13 @@ Do not duplicate README/docs content here. `README.md` is the public front page
 
 ## Current status
 
-Current version: **1.0.0-rc.3** (`kernel/version.h`), a pre-release on
+Current version: **1.0.0-rc.4** (`kernel/version.h`), a pre-release on
 GitHub. Last closed phase: **Phase 35** (ABI review, the 1.0 candidate, DOOM
 ready to run in the boot image, the site demo). rc.2 is the review round on rc.1
 (kernel hardening, two ABI changes: `SYS_MEMINFO` removed, `EROFS`); rc.3 is the
-review round on rc.2 (security fixes, three errno changes, the 1.0 structure sizes kept for good). Next: the
-owner tests rc.3 on a real PC; fixes go out as `rc.4` and so on. `v1.0.0` is tagged only by the
+review round on rc.2 (security fixes, three errno changes, the 1.0 structure sizes kept for good); rc.4 fixes a flaw
+in the entry code rc.3 added. Next: the
+owner tests rc.4 on a real PC; fixes go out as `rc.5` and so on. `v1.0.0` is tagged only by the
 owner's word. `nightly` is `1.0.0-nightly`. The kernel image claims 1-4 MB (linker.ld), and a ramfs module
 GRUB leaves below 8 MB is moved above it (docs/memory.md).
 

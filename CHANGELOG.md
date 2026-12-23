@@ -22,12 +22,19 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [1.0.0-rc.4] - 2026-12-23 - Phase 35: a fix to the third release candidate
+
+The fourth release candidate of 1.0: one more fix in the kernel entry code, which rc.3 had changed. The system call numbers, structures and error codes of rc.3 are unchanged. It has a security fix: everyone on rc.3 should upgrade; its details follow in a later advisory.
+
+Includes the fixes of 0.34.5 (maintenance branch `release-0.34`, entry below).
 
 ### Changed
-- `kernel/version.h` is `1.0.0-nightly`.
-- The changelog holds the releases of the `release-0.34` maintenance branch (0.34.2 to 0.34.4) below the release candidates, ordered by version, and each candidate says which of them it includes. CLAUDE.md has the rule for the next ones.
+- `kernel/version.h` is `1.0.0-rc.4`.
 - `tools/prev/` holds the v1.0.0-rc.3 snapshot.
+- The changelog holds the releases of the `release-0.34` maintenance branch (0.34.2 to 0.34.5) below the release candidates, ordered by version, and each candidate says which of them it includes. CLAUDE.md has the rule for the next ones.
+
+### Fixed
+- Security: a fix in the kernel entry code, in the part added in rc.3 (details in a later advisory).
 
 ## [1.0.0-rc.3] - 2026-12-22 - Phase 35: review of the second release candidate
 
@@ -113,6 +120,16 @@ Includes the fixes of 0.34.1 (UEFI boot, entry below).
 - `exec_pipe` no longer keeps a copy of its input open when it fails halfway.
 - The kernel copies the bootloader's information block before paging starts. GRUB may leave it above 8 MB, where reading the command line later ended in a page fault at boot.
 - The `uefi_boot` test reads the GRUB menu of firmware with a wide console (Fedora's OVMF).
+
+## [0.34.5] - 2026-12-23 - Security fixes [release-0.34]
+
+A fourth maintenance release on the 0.34 line: one more fix in the kernel entry code, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.4 should upgrade; the details of the fix follow in a later advisory.
+
+### Changed
+- `kernel/version.h` is `0.34.5`.
+
+### Fixed
+- Security: a fix in the kernel entry code, in the part added in 0.34.4 (details in a later advisory).
 
 ## [0.34.4] - 2026-12-22 - Security fixes [release-0.34]
 
