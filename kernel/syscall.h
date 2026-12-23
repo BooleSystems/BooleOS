@@ -132,6 +132,10 @@ uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t ar
 struct process;
 void syscall_process_exited(struct process *dead);
 
+/* Called with interrupts off when a process slot is claimed: the slot's table
+   of open files starts empty, whatever its last owner left (rc.5). */
+void syscall_slot_claimed(int slot);
+
 /* A CPU fault in a program (ring 3) ends that program (Phase 30). Called
    from the architecture's exception handler; returns 0 when the fault must
    take the crash path (no process, or the boot shell), else never returns. */

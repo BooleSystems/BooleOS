@@ -16,7 +16,7 @@
 
 #define NOS_ARCH_NAME "x86"
 
-static inline uint32_t nos_arch_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+static inline uintptr_t nos_arch_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
     uint32_t ret;
     __asm__ volatile ("int $0x80"
         : "=a"(ret) : "0"(num), "b"(a), "c"(b), "d"(c) : "memory");
@@ -44,7 +44,7 @@ static inline void nos_arch_fault(int kind) {
    direction flag set, as a program that did not clean up after itself would
    leave them. The kernel must take nothing from either (rc.3). The program's
    own segments and flag are restored on return. */
-static inline uint32_t nos_arch_syscall_dirty(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+static inline uintptr_t nos_arch_syscall_dirty(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
     uint32_t ret;
     __asm__ volatile ("push %%ds\n\t"
                       "push %%es\n\t"

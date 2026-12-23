@@ -262,11 +262,17 @@ static uint32_t sys_fork(uintptr_t frame_ptr) {
        copied entry and its vfs_dup() would leave a pipe's count wrong. */
     uint32_t flags = irq_save();
     int child_slot = slot_of(child);
-    if (child_slot >= 0) {
-        for (uint32_t j = 0; j < FD_PER_PROC; j++) {
-            fd_table[child_slot][j] = fd_table[parent_slot][j];
-            vfs_dup(&fd_table[child_slot][j]);
-        }
+    /* Still the slot this call claimed? Nobody but its creator can end a
+       slot that is not published (sys_kill, rc.5), and the creator is here,
+       so this holds; a row copied into a slot that is not ours would be
+       another process's files (or fork() would return 0 to the parent). */
+    if (child_slot < 0 || child->state != PROCESS_BLOCKED || child->reserved_by != parent->pid) {
+        irq_restore(flags);
+        return NOS_ERR(NOS_EAGAIN);
+    }
+    for (uint32_t j = 0; j < FD_PER_PROC; j++) {
+        fd_table[child_slot][j] = fd_table[parent_slot][j];
+        vfs_dup(&fd_table[child_slot][j]);
     }
 
     uint32_t child_pid = child->pid;   /* read before it can run and exit */
@@ -832,9 +838,9 @@ static uint32_t spawn_with_fds(const char *kname, const char *arg, uint32_t stdi
     p->focus_group = cur->focus_group;
 
     int new_slot = slot_of(p);
-    if (new_slot < 0) {
-        /* shouldn't happen — stay safe rather than leak a stuck slot */
-        process_exit(p);
+    if (new_slot < 0 || p->state != PROCESS_BLOCKED || p->reserved_by != cur->pid) {
+        /* shouldn't happen (nobody else can end a reserved slot) — stay safe */
+        if (new_slot >= 0 && p->reserved_by == cur->pid) process_exit(p);
         return NOS_ERR(NOS_EAGAIN);
     }
 
@@ -1170,8 +1176,7 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
     if (pid == 0 || pid == cur->pid) return NOS_ERR(NOS_EINVAL);
     uint32_t size;
     if (copy_from_user(cur, &size, ust, sizeof size) != 0) return NOS_ERR(NOS_EFAULT);
-    int sbad = user_struct_extra(cur, ust, size, WAIT_STATUS_SIZE_V1, sizeof(nos_wait_status_t));
-    if (sbad) return (uint32_t)sbad;
+    if (size < WAIT_STATUS_SIZE_V1 || size > USER_STRUCT_MAX) return NOS_ERR(NOS_EINVAL);
     if (!user_ptr_valid(cur, ust, struct_len(size, sizeof(nos_wait_status_t)))) return NOS_ERR(NOS_EFAULT);
 
     for (;;) {
@@ -1184,7 +1189,7 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
         }
         if (!alive) {
             cpu_irq_enable();
-            nos_wait_status_t st = { size, pid, 0, 0 };
+            nos_wait_status_t st = { sizeof(nos_wait_status_t), pid, 0, 0 };
             if (!process_exit_record(pid, &st.how, &st.code)) return NOS_ERR(NOS_ESRCH);
             if (copy_to_user(cur, ust, &st, struct_len(size, sizeof st)) != 0) return NOS_ERR(NOS_EFAULT);
             return 1;
@@ -1230,6 +1235,22 @@ static int user_struct_check(process_t *cur, uaddr_t u, uint32_t v1, uint32_t kn
     return user_struct_extra(cur, u, size, v1, known);
 }
 
+/* The same for a structure the kernel only FILLS (stat, dir_read, sysinfo,
+   wait_status; rc.5, ABI review B1): a program built for a later 1.x that
+   passes its bigger structure gets the part this kernel knows, and nothing
+   about the bytes past it is asked: they are the caller's to ignore, so
+   garbage there must not fail the call. The `size` field the kernel writes
+   back is the number of bytes it wrote. */
+static int user_out_check(process_t *cur, uaddr_t u, uint32_t v1, uint32_t known, uint32_t *psize) {
+    uint32_t size;
+    if (copy_from_user(cur, &size, u, sizeof size) != 0) return -NOS_EFAULT;
+    if (size < v1) return -NOS_EINVAL;
+    if (size > USER_STRUCT_MAX) return -NOS_EINVAL;
+    if (!user_ptr_valid(cur, u, struct_len(size, known))) return -NOS_EFAULT;
+    *psize = size;
+    return 0;
+}
+
 /* stat(path, st) (0.35, ABI review A5): what path names, in the same order
    open() looks: the boot image first, then the disk. A directory is found
    too, which open() does not do. */
@@ -1238,7 +1259,7 @@ static uint32_t sys_stat(uint32_t upath, uint32_t ust) {
     if (!cur) return NOS_ERR(NOS_ESRCH);
     if (!upath) return NOS_ERR(NOS_EFAULT);
     uint32_t size = 0;
-    int bad = user_struct_check(cur, ust, STAT_SIZE_V1, sizeof(nos_stat_t), &size);
+    int bad = user_out_check(cur, ust, STAT_SIZE_V1, sizeof(nos_stat_t), &size);
     if (bad) return (uint32_t)bad;
     char kpath[USER_STR_MAX];
     bad = copy_user_str(cur, (uaddr_t)upath, kpath, USER_STR_MAX);
@@ -1317,7 +1338,7 @@ static uint32_t sys_dir_read(uint32_t upath, uint32_t index, uint32_t uent) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t esize = 0;   /* the name is inside V1: what a 1.x adds comes after it */
-    int bad = user_struct_check(cur, uent, DIRENT_SIZE_V1, sizeof(nos_dirent_t), &esize);
+    int bad = user_out_check(cur, uent, DIRENT_SIZE_V1, sizeof(nos_dirent_t), &esize);
     if (bad) return (uint32_t)bad;
 
     uint32_t dir = cur->cwd_cluster;
@@ -1360,7 +1381,7 @@ static uint32_t sys_sysinfo(uint32_t uinfo) {
     process_t *cur = process_current();
     if (!cur) return NOS_ERR(NOS_ESRCH);
     uint32_t size = 0;
-    int bad = user_struct_check(cur, uinfo, SYSINFO_SIZE_V1, sizeof(nos_sysinfo_t), &size);
+    int bad = user_out_check(cur, uinfo, SYSINFO_SIZE_V1, sizeof(nos_sysinfo_t), &size);
     if (bad) return (uint32_t)bad;
     nos_sysinfo_t si = { sizeof(nos_sysinfo_t), 0, PROCESS_MAX, PAGE_SIZE, 0, 0, 0 };
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
@@ -1376,9 +1397,19 @@ static uint32_t sys_sysinfo(uint32_t uinfo) {
 
 /* Ends process slot i as kill does: its files closed, the children it
    reserved reaped. Never the caller (sys_kill handles that case itself). */
+/* A slot that is still being built (fork, exec, spawn: reserved_by is set
+   until it is published) can only be ended by the process that is building
+   it, which does so by failing the call or by dying (reap_reserved_children).
+   Anyone else would free a half-made address space and leave the creator
+   copying its files into a dead row (ABI review rc.4, A1). */
+static int slot_unpublished_for(const process_t *p, const process_t *killer) {
+    return p->reserved_by != 0 && !(killer && p->reserved_by == killer->pid);
+}
+
 static void end_process_slot(uint32_t i, uint32_t pid) {
     process_t *p = process_at(i);
     if (!p || p->pid != pid) return;
+    if (slot_unpublished_for(p, process_current())) return;
     /* A process in the middle of a file system operation finishes it first:
        ending it half way would leave a rename or a write half done. */
     uint32_t f = irq_save();
@@ -1395,6 +1426,10 @@ static uint32_t sys_kill(uint32_t pid) {
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
         process_t *p = process_at(i);
         if (p && p->pid == pid && p->state != PROCESS_UNUSED) {
+            if (slot_unpublished_for(p, process_current())) return NOS_ERR(NOS_ESRCH);   /* not born yet */
+            /* The system shell is the one process the machine cannot do without:
+               only it can end itself (rc.5, ABI review B9). */
+            if (process_is_system_shell(p) && p != process_current()) return NOS_ERR(NOS_EPERM);
             end_process_slot(i, pid);
             /* Killing itself: process_exit() just freed the address space
                this syscall would return into (and loaded the kernel
@@ -1656,7 +1691,12 @@ static int disk_claim(void) {
     return ok;
 }
 
-static void disk_release(void) { g_disk_busy = 0; g_disk_owner = 0; }
+static void disk_release(void) {
+    uint32_t f = irq_save();   /* disk_claim() and a process's exit read and write both */
+    g_disk_busy = 0;
+    g_disk_owner = 0;
+    irq_restore(f);
+}
 
 /* Called by process_exit() before the slot is free again: a program killed
    (Ctrl+C in the installer) in the middle of a disk call used to keep
@@ -1664,7 +1704,20 @@ static void disk_release(void) { g_disk_busy = 0; g_disk_owner = 0; }
 void syscall_process_exited(process_t *dead) {
     uint32_t f = irq_save();
     if (g_disk_busy && g_disk_owner == dead) { g_disk_busy = 0; g_disk_owner = 0; }
+    /* Its open files are closed here too, with the slot already ZOMBIE: a
+       victim killed while READY can run between the kill's own close and the
+       exit and open something new, and the next process of the slot would
+       inherit it (ABI review rc.4, A2). vfs_close() does not sleep, and a
+       row that was closed is not used any more, so this is a no-op for an
+       ordinary exit. */
+    int slot = slot_of(dead);
+    if (slot >= 0) close_all_fds(slot);
     irq_restore(f);
+}
+
+void syscall_slot_claimed(int slot) {
+    if (slot < 0 || slot >= (int)PROCESS_MAX) return;
+    for (uint32_t j = 0; j < FD_PER_PROC; j++) fd_table[slot][j].used = 0;
 }
 
 static uint32_t sys_disk_info(uint32_t uinfo) {

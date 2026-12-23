@@ -192,3 +192,33 @@ and FAT bounds, the exec argument, fork, exit, kill, pipe and installer
 ordering, the kernel and user stacks) are described in
 [security.md](security.md) after the release, as `SECURITY.md` asks: the
 details follow a few days after the code, the tag and the ISO.
+
+## Review of 1.0.0-rc.4 (decided for rc.5, 2026-12-23)
+
+Two more reviews of the candidate (one by ChatGPT, one by Claude) found some
+defects in the kernel and ten questions about the interface. The first are
+security fixes: they are described in [security.md](security.md) after the
+release, as `SECURITY.md` asks. The ABI stays at 1.0 (the candidate may change
+in place until `v1.0.0`). The author is a machine; it decided each question by
+one rule: **what would we regret after the freeze**, thinking of the x86-64,
+ARM and RISC-V ports. A decision either changes the interface now or writes
+down, with the reason, that it is fixed as it is.
+
+| # | question | decision |
+|---|----------|----------|
+| B1 | An input-class size rule (zero bytes past the end) was also applied to structures the kernel only *fills* (`stat`, `dir_read`, `sysinfo`, `wait_status`): a program built for a later 1.x with a bigger structure and garbage on its stack failed at random on 1.0. | **changed.** Two classes in [compatibility.md](compatibility.md) R5: input structures keep the rule; output structures take any size from the known one up, ignore the bytes past it, write the known part and set `size` to the bytes written. `wait_status` used to write back the caller's size and now writes its own. |
+| B2 | The x86-64 placeholder of libnos returned the call's result as 32 bits, and `nos_mem_reserve()` returns an address through it. | **changed.** `nos_arch_syscall()` returns a register-wide `uintptr_t`; the wrappers that return an `int` cast it, `nos_mem_reserve()` does not. The real 64-bit entry stays for the port, but the type no longer cuts an address. |
+| B3 | `fb_info_t` and `input_event_t` have no size field (no pitch, pixel format or event time); `open` and `create` have no flags. | **kept, written down** (it was decided in rc.3 and rc.2, R-A3): the pixel format is always `0x00RRGGBB`, a program draws with the size it asks; an event with more to say is a new event type, a screen with more to say is a new call, and a call that needs flags is a new call (`open2`), because a number once given is never changed. A program ignores an event type it does not know. Putting a size field in now would change both structures and every program for a promise the system calls already make. |
+| B4 | File descriptors 0, 1 and 2 are not table entries: a redirect takes one of the 8 real descriptors, so a pipeline opens 4 and 5, and `close(3)` can cut a program's own input. | **kept, written down.** What a program may rely on: 0 is input, 1 and 2 are output; descriptors from `open`, `create` and `pipe` are small numbers that it must treat as opaque and must not guess or close unless it opened them; the first number is not promised to be 3, and 8 open files per program is the 1.0 limit. Making 0, 1 and 2 real entries is a change in every program that redirects, for a gain no program asked for. A 1.x may raise the limit (`sysinfo` would carry it in a new field). |
+| B5 | `SYS_PAGEREF` and the `nos_debug_*` calls are in the ABI; `ps`, `readdir`, `pci_list` and `usb_list` print on the console and ignore a redirect. | **kept, written down.** `SYS_PAGEREF` and every `nos_debug_*` helper are outside the promise (C4): a program that ships must not use them. The four printing calls are the text console's interface: a program that wants the data uses `dir_read`, `stat` and `sysinfo`; `ps`, `pci_list` and `usb_list` get a data call in a 1.x when a program needs one. |
+| B6 | Errors differ between calls that look alike (`getcwd` of a null pointer is `-EINVAL`, `getarg` and `read` say `-EFAULT`; `wait(0)` returns 0 while `wait_status(0)` is `-EINVAL`; `write` of 0 bytes to a bad descriptor is 0; pids are `int` in some libnos calls and `uint32_t` in others). | **kept, written down.** Each call's row in [syscalls.md](syscalls.md) lists its errors and that list is the contract, not a likeness between calls. `write` and `read` of 0 bytes return 0 for every descriptor (it is what POSIX does). A pid is a small positive number, so `int` and `uint32_t` are the same bits. |
+| B7 | The program note exists in two forms: the `NT_BOOLEOS_ABI` note with 32+32 bits and the key/value entry `NOS_NOTE_ABI` with 16+16. | **kept, written down.** Both are the same version number: the entry form is what the build tools write; the plain note is the shortest valid file. A major or minor above 65535 does not fit the entry form and is refused there; no version comes near it. |
+| B8 | FS and GS are zero in every program at every entry. | **written down.** They are reserved: a program must not set or depend on them, and a 1.x that adds thread-local storage uses them (a new call to set the base), so that today's programs do not change. |
+| B9 | No permission model: any process can kill the shell, reboot, write the raw disk and format; the 8 pipes are shared by the whole machine. | **changed in part.** `kill` of the system shell by anyone but itself returns `-EPERM` (it was possible to end the one process the machine needs). The rest stays as a documented rule: `kill`, `reboot`, `shutdown`, `disk_io` and `disk_format` may return `-EPERM` in a later 1.x, so a program must handle it. The pipes are a limit (8), not a permission. |
+| B10 | A `read` or `write` that moved some bytes and then met an error returns the bytes and hides the error. | **written down.** It is the same as POSIX: the bytes moved are returned, the error shows at the next call. |
+
+Rejected on the spot: widening any structure or adding a field to `sysinfo`
+(the output rule above makes a later field free), and making descriptors 0 to 2
+real table entries.
+
+The kernel defects of this review are fixed in rc.5; their details follow in the advisory.

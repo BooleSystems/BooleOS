@@ -2745,7 +2745,18 @@ void _start(int argc, char **argv, char **envp) {
             memset(&u, 0, sizeof u);
             u.si.size = sizeof(nos_sysinfo_t) + 8;
             u.raw[sizeof(nos_sysinfo_t) + 3] = 1;
-            if (!why && nos_sysinfo(&u.si) != -NOS_EINVAL) why = "sysinfo with a nonzero byte past the known size was accepted";
+            /* a structure the kernel only fills (rc.5, B1): what a later 1.x program leaves past the
+               known end is its own business, and the size written back is what the kernel wrote */
+            if (!why && nos_sysinfo(&u.si) != 0) why = "sysinfo with garbage past the known size failed";
+            else if (!why && u.si.size != sizeof(nos_sysinfo_t)) why = "sysinfo did not write back the size it filled";
+            else if (!why && u.raw[sizeof(nos_sysinfo_t) + 3] != 1) why = "sysinfo wrote past the known size";
+            if (!why) {
+                union { nos_stat_t st; uint8_t raw[64]; } us;
+                memset(&us, 0xA5, sizeof us);
+                us.st.size = sizeof us;
+                if (nos_stat("/", &us.st) != 0 || us.st.type != NOS_FILE_DIR) why = "stat with a bigger, dirty structure failed";
+                else if (us.raw[sizeof(nos_stat_t)] != 0xA5) why = "stat wrote past the known size";
+            }
         }
         if (!why && nos_wait((int)nos_getpid()) != -NOS_EINVAL) why = "wait() for the caller's own pid did not return -EINVAL";
         if (!why) {

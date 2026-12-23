@@ -182,7 +182,14 @@ numbers are still 32-bit (2 TB); that can widen without an ABI change.
   `kernel/syscall.c`): a size smaller than the structure the kernel knows is
   `-EINVAL`, a larger one is accepted only if every byte past the known end
   is zero (and the whole thing is at most 4096 bytes), and the kernel reads
-  and writes only the bytes it knows. ABI 1.0 has one size of each structure,
+  and writes only the bytes it knows. This is the rule for a structure the
+  program **fills in** (the input class). A structure the kernel **only
+  fills** (the output class: `stat`, `dir_read`, `sysinfo`, `wait_status`,
+  since `1.0.0-rc.5`) takes any size from the known one up to 4096 bytes and
+  asks nothing about the bytes past the end, so a program built for a later
+  1.x that passes its bigger structure does not fail on 1.0 because of what
+  its stack held; the kernel writes the known part and the `size` field comes
+  back as the number of bytes written. ABI 1.0 has one size of each structure,
   so no older program can send a smaller one; a later minor version that adds
   fields keeps the old size working by filling in defaults, and the rule for
   an older size is written then. Since `1.0.0-rc.2` the calls that compared
@@ -422,6 +429,20 @@ Things to settle before 1.0:
 - *Done in 0.29:* the printing calls are documented as output for people,
   free to change and not to be parsed ([syscalls.md](syscalls.md)). Data
   versions come when a program needs one; none does today.
+- *Written down in 1.0.0-rc.5* (the reasons are in
+  [abi-review-1.0.md](abi-review-1.0.md), "Review of 1.0.0-rc.4"):
+  - FS and GS are zero at every entry and reserved: a program must not set or
+    use them, and a later 1.x that adds thread-local storage does it through a
+    new call.
+  - Descriptor 0 is input and 1 and 2 are output. The numbers `open`,
+    `create` and `pipe` return are opaque: a program does not assume the first
+    one is 3, and does not close one it did not open. Eight are open at once.
+  - A `read` or `write` that moved bytes and then met an error returns the
+    bytes; the error shows at the next call. A transfer of 0 bytes returns 0.
+  - The list of errors in a call's row of [syscalls.md](syscalls.md) is the
+    contract for that call. `-EPERM` may come from `kill`, `reboot`,
+    `shutdown`, `disk_io` and `disk_format` in a later 1.x.
+  - `SYS_PAGEREF` and the `nos_debug_*` helpers are outside the promise.
 
 ### R12. Every ABI change is recorded
 

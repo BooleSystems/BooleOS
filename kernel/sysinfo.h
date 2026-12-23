@@ -14,8 +14,9 @@
 #include "abi.h"
 
 /* The program sets size; the kernel fills the rest. 40 bytes. A smaller
-   size is -EINVAL; a larger one is accepted only when the bytes past 40 are
-   zero, and only these fields are written (R5). Memory is in bytes, 64 bits. */
+   size is -EINVAL; a larger one is accepted, whatever it holds past the
+   end, and only these fields are written; `size` comes back as the number
+   of bytes written (R5, an output structure). Memory is in bytes, 64 bits. */
 typedef struct {
     uint32_t size;          /* in: sizeof(nos_sysinfo_t) */
     uint32_t procs;         /* out: processes running now, the caller included */
