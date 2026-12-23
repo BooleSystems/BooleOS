@@ -22,7 +22,9 @@
 
 /* SYS_STAT(path, st). The program sets size; the kernel fills the rest.
    24 bytes. A size smaller than this structure is -EINVAL; a larger one is
-   accepted and only these fields are written (R5). */
+   accepted, whatever it holds past the end, and only these fields are
+   written; `size` comes back as the number of bytes written (R5, an output
+   structure). */
 typedef struct {
     uint32_t size;      /* in: sizeof(nos_stat_t) */
     uint32_t type;      /* out: NOS_FILE_REGULAR or NOS_FILE_DIR */

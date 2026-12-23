@@ -22,6 +22,21 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [1.0.0-rc.5] - 2026-12-23 - Phase 35: review of the fourth release candidate
+
+The fifth release candidate of 1.0, from two reviews of rc.4 (one by ChatGPT, one by Claude). It has security fixes in the kernel: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system call numbers, structures and error codes of rc.4 are unchanged except where listed below.
+
+### Changed
+- `kernel/version.h` is `1.0.0-rc.5`.
+- `tools/prev/` holds the v1.0.0-rc.4 snapshot.
+- **A structure the kernel only fills** (`stat`, `dir_read`, `sysinfo`, `wait_status`) takes any size from the known one up to 4096 bytes and no longer asks for zero bytes past the end: a program built for a later 1.x that passes its bigger structure failed at random on 1.0 when its stack held garbage there. The kernel writes the known part and `size` comes back as the number of bytes written (`wait_status` used to hand back the caller's size). Structures the program fills in keep the old rule (docs/compatibility.md, R5).
+- `kill` of the system shell by any other process is `-EPERM` (it was allowed). `kill` of a process that is still being made is `-ESRCH`, for everyone but its creator.
+- The result of a system call travels as a register-wide `uintptr_t` in libnos (`nos_arch_syscall()`), so `nos_mem_reserve()` keeps an address whole on a 64-bit port.
+- docs/abi-review-1.0.md has the review of rc.4 and what was decided for each question: what changed, and what is fixed as it is and why; docs/compatibility.md R11 lists the rules written down (FS and GS, descriptors 0 to 2, partial transfers, the error lists, the calls outside the promise).
+
+### Fixed
+- Security: fixes in the kernel, in how a process is made and ended, in the disk lock and in the start of a new program (details in a later advisory).
+
 ## [1.0.0-rc.4] - 2026-12-23 - Phase 35: a fix to the third release candidate
 
 The fourth release candidate of 1.0: one more fix in the kernel entry code, which rc.3 had changed. The system call numbers, structures and error codes of rc.3 are unchanged. It has a security fix: everyone on rc.3 should upgrade; its details follow in a later advisory.

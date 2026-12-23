@@ -19,6 +19,10 @@ global jump_to_usermode
 ; kernel left in the registers; nothing may come to depend on that.
 
 jump_to_usermode:
+    cli                     ; the idle loop calls this with IRQs on: a tick between the segment loads
+                            ; would run an IRQ stub that sets DS to the kernel's and, seeing ring 0,
+                            ; never puts the user's back, and the program would start with null
+                            ; segments (rc.4 review, A4). The iret below restores IF from 0x202.
     mov eax, [esp + 4]      ; entry  (destination eip)
     mov ecx, [esp + 8]      ; user_esp
 

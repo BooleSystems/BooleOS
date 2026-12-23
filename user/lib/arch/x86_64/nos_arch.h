@@ -17,11 +17,11 @@
 
 #define NOS_ARCH_NAME "x86_64"
 
-static inline uint32_t nos_arch_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+static inline uintptr_t nos_arch_syscall(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
     uint64_t ret;
     __asm__ volatile ("syscall"
         : "=a"(ret) : "0"((uint64_t)num), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
-    return (uint32_t)ret;
+    return (uintptr_t)ret;   /* the whole register: a call that returns an address must not lose its top half (rc.5, B2) */
 }
 
 static inline void nos_arch_fault(int kind) {
@@ -37,7 +37,7 @@ static inline void nos_arch_fault(int kind) {
 }
 
 /* No segment state to dirty in 64-bit mode: an ordinary call. */
-static inline uint32_t nos_arch_syscall_dirty(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
+static inline uintptr_t nos_arch_syscall_dirty(uint32_t num, uintptr_t a, uintptr_t b, uintptr_t c) {
     return nos_arch_syscall(num, a, b, c);
 }
 

@@ -23,6 +23,8 @@ typedef enum {
 
 typedef void (*process_entry_t)(void *arg);
 
+#define PROCESS_RESERVED_KERNEL 0xFFFFFFFFu   /* reserved_by of a slot the kernel is building for nobody */
+
 typedef struct process {
     uint32_t pid;
     char name[PROCESS_NAME_MAX];
@@ -55,9 +57,13 @@ typedef struct process {
     void *kbuf[2];          /* heap buffers a syscall of this process holds while it can block (0: sys_write_file's
                                copy of the user data, 1: exec()'s copy of a FAT16 program). A process killed
                                mid-syscall never runs again to free them, so process_exit() does. */
-    uint32_t reserved_by;   /* pid of the process that spawned this one with start_blocked=1 and has not
-                               called process_make_ready() yet; 0 otherwise. If that process dies first,
-                               the syscall layer reaps this one (reap_reserved_children()). */
+    uint32_t reserved_by;   /* A slot that is not published yet: the pid of the process that is building it
+                               (fork, or a spawn with start_blocked=1 that has not called
+                               process_make_ready()), or PROCESS_RESERVED_KERNEL when the kernel builds it
+                               with nobody to own it; 0 once it is READY or when the slot is free. Nobody
+                               but that creator can kill a slot like this (rc.5), so its files and stack are
+                               never touched half built. If the creator dies first, the syscall layer reaps
+                               it (reap_reserved_children()). */
     uint32_t focus_group;   /* 0, or the pid of the Raster the Super key opened that this process
                                belongs to (it or a program started from it); see launcher.h.
                                Inherited by exec() and fork() children. */

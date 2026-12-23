@@ -291,7 +291,7 @@ int nos_clock(int which, uint64_t *ns) {
 }
 
 intptr_t nos_mem_reserve(uint32_t bytes) {
-    return (intptr_t)(int32_t)nos_arch_syscall(SYS_MEM_RESERVE, (uintptr_t)(bytes), 0, 0);
+    return (intptr_t)nos_arch_syscall(SYS_MEM_RESERVE, (uintptr_t)(bytes), 0, 0);
 }
 
 int nos_sleep(uint32_t ms) {
