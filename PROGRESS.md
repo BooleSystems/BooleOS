@@ -13,13 +13,13 @@ Do not duplicate README/docs content here. `README.md` is a lean index
 
 ## Current status
 
-Current version: **0.34.4** (`kernel/version.h`). Last closed phase:
+Current version: **0.34.5** (`kernel/version.h`). Last closed phase:
 **Phase 34** (the DOOM port, `user/doom/`, docs/doom.md; the C library in
 libnos; `SYS_MEM_RESERVE` 50 and `SYS_SLEEP` 51, ABI 0.34), released as
 `0.34.0`, tagged `v0.34.0`. The patch release `0.34.1` fixes the black screen
 on UEFI machines (framebuffer in every GRUB entry, framebuffer above 4 GB, a
 ramfs loaded high; case `uefi_boot`). The maintenance release `0.34.2` backports the rc.2 kernel security fixes
-to the 0.34 line (branch `release-0.34`), with no ABI change; `0.34.3` adds the race fixes (fork, kill, exit, pipes, vmm, vfs); `0.34.4` fixes the kernel entry code and more races. The owner's test of DOOM on real hardware
+to the 0.34 line (branch `release-0.34`), with no ABI change; `0.34.3` adds the race fixes (fork, kill, exit, pipes, vmm, vfs); `0.34.4` fixes the kernel entry code and more races; `0.34.5` fixes a flaw in `0.34.4`'s entry code. The owner's test of DOOM on real hardware
 is still to come. Next: Phase 35 (ABI review, freeze, `v1.0.0-rc.1`). Choices made in
 34: one reservation per program at a fixed address (no region list in the
 kernel), all pages taken at the call (no lazy allocation, so no new fault

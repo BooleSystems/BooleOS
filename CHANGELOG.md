@@ -22,6 +22,16 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [0.34.5] - 2026-12-23 - Security fixes
+
+A fourth maintenance release on the 0.34 line: one more fix in the kernel entry code, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.4 should upgrade; the details of the fix follow in a later advisory.
+
+### Changed
+- `kernel/version.h` is `0.34.5`.
+
+### Fixed
+- Security: a fix in the kernel entry code, in the part added in 0.34.4 (details in a later advisory).
+
 ## [0.34.4] - 2026-12-22 - Security fixes
 
 A third maintenance release on the 0.34 line: security fixes in the kernel entry code and in races between processes, backported from the 1.0 line, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on an earlier 0.34 release should upgrade; the details of the fixes follow in a later advisory.

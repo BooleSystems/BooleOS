@@ -72,6 +72,10 @@ extern g_syscall_frame
 %macro KERNEL_LEAVE 1       ; before popa; %1 = offset of the saved CS from esp
     test byte [esp + %1], 3
     jz %%ring0
+    cli                     ; a system call comes back with IF=1: a tick between the
+                            ; segment loads would run an IRQ stub that sets DS to the
+                            ; kernel's and, seeing ring 0, never puts the user's back.
+                            ; iret restores IF from the saved EFLAGS.
     mov ax, 0x23            ; GDT_USER_DATA, RPL 3
     mov ds, ax
     mov es, ax
