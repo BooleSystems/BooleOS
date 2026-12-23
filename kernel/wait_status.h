@@ -22,7 +22,9 @@
 
 /* The program sets size; the kernel fills the rest. 16 bytes. A size
    smaller than this structure is -EINVAL; a larger one (a later program)
-   is accepted and only these fields are written (R5). */
+   is accepted, whatever it holds past the end, and only these fields are
+   written; `size` comes back as the number of bytes written (R5, an output
+   structure). */
 typedef struct {
     uint32_t size;   /* in: sizeof(nos_wait_status_t) */
     uint32_t pid;    /* out: the process that ended */

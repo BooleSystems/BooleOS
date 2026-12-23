@@ -7,7 +7,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v1.0.0-rc.4 - Phase 35: ABI 1.0 release candidate
+ BooleOS v1.0.0-rc.5 - Phase 35: ABI 1.0 release candidate
 ```
 
 BooleOS is a small operating system for PCs, written from zero. It has its own kernel, so there is no Linux or BSD underneath. You start it, you get a launcher, and from there a shell, a text editor and DOOM.

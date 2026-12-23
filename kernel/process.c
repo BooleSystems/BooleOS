@@ -131,7 +131,9 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].waiting_for_pid = 0;
             /* With the claim, so the creator's death cannot leave a blocked
                slot that nobody reaps. */
-            process_table[i].reserved_by = (start_blocked && process_current()) ? process_current()->pid : 0;
+            process_table[i].reserved_by = (start_blocked && process_current()) ? process_current()->pid
+                                                                                 : PROCESS_RESERVED_KERNEL;
+            syscall_slot_claimed((int)i);
             process_table[i].focus_group = 0;
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
@@ -172,7 +174,7 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
     }
     {
         process_t *creator = start_blocked ? process_current() : 0;
-        p->reserved_by = creator ? creator->pid : 0;
+        p->reserved_by = creator ? creator->pid : PROCESS_RESERVED_KERNEL;
         p->kbuf[0] = 0;
         p->kbuf[1] = 0;
     }
@@ -182,8 +184,10 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
        runnable yet" — see the start_blocked parameter doc in
        process.h. Setting it last is what keeps the scheduler from
        ever switching to a slot whose esp/cr3 aren't built yet. */
-    if (!start_blocked)
+    if (!start_blocked) {
+        p->reserved_by = 0;
         p->state = PROCESS_READY;
+    }
     return p;
 }
 
@@ -220,6 +224,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
                scheduler_run_once() can't pick it up half-built. */
             process_table[i].state = PROCESS_BLOCKED;
             process_table[i].reserved_by = parent->pid;
+            syscall_slot_claimed((int)i);
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
             process_table[i].dying = 0;

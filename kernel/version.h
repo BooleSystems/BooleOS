@@ -18,7 +18,7 @@
 #ifndef BOOLEOS_VERSION_H
 #define BOOLEOS_VERSION_H
 
-#define BOOLEOS_VERSION      "1.0.0-nightly"
+#define BOOLEOS_VERSION      "1.0.0-rc.5"
 #define BOOLEOS_PHASE        "35"
 #define BOOLEOS_PHASE_DESC   "ABI 1.0 release candidate"
 
