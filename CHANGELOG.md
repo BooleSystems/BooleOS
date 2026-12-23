@@ -22,6 +22,12 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Changed
+- `kernel/version.h` is `1.0.0-nightly`.
+- `tools/prev/` holds the v1.0.0-rc.5 snapshot.
+
 ## [1.0.0-rc.5] - 2026-12-23 - Phase 35: review of the fourth release candidate
 
 The fifth release candidate of 1.0, from two reviews of rc.4 (one by ChatGPT, one by Claude). It has security fixes in the kernel: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system call numbers, structures and error codes of rc.4 are unchanged except where listed below.
