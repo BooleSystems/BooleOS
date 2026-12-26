@@ -1934,6 +1934,7 @@ static int syscall_holds(uint32_t num) {
     switch (num) {
         case SYS_EXEC: case SYS_EXEC_PIPE: case SYS_SPAWN: case SYS_FORK:
         case SYS_WRITE_FILE: case SYS_READDIR: case SYS_DIR_READ: case SYS_RENAME:
+        case SYS_PIPE: case SYS_MEM_RESERVE:
             return 1;
         default:
             return 0;

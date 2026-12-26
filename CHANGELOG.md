@@ -31,7 +31,7 @@ The sixth release candidate of 1.0, from a review of rc.5. It has security fixes
 ### Changed
 - `kernel/version.h` is `1.0.0-rc.6`.
 - `tools/prev/` holds the v1.0.0-rc.5 snapshot.
-- A `kill` waits while its target is in `fork`, `exec`, `spawn`, a whole-file write, a rename or a directory listing, and ends it as soon as the call is over.
+- A `kill` waits while its target is in `fork`, `exec`, `spawn`, a whole-file write, a rename, a directory listing, `pipe` or a memory reservation, and ends it as soon as the call is over.
 - Up to 16 USB devices are kept (was 4), so a device without a driver no longer leaves a keyboard or mouse out.
 - The selftest has 56 tests.
 
