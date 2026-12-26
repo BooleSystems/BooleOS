@@ -120,9 +120,12 @@ int vfs_read(vfs_fd_t *fd, char *buf, uint32_t len) {
     }
 
     if (fd->backend == VFS_FAT16) {
-        if (vfs_refresh(fd) < 0) return -1;
-        int r = fat16_read_at(fd->first, fd->pos, buf, len, fd->size);
+        /* held across both: a rewrite in between would free the chain
+           and could give it to another file */
+        fat16_hold();
+        int r = vfs_refresh(fd) < 0 ? -1 : fat16_read_at(fd->first, fd->pos, buf, len, fd->size);
         if (r > 0) fd->pos += (uint32_t)r;
+        fat16_release();
         return r;
     }
 

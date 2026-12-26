@@ -57,7 +57,7 @@ static int pick_next(void) {
     for (uint32_t scanned = 0; scanned < PROCESS_MAX; scanned++) {
         uint32_t index = (current_index + 1 + scanned) % PROCESS_MAX;
         process_t *process = process_at(index);
-        if (process && process->state == PROCESS_READY)
+        if (process && process->state == PROCESS_READY && !process->doomed)
             return (int)index;
     }
     return -1;

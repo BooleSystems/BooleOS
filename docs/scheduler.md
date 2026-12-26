@@ -81,6 +81,7 @@ window was closed in the Safe Mode `read_key()`s, the keyboard read (then `keybo
 
 - A process that exits itself runs `process_exit()` on its own directory. `vmm_destroy_directory()` loads the kernel directory before freeing it, inside the same interrupt-off section that marks the slot `PROCESS_UNUSED`. The kernel directory maps the same kernel half (docs/memory.md, "Address space"), so the exit path keeps running on the slot's static kernel stack until `scheduler_yield()`.
 - From `PROCESS_UNUSED` on, `timer_callback()` no longer preempts it and `scheduler_run_once()` never picks it, so it never resumes. `switch_back_to_scheduler()` loads the kernel directory anyway.
+- Since 0.34.6 a kill waits until its target is outside `fork`, `exec`, a disk operation and the other calls that hold something only they free (`process_hold()`); the target is then marked `doomed`, which the scheduler skips, while it is taken apart.
 - `sys_kill()` of the caller's own pid now ends like `sys_exit()` (`scheduler_yield()`, never returns). Returning to user mode would land in an address space that no longer exists.
 - No zombie state: `PROCESS_ZOMBIE` is only a name in `process_state_name()`, and `sys_wait()` only waits for the slot to stop being in use.
 

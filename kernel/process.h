@@ -22,6 +22,8 @@ typedef enum {
 
 typedef void (*process_entry_t)(void *arg);
 
+#define PROCESS_RESERVED_KERNEL 0xFFFFFFFFu   /* reserved_by of a slot the kernel is building for nobody */
+
 typedef struct process {
     uint32_t pid;
     char name[PROCESS_NAME_MAX];
@@ -64,6 +66,9 @@ typedef struct process {
                                before blocking, cleared by process_exit()
                                (or by the waiter itself right after waking)
                                — see docs/scheduler.md → "waitpid()". */
+    uint32_t dying;         /* being killed: starts no new file system operation */
+    uint32_t hold;          /* > 0: in a call that must finish before a kill takes effect (process_hold()) */
+    uint32_t doomed;        /* its killer is taking it apart: never scheduled again */
     uint32_t pipe_wait;     /* 0, or 1 + pipe*2 + direction (0 read, 1 write) while blocked on a pipe;
                                pipe.c wakes every process with the key, process_exit() clears it */
     char exec_arg[PROCESS_ARG_MAX];  /* the argument this program was started
@@ -124,6 +129,13 @@ void process_track_kbuf(int slot, void *buf);
 process_t *process_at(uint32_t index);
 process_t *process_current(void);
 void process_set_current(process_t *process);
+/* Brackets a system call that keeps kernel resources nobody else could free (a
+   half-built child, an address space, a heap buffer) or takes a process apart:
+   a kill of the caller waits until the matching process_unhold(). Nestable.
+   No effect without a current process. */
+void process_hold(void);
+void process_unhold(void);
+
 void process_exit(process_t *process);
 
 /* Like process_exit(), but does nothing unless the slot still holds expect_pid

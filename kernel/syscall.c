@@ -206,11 +206,16 @@ static uint32_t sys_fork(uintptr_t frame_ptr) {
        copied entry and its vfs_dup() would leave a pipe's count wrong. */
     uint32_t flags = irq_save();
     int child_slot = slot_of(child);
-    if (child_slot >= 0) {
-        for (uint32_t j = 0; j < FD_PER_PROC; j++) {
-            fd_table[child_slot][j] = fd_table[parent_slot][j];
-            vfs_dup(&fd_table[child_slot][j]);
-        }
+    /* Still the slot this call claimed? Nobody but its creator can end a
+       slot that is not published, so this holds; a row copied into a slot
+       that is not ours would be another process's files. */
+    if (child_slot < 0 || child->state != PROCESS_BLOCKED || child->reserved_by != parent->pid) {
+        irq_restore(flags);
+        return NOS_ERR(NOS_EAGAIN);
+    }
+    for (uint32_t j = 0; j < FD_PER_PROC; j++) {
+        fd_table[child_slot][j] = fd_table[parent_slot][j];
+        vfs_dup(&fd_table[child_slot][j]);
     }
 
     uint32_t child_pid = child->pid;   /* read before it can run and exit */
@@ -328,6 +333,7 @@ static void reap_reserved_children(uint32_t parent_pid) {
 
 static uint32_t sys_exit(uint32_t code) {
     (void)code;
+    process_hold();   /* never released: a kill cannot stop the exit half way */
     close_all_fds(proc_slot());
     process_t *p = process_current();
     if (p) reap_reserved_children(p->pid);
@@ -358,6 +364,7 @@ int syscall_fault_exit(const char *what, uint32_t eip, int has_addr, uint32_t ad
        operation, so nothing is locked: run the exit path as sys_exit()
        does, with interrupts on. */
     cpu_irq_enable();
+    process_hold();   /* as in sys_exit() */
     close_all_fds(proc_slot());
     reap_reserved_children(pid);
     process_exit(p);     /* gives the screen back if the program had taken it */
@@ -749,9 +756,9 @@ static uint32_t sys_exec_pipe(const char *user_name, uint32_t stdin_fd, uint32_t
     p->focus_group = cur->focus_group;
 
     int new_slot = slot_of(p);
-    if (new_slot < 0) {
-        /* shouldn't happen — stay safe rather than leak a stuck slot */
-        process_exit(p);
+    if (new_slot < 0 || p->state != PROCESS_BLOCKED || p->reserved_by != cur->pid) {
+        /* shouldn't happen (nobody else can end a reserved slot) — stay safe */
+        if (new_slot >= 0 && p->reserved_by == cur->pid) process_exit(p);
         return NOS_ERR(NOS_EAGAIN);
     }
 
@@ -1031,16 +1038,64 @@ static uint32_t sys_wait(uint32_t pid) {
     }
 }
 
+/* A slot that is still being built (fork, exec, spawn: reserved_by is set
+   until it is published) can only be ended by the process that is building
+   it, which does so by failing the call or by dying (reap_reserved_children).
+   Anyone else would free a half-made address space and leave the creator
+   copying its files into a dead row. */
+static int slot_unpublished_for(const process_t *p, const process_t *killer) {
+    return p->reserved_by != 0 && !(killer && p->reserved_by == killer->pid);
+}
+
+/* Ends process slot i as kill does: its files closed, the children it
+   reserved reaped. */
+static void end_process_slot(uint32_t i, uint32_t pid) {
+    process_t *p = process_at(i);
+    process_t *me = process_current();
+    if (!p || p->pid != pid) return;
+    if (p == me) {
+        process_hold();   /* never released */
+    } else {
+        /* The victim finishes a held call or a file system operation first:
+           ending it half way would leak what the call holds, or leave a
+           write half done. Then, in one section, it stops being scheduled
+           and the caller becomes unkillable: a teardown that is cut short
+           leaves the slot ZOMBIE for good. The caller holds nothing while it
+           waits, so two processes killing each other cannot deadlock. */
+        uint32_t f = irq_save();
+        if (p->pid == pid) p->dying = 1;
+        irq_restore(f);
+        for (;;) {
+            f = irq_save();
+            if (p->pid != pid || p->state == PROCESS_UNUSED || p->state == PROCESS_ZOMBIE || p->doomed) {
+                irq_restore(f);
+                return;   /* gone, or someone else is ending it */
+            }
+            if (!p->hold && !fat16_held_by(p)) {
+                p->doomed = 1;
+                if (me) me->hold++;
+                irq_restore(f);
+                break;
+            }
+            irq_restore(f);
+            scheduler_sleep_current(1);
+        }
+    }
+    /* The victim is looked up once and ended only if the slot still holds
+       that pid: the wait above and the closes can sleep, and it may exit by
+       itself (and the slot go to a new process) in that time. */
+    close_all_fds_of((int)i, pid);   /* else its files stay "open" and pipe ends never close */
+    reap_reserved_children(pid);
+    process_exit_pid(p, pid);        /* a no-op if it exited, or the slot was reused, meanwhile */
+    if (p != me) process_unhold();
+}
+
 static uint32_t sys_kill(uint32_t pid) {
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
         process_t *p = process_at(i);
         if (p && p->pid == pid && p->state != PROCESS_UNUSED) {
-            /* The victim is looked up once and ended only if the slot still holds
-               that pid: closing its files can sleep on the disk, and it may exit by
-               itself (and the slot go to a new process) in that time. */
-            close_all_fds_of((int)i, pid);   /* else its files stay "open" and pipe ends never close */
-            reap_reserved_children(pid);
-            process_exit_pid(p, pid);        /* a no-op if it exited, or the slot was reused, meanwhile */
+            if (slot_unpublished_for(p, process_current())) return NOS_ERR(NOS_ESRCH);   /* not born yet */
+            end_process_slot(i, pid);
             /* Killing itself: process_exit() just freed the address space
                this syscall would return into (and loaded the kernel
                directory), so there is no user code left to return to.
@@ -1286,7 +1341,12 @@ static int disk_claim(void) {
     return ok;
 }
 
-static void disk_release(void) { g_disk_busy = 0; g_disk_owner = 0; }
+static void disk_release(void) {
+    uint32_t f = irq_save();   /* disk_claim() and a process's exit read and write both */
+    g_disk_busy = 0;
+    g_disk_owner = 0;
+    irq_restore(f);
+}
 
 /* Called by process_exit() before the slot is free again: a program killed
    (Ctrl+C in the installer) in the middle of a disk call used to keep
@@ -1294,7 +1354,19 @@ static void disk_release(void) { g_disk_busy = 0; g_disk_owner = 0; }
 void syscall_process_exited(process_t *dead) {
     uint32_t f = irq_save();
     if (g_disk_busy && g_disk_owner == dead) { g_disk_busy = 0; g_disk_owner = 0; }
+    /* Its open files are closed here too, with the slot already ZOMBIE: a
+       victim killed while READY can run between the kill's own close and the
+       exit and open something new, and the next process of the slot would
+       inherit it. vfs_close() does not sleep, and a row that was closed is
+       not used any more, so this is a no-op for an ordinary exit. */
+    int slot = slot_of(dead);
+    if (slot >= 0) close_all_fds(slot);
     irq_restore(f);
+}
+
+void syscall_slot_claimed(int slot) {
+    if (slot < 0 || slot >= (int)PROCESS_MAX) return;
+    for (uint32_t j = 0; j < FD_PER_PROC; j++) fd_table[slot][j].used = 0;
 }
 
 static uint32_t sys_disk_info(uint32_t uinfo) {
@@ -1463,11 +1535,37 @@ static uint32_t sys_sleep(uint32_t ms) {
     return 0;
 }
 
+/* The calls a kill waits for (process_hold()): they keep a half-built child, an
+   address space or a heap buffer that only the call itself frees. None of them
+   waits for input or for another program. */
+static int syscall_holds(uint32_t num) {
+    switch (num) {
+        case SYS_EXEC: case SYS_EXEC_PIPE: case SYS_FORK:
+        case SYS_WRITE_FILE: case SYS_READDIR:
+        case SYS_PIPE: case SYS_MEM_RESERVE:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static uint32_t syscall_dispatch(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3,
+                                 uintptr_t frame_ptr);
+
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     /* isr128 entered with interrupts off (cli) so g_syscall_frame is still this
        call's: take it now, then let the timer in again, as the trap gate meant. */
     uintptr_t frame_ptr = g_syscall_frame;
     cpu_irq_enable();
+    int hold = syscall_holds(num);
+    if (hold) process_hold();
+    uint32_t r = syscall_dispatch(num, arg1, arg2, arg3, frame_ptr);
+    if (hold) process_unhold();
+    return r;
+}
+
+static uint32_t syscall_dispatch(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3,
+                                 uintptr_t frame_ptr) {
     switch (num) {
         case SYS_WRITE:   return sys_write(arg1, (const char *)(uintptr_t)arg2, arg3);
         case SYS_EXIT:    return sys_exit(arg1);

@@ -1456,7 +1456,9 @@ static void fs_lock(void) {
     if (!me) return;
     for (;;) {
         uint32_t f = irq_save();
-        if (!g_fs_owner || g_fs_owner == me) {
+        /* A process being killed takes no new operation: its killer is
+           waiting for it to be outside one (sys_kill()). */
+        if (g_fs_owner == me || (!g_fs_owner && (!me->dying || me->hold))) {
             g_fs_owner = me;
             g_fs_depth++;
             irq_restore(f);
@@ -1484,6 +1486,11 @@ void fat16_process_exited(process_t *process) {
     }
     irq_restore(f);
 }
+
+int fat16_held_by(const process_t *process) { return g_fs_owner == process; }
+
+void fat16_hold(void) { fs_lock(); }
+void fat16_release(void) { fs_unlock(); }
 
 #define FS_LOCKED(call) do { fs_lock(); int r_ = (call); fs_unlock(); return r_; } while (0)
 
