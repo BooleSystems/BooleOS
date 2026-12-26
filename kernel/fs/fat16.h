@@ -64,6 +64,12 @@ int fat16_available(void);
 /* Changes whenever the FAT does (and on every mount). An open file's cached first cluster and
    size are only trusted while this is the value they were read at (vfs.c). */
 uint32_t fat16_generation(void);
+
+/* The file system lock, for a caller that needs two operations with no other
+   process between them: a descriptor's cluster chain is looked up and then
+   read. Nests with the lock each operation takes. */
+void fat16_hold(void);
+void fat16_release(void);
 /* 16 or 32 once mounted (Phase 32), 0 if no volume is mounted. */
 int fat16_type(void);
 /* The msg() id of why the last fat16_init() failed, -1 if it did not fail

@@ -2037,6 +2037,9 @@ void fat16_process_exited(process_t *process) {
     irq_restore(f);
 }
 
+void fat16_hold(void) { fs_lock(); }
+void fat16_release(void) { fs_unlock(); }
+
 #define FS_LOCKED(call) do { fs_lock(); int r_ = (call); fs_unlock(); return r_; } while (0)
 
 int fat16_find(uint32_t dir_cluster, const char *path, uint32_t *first_cluster,

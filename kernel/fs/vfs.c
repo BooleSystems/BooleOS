@@ -115,10 +115,13 @@ int vfs_read(vfs_fd_t *fd, char *buf, uint32_t len) {
     }
 
     if (fd->backend == VFS_FAT16) {
-        int rf = vfs_refresh(fd);
-        if (rf < 0) return rf;
-        int r = fat16_read_at(fd->first, fd->pos, buf, len, fd->size);
+        /* held across both: a rewrite in between would free the chain
+           and could give it to another file */
+        fat16_hold();
+        int r = vfs_refresh(fd);
+        if (r == 0) r = fat16_read_at(fd->first, fd->pos, buf, len, fd->size);
         if (r > 0) fd->pos += (uint32_t)r;
+        fat16_release();
         return r;
     }
 
@@ -140,19 +143,21 @@ int vfs_write(vfs_fd_t *fd, const char *buf, uint32_t len) {
     if (fd->backend == VFS_RAMFS) return -NOS_EROFS;
     if (fd->backend != VFS_FAT16) return -NOS_EBADF;
     if (len == 0) return 0;
+    fat16_hold();
     int rf = vfs_refresh(fd);
-    if (rf < 0) return rf;
+    if (rf < 0) { fat16_release(); return rf; }
 
     /* stream write: goes to fd->pos and advances it, so consecutive
        calls accumulate instead of each replacing the whole file */
     uint32_t first = fd->first, size = fd->size;
     int r = fat16_write_at(fd->parent_cluster, fd->name, fd->pos, buf, len, &first, &size);
-    if (r < 0) return r;
-
-    fd->first = first;
-    fd->size  = size;
-    fd->pos  += (uint32_t)r;
-    fd->gen   = fat16_generation();
+    if (r >= 0) {
+        fd->first = first;
+        fd->size  = size;
+        fd->pos  += (uint32_t)r;
+        fd->gen   = fat16_generation();
+    }
+    fat16_release();
     return r;   /* fewer than len: the disk filled up or failed part way */
 }
 

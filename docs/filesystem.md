@@ -104,6 +104,9 @@ filled it.
 - Disk waits happen with the lock held. Calls that touch the disk are short
   (one file, one directory), and a long reader like `exec()` takes and gives
   back the lock on every `vfs_read()`.
+- A descriptor keeps the file's first cluster. `vfs_read()` and `vfs_write()`
+  hold the lock (`fat16_hold()`) from looking it up again to the end of the
+  I/O, so a rewrite cannot free the chain in between.
 - A process killed while it holds the lock (Ctrl+C during a write) gives it
   back from `process_exit()` (`fat16_process_exited()`), next to the ATA
   gate's own cleanup. What it had half written stays as half written; the
