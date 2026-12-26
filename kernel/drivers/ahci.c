@@ -12,6 +12,7 @@
 #include "ahci.h"
 #include "pci.h"
 #include "../serial.h"
+#include "../timer.h"
 #include "../memory/vmm.h"
 #include "arch/cpu.h"
 
@@ -19,6 +20,12 @@
 #define HBA_GHC        0x04
 #define HBA_IS         0x08
 #define HBA_PI         0x0C
+#define HBA_CAP2       0x24
+#define HBA_BOHC       0x28
+#define CAP2_BOH       (1u << 0)   /* BIOS/OS handoff supported */
+#define BOHC_BOS       (1u << 0)   /* BIOS owns the controller */
+#define BOHC_OOS       (1u << 1)   /* OS asks for ownership */
+#define BOHC_BB        (1u << 4)   /* BIOS still busy cleaning up */
 #define HBA_PORT(n)    (0x100u + (n) * 0x80u)
 
 #define GHC_AE         0x80000000u
@@ -33,6 +40,7 @@
 #define P_TFD   0x20
 #define P_SIG   0x24
 #define P_SSTS  0x28
+#define P_SCTL  0x2C
 #define P_SERR  0x30
 #define P_SACT  0x34
 #define P_CI    0x38
@@ -55,8 +63,14 @@
 #define ATA_CMD_WRITE_DMA_EXT  0x35
 #define ATA_CMD_FLUSH_EXT      0xEA
 
-/* Upper bound for every MMIO polling loop (reads of an uncached register). */
-#define SPIN_LIMIT 2000000u
+/* Reads of a register before a wait starts counting time: a healthy disk
+   answers well within them. */
+#define SPIN_FAST 200000u
+
+/* How long a disk may stay busy, or take for one command (a flush, or a disk
+   spinning up). Counted with the polled timer: interrupts are off. */
+#define READY_MS   10000u
+#define COMMAND_MS 30000u
 
 /* ── DMA structures ─────────────────────────────────────────────────── */
 
@@ -104,34 +118,57 @@ static inline void     wr(uint32_t off, uint32_t v) { *(volatile uint32_t *)(g_a
 
 /* ── port control ───────────────────────────────────────────────────── */
 
+/* Waits until (register & mask) == want: 0, or -1 after about ms. */
+static int wait_reg(uint32_t off, uint32_t mask, uint32_t want, uint32_t ms) {
+    for (uint32_t i = 0; i < SPIN_FAST; i++)
+        if ((rd(off) & mask) == want) return 0;
+    for (uint32_t t = 0; t < ms; t += 10) {
+        timer_poll_delay_ms(10);
+        if ((rd(off) & mask) == want) return 0;
+    }
+    return -1;
+}
+
 /* Clears ST and FRE and waits (bounded) for CR and FR to drop. */
 static int port_stop(void) {
     uint32_t cmd = rd(PRD(P_CMD));
     cmd &= ~(CMD_ST | CMD_FRE);
     wr(PRD(P_CMD), cmd);
-    for (uint32_t i = 0; i < SPIN_LIMIT; i++) {
-        if (!(rd(PRD(P_CMD)) & (CMD_CR | CMD_FR))) return 0;
-    }
-    return -1;
+    return wait_reg(PRD(P_CMD), CMD_CR | CMD_FR, 0, 500);
 }
 
+/* FRE comes first: the task file is only updated by what the disk sends once
+   the port can receive it, so BSY would not drop with FRE clear. */
 static int port_start(void) {
-    for (uint32_t i = 0; i < SPIN_LIMIT; i++) {
-        if (!(rd(PRD(P_TFD)) & (TFD_BSY | TFD_DRQ))) break;
-        if (i == SPIN_LIMIT - 1) return -1;
-    }
-    for (uint32_t i = 0; i < SPIN_LIMIT && (rd(PRD(P_CMD)) & CMD_CR); i++) { }
+    if (wait_reg(PRD(P_CMD), CMD_CR, 0, 500) != 0) return -1;
     wr(PRD(P_CMD), rd(PRD(P_CMD)) | CMD_FRE);
+    if (wait_reg(PRD(P_TFD), TFD_BSY | TFD_DRQ, 0, READY_MS) != 0) return -1;
     wr(PRD(P_CMD), rd(PRD(P_CMD)) | CMD_ST);
     return 0;
 }
 
-/* Brings the port back after an error: stop, clear the error bits, start. */
-static void port_recover(void) {
+/* COMRESET: resets the link and the disk, for one that stopped answering. The
+   port is stopped (ST clear). */
+static void port_comreset(void) {
+    wr(PRD(P_CMD), rd(PRD(P_CMD)) | CMD_FRE);
+    wr(PRD(P_SCTL), (rd(PRD(P_SCTL)) & ~0xFu) | 1u);
+    timer_poll_delay_ms(2);                    /* at least 1 ms */
+    wr(PRD(P_SCTL), rd(PRD(P_SCTL)) & ~0xFu);
+    (void)wait_reg(PRD(P_SSTS), 0xF, 3, 1000);
+    wr(PRD(P_SERR), 0xFFFFFFFFu);
+}
+
+/* Brings the port back after an error: stop, clear the error bits, start.
+   hard: the command timed out, so the disk is reset too; so is one that does
+   not come back ready. */
+static void port_recover(int hard) {
     port_stop();
     wr(PRD(P_SERR), 0xFFFFFFFFu);
     wr(PRD(P_IS), 0xFFFFFFFFu);
-    port_start();
+    if (!hard && port_start() == 0) return;
+    port_stop();
+    port_comreset();
+    if (port_start() != 0) log_s("[AHCI] disk still busy after a reset\n");
 }
 
 /* Runs one DMA command on slot 0 with g_bounce as the data buffer. Interrupts
@@ -139,11 +176,9 @@ static void port_recover(void) {
 static int run_command(uint8_t ata_cmd, uint32_t lba, int write, int count) {
     uint32_t flags = irq_save();
     int rc = -1;
+    int hard = 1;   /* a timeout; an error the disk reported does not need a reset */
 
-    for (uint32_t i = 0; i < SPIN_LIMIT; i++) {
-        if (!(rd(PRD(P_TFD)) & (TFD_BSY | TFD_DRQ))) break;
-        if (i == SPIN_LIMIT - 1) goto out_recover;
-    }
+    if (wait_reg(PRD(P_TFD), TFD_BSY | TFD_DRQ, 0, READY_MS) != 0) goto out_recover;
 
     g_cmd_list[0].dw0 = 5u | (write ? (1u << 6) : 0u)
         | (ata_cmd == ATA_CMD_FLUSH_EXT ? 0u : 1u << 16);   /* FLUSH moves no data: no PRD */
@@ -171,21 +206,22 @@ static int run_command(uint8_t ata_cmd, uint32_t lba, int write, int count) {
     cpu_wmb();   /* command header, table and FIS before the doorbell */
     wr(PRD(P_CI), 1u);
 
-    for (uint32_t i = 0; i < SPIN_LIMIT; i++) {
+    for (uint32_t i = 0, waited = 0; waited < COMMAND_MS; i++) {
         uint32_t is = rd(PRD(P_IS));
-        if (is & IS_TFES) goto out_recover;
+        if (is & IS_TFES) { hard = 0; goto out_recover; }
         if (!(rd(PRD(P_CI)) & 1u)) {
-            if (rd(PRD(P_TFD)) & TFD_ERR) goto out_recover;
+            if (rd(PRD(P_TFD)) & TFD_ERR) { hard = 0; goto out_recover; }
             rc = 0;
             goto out;
         }
+        if (i >= SPIN_FAST) { timer_poll_delay_ms(10); waited += 10; }
     }
 
 out_recover:
     log_s("[AHCI] command failed or timed out (cmd 0x");
     log_u(ata_cmd);
     log_s("): port reset\n");
-    port_recover();
+    port_recover(hard);
 out:
     irq_restore(flags);
     return rc;
@@ -212,6 +248,15 @@ static int find_controller(uint8_t *bus, uint8_t *dev, uint8_t *fn) {
     return 0;
 }
 
+/* Takes the controller from the firmware where it says it has to be asked
+   (AHCI 1.3, 10.6.3). A firmware that never lets go is logged and ignored. */
+static void bios_handoff(void) {
+    if (!(rd(HBA_CAP2) & CAP2_BOH)) return;
+    wr(HBA_BOHC, rd(HBA_BOHC) | BOHC_OOS);
+    if (wait_reg(HBA_BOHC, BOHC_BOS | BOHC_BB, 0, 2000) != 0)
+        log_s("[AHCI] firmware did not release the controller\n");
+}
+
 int ahci_init(void) {
     uint8_t bus, dev, fn;
     g_ready = 0;
@@ -227,6 +272,7 @@ int ahci_init(void) {
         (uint16_t)(pci_config_read16(bus, dev, fn, 0x04) | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
 
     wr(HBA_GHC, rd(HBA_GHC) | GHC_AE);
+    bios_handoff();
     uint32_t pi = rd(HBA_PI);
 
     g_port = -1;
@@ -249,7 +295,11 @@ int ahci_init(void) {
     wr(PRD(P_IE), 0);                       /* polling: no port interrupts */
     wr(PRD(P_SERR), 0xFFFFFFFFu);
     wr(PRD(P_IS), 0xFFFFFFFFu);
-    if (port_start() != 0) { log_s("[AHCI] port would not start (device busy)\n"); return 0; }
+    if (port_start() != 0) {
+        port_stop();
+        port_comreset();
+        if (port_start() != 0) { log_s("[AHCI] port would not start (device busy)\n"); return 0; }
+    }
 
     /* IDENTIFY DEVICE: needs LBA48 (READ/WRITE DMA EXT) and gives the size. */
     if (run_command(ATA_CMD_IDENTIFY, 0, 0, 0) != 0) { log_s("[AHCI] IDENTIFY failed\n"); return 0; }

@@ -9,8 +9,13 @@
 #define FAT16_NAME_MAX 255
 #define FAT16_PATH_MAX 255
 
-/* Room for a short (8.3) name as text, "NAME.EXT" + '\0'. */
-#define FAT16_SHORT_MAX 13
+/* An entry's key: FAT16_KEY_MARK and its 11 on-disk name bytes in hex, + '\0'.
+   fat16_find() and fat16_create() return it and the calls that write an open
+   file take it back, so they reach that entry again whatever its bytes are: a
+   name read as text ("A B" shown as "A") can name another file. No new name
+   can start with the mark (control characters are refused). */
+#define FAT16_KEY_MARK  '\x01'
+#define FAT16_SHORT_MAX 24
 
 /* Reads the BPB from sector 0, caches the FAT in the heap.
    Returns 1 if a disk is present and FAT16 is valid, 0 otherwise. */
@@ -32,7 +37,7 @@ int fat16_remount(void);
    directly contains the entry (0 = root) — callers that need to write
    the file later (see vfs_fd_t.parent_cluster) cache this instead of
    re-resolving the whole path on every write. out_short (may be NULL,
-   else FAT16_SHORT_MAX bytes) receives the entry's 8.3 name — the alias,
+   else FAT16_SHORT_MAX bytes) receives the entry's key (FAT16_KEY_MARK),
    for a long name — which names it unambiguously in later calls.
    Returns 1 if found, 0 if it doesn't exist (or names a directory, not
    a file), -1 if an I/O error prevented confirming (the caller must NOT
@@ -59,6 +64,12 @@ int fat16_available(void);
 /* Changes whenever the FAT does (and on every mount). An open file's cached first cluster and
    size are only trusted while this is the value they were read at (vfs.c). */
 uint32_t fat16_generation(void);
+
+/* The file system lock, for a caller that needs two operations with no other
+   process between them: a descriptor's cluster chain is looked up and then
+   read. Nests with the lock each operation takes. */
+void fat16_hold(void);
+void fat16_release(void);
 /* 16 or 32 once mounted (Phase 32), 0 if no volume is mounted. */
 int fat16_type(void);
 /* The msg() id of why the last fat16_init() failed, -1 if it did not fail

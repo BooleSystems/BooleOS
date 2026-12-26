@@ -393,6 +393,7 @@ static void reap_reserved_children(uint32_t parent_pid) {
 
 static uint32_t sys_exit(uint32_t code) {
     process_t *p = process_current();
+    process_hold();   /* never released: a kill cannot stop the exit half way */
     if (p) { p->end_how = NOS_END_EXIT; p->end_code = (int32_t)code; }
     close_all_fds(proc_slot());
     if (p) reap_reserved_children(p->pid);
@@ -423,6 +424,7 @@ int syscall_fault_exit(const char *what, uint32_t eip, int has_addr, uint32_t ad
        operation, so nothing is locked: run the exit path as sys_exit()
        does, with interrupts on. */
     cpu_irq_enable();
+    process_hold();   /* as in sys_exit() */
     p->end_how = NOS_END_FAULT;
     close_all_fds(proc_slot());
     reap_reserved_children(pid);
@@ -1203,7 +1205,7 @@ static uint32_t sys_wait_status(uint32_t pid, uint32_t ust, uint32_t flags) {
                mode, gets its Ctrl+C itself (SYS_READ returns 0x03). */
             process_t *p = process_at(slot);
             uint32_t now = timer_get_ticks();
-            int reader = (p->input_tick && now - p->input_tick <= WAIT_INPUT_QUIET) ||
+            int reader = process_is_system_shell(p) || (p->input_tick && now - p->input_tick <= WAIT_INPUT_QUIET) ||
                          raw_mode_pid == (int)p->pid || !launcher_may_read(p);
             if (!reader && input_take_ctrl_c()) {
                 cpu_irq_enable();
@@ -1408,18 +1410,42 @@ static int slot_unpublished_for(const process_t *p, const process_t *killer) {
 
 static void end_process_slot(uint32_t i, uint32_t pid) {
     process_t *p = process_at(i);
+    process_t *me = process_current();
     if (!p || p->pid != pid) return;
-    if (slot_unpublished_for(p, process_current())) return;
-    /* A process in the middle of a file system operation finishes it first:
-       ending it half way would leave a rename or a write half done. */
-    uint32_t f = irq_save();
-    if (p->pid == pid && p != process_current()) p->dying = 1;
-    irq_restore(f);
-    while (p->pid == pid && p != process_current() && p->state != PROCESS_ZOMBIE && fat16_held_by(p))
-        scheduler_sleep_current(1);
+    if (slot_unpublished_for(p, me)) return;
+    if (p == me) {
+        process_hold();   /* never released */
+    } else {
+        /* The victim finishes a held call or a file system operation first:
+           ending it half way would leak what the call holds, or leave a
+           rename or a write half done. Then, in one section, it stops being
+           scheduled and the caller becomes unkillable: a teardown that is cut
+           short leaves the slot ZOMBIE for good. The caller holds nothing
+           while it waits, so two processes killing each other cannot
+           deadlock. */
+        uint32_t f = irq_save();
+        if (p->pid == pid) p->dying = 1;
+        irq_restore(f);
+        for (;;) {
+            f = irq_save();
+            if (p->pid != pid || p->state == PROCESS_UNUSED || p->state == PROCESS_ZOMBIE || p->doomed) {
+                irq_restore(f);
+                return;   /* gone, or someone else is ending it */
+            }
+            if (!p->hold && !fat16_held_by(p)) {
+                p->doomed = 1;
+                if (me) me->hold++;
+                irq_restore(f);
+                break;
+            }
+            irq_restore(f);
+            scheduler_sleep_current(1);
+        }
+    }
     close_all_fds_of((int)i, pid);   /* else its files stay "open" and pipe ends never close */
     reap_reserved_children(pid);
     process_exit_pid(p, pid);        /* a no-op if it exited, or the slot was reused, meanwhile */
+    if (p != me) process_unhold();
 }
 
 static uint32_t sys_kill(uint32_t pid) {
@@ -1901,11 +1927,37 @@ static uint32_t sys_sleep(uint32_t ms) {
     return 0;
 }
 
+/* The calls a kill waits for (process_hold()): they keep a half-built child, an
+   address space or a heap buffer that only the call itself frees. None of them
+   waits for input or for another program. */
+static int syscall_holds(uint32_t num) {
+    switch (num) {
+        case SYS_EXEC: case SYS_EXEC_PIPE: case SYS_SPAWN: case SYS_FORK:
+        case SYS_WRITE_FILE: case SYS_READDIR: case SYS_DIR_READ: case SYS_RENAME:
+        case SYS_PIPE: case SYS_MEM_RESERVE:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static uint32_t syscall_dispatch(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3,
+                                 uintptr_t frame_ptr);
+
 uint32_t syscall_handler(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     /* isr128 entered with interrupts off (cli) so g_syscall_frame is still this
        call's: take it now, then let the timer in again, as the trap gate meant. */
     uintptr_t frame_ptr = g_syscall_frame;
     cpu_irq_enable();
+    int hold = syscall_holds(num);
+    if (hold) process_hold();
+    uint32_t r = syscall_dispatch(num, arg1, arg2, arg3, frame_ptr);
+    if (hold) process_unhold();
+    return r;
+}
+
+static uint32_t syscall_dispatch(uint32_t num, uint32_t arg1, uint32_t arg2, uint32_t arg3,
+                                 uintptr_t frame_ptr) {
     switch (num) {
         case SYS_WRITE:   return sys_write(arg1, (const char *)(uintptr_t)arg2, arg3);
         case SYS_EXIT:    return sys_exit(arg1);

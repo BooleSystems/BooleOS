@@ -6,7 +6,7 @@
 
 #include <stdint.h>
 
-#define XHCI_MAX_DEVICES 4
+#define XHCI_MAX_DEVICES 16   /* every slot enabled: one without a driver holds one too */
 
 #define USB_KIND_OTHER    0
 #define USB_KIND_KEYBOARD 1

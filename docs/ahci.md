@@ -29,20 +29,27 @@ IDE wins when both exist, so a machine that booted before keeps its disk.
   (class `01:06`, prog-if `01`), without the PCI table (that is built much
   later in boot). BAR5 (the ABAR) holds the registers. The driver turns on
   Memory Space and Bus Master in the PCI command register and sets `GHC.AE`.
+  Where `CAP2.BOH` says the firmware may still own the controller, the driver
+  asks for it (`BOHC.OOS`) and waits up to 2 s.
 - **Finding the disk.** The first port that is implemented (`PI`), has a device
   with the link up (`SSTS.DET = 3`, `IPM = 1`) and the ATA signature
   (`0x00000101`; ATAPI and port multipliers are skipped).
 - **Starting the port.** Stop it (`ST` and `FRE` off, wait for `CR`/`FR`),
   point `CLB` and `FB` at the static command list and received-FIS area, clear
-  `SERR` and `IS`, turn `FRE` and `ST` on. Port interrupts stay off.
+  `SERR` and `IS`, turn `FRE` on, wait for the disk, turn `ST` on. Port interrupts stay off.
 - **IDENTIFY DEVICE** through the same command path gives the size and
   requires LBA48 (`READ DMA EXT` / `WRITE DMA EXT` are the only commands used).
   The size is capped at 2^32 - 1 sectors because the block API has 32-bit LBAs.
 - **One command at a time, in slot 0**, with a 512-byte bounce buffer: fill
   the command header, the register FIS and one PRDT entry, clear `IS`/`SERR`,
-  set `CI` bit 0, poll until `CI` bit 0 clears. `IS.TFES` or `TFD.ERR`, or no
-  completion after 2,000,000 register reads, means failure: the port is
-  stopped, its error bits cleared and it is started again, the call returns -1
+  set `CI` bit 0, poll until `CI` bit 0 clears. `IS.TFES`, `TFD.ERR` or no
+  completion in 30 s means failure. After an error the disk reported, the port
+  is stopped, its error bits cleared and it is started again; after a timeout,
+  or if the port does not start, the disk is reset first (COMRESET,
+  `PxSCTL.DET`). Waits read the register a while and then count time with the
+  polled timer, up to 10 s for a busy disk. Starting a port sets `FRE` before
+  it waits for `BSY` to clear: the task file is only updated once the port can
+  receive from the disk. On failure the call returns -1
   and `[AHCI] command failed or timed out` goes to the serial port.
 - **Interrupts off for the whole command.** A sector takes microseconds, so
   the driver does not block the calling process, takes no lock and cannot be
