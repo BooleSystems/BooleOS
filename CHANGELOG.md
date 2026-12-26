@@ -24,9 +24,9 @@ at the time.
 
 ## [Unreleased]
 
-## [1.0.0-rc.6] - 2026-12-25 - Phase 35: review of the fifth release candidate
+## [1.0.0-rc.6] - 2026-12-26 - Phase 35: review of the fifth release candidate
 
-The sixth release candidate of 1.0, from a review of rc.5. It has security fixes in the kernel: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system calls, structures and error codes of rc.5 are unchanged.
+The sixth release candidate of 1.0, from a review of rc.5 and further reviews of the candidate before its release. It has security fixes in the kernel: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system calls, structures and error codes of rc.5 are unchanged.
 
 ### Changed
 - `kernel/version.h` is `1.0.0-rc.6`.
