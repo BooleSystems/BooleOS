@@ -2810,6 +2810,40 @@ void _start(int argc, char **argv, char **envp) {
         else     st_pass(tname);
     }
 
+    /* rc.6: a process killed while it is in the middle of fork() or wait()
+       leaves no process and no memory behind. The kill lands at a different
+       point each round. */
+    {
+        const char *tname = "rc.6: kill during fork leaves no process and no memory";
+        const char *why = 0;
+        uint32_t pages0 = 0, heap0 = 0, procs0 = 0, pages1 = 0, heap1 = 0, procs1 = 0;
+        st_settle();
+        if (st_meminfo(&pages0, &heap0, &procs0) != 0) why = "sysinfo failed";
+        for (int round = 0; !why && round < 24; round++) {
+            int pid = nos_fork();
+            if (pid == 0) {
+                for (;;) {
+                    int c = nos_fork();
+                    if (c == 0) nos_exit(0);
+                    if (c > 0) nos_wait(c);
+                }
+            }
+            if (pid < 0) why = "fork() failed";
+            else {
+                if (round % 3) nos_sleep((uint32_t)(round % 3) * 10);
+                else nos_yield();
+                if (nos_kill((uint32_t)pid) != 0) why = "kill() of the forking child failed";
+                nos_wait(pid);
+            }
+        }
+        st_settle();
+        if (!why && st_meminfo(&pages1, &heap1, &procs1) != 0) why = "sysinfo failed";
+        if (!why && procs1 != procs0) why = "a process was left behind";
+        if (why) st_fail(tname, why);
+        else if (pages1 < pages0) st_fail_pages(tname, pages0, pages1);
+        else st_pass(tname);
+    }
+
     st_puts("Selftest: ");
     char nbuf[16];
     st_puts(nos_uitoa((unsigned int)g_tests_passed, nbuf, sizeof(nbuf)));

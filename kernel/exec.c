@@ -222,7 +222,18 @@ process_t *exec(const char *name, uint32_t cwd_cluster, int start_blocked, const
     return exec_err(name, cwd_cluster, start_blocked, arg, 0);
 }
 
+static process_t *exec_load(const char *name, uint32_t cwd_cluster, int start_blocked, const char *arg, int *err);
+
 process_t *exec_err(const char *name, uint32_t cwd_cluster, int start_blocked, const char *arg, int *err) {
+    /* A kill of the calling process waits until the image is loaded: the file
+       copy, the address space and the stack pages are only held here. */
+    process_hold();
+    process_t *p = exec_load(name, cwd_cluster, start_blocked, arg, err);
+    process_unhold();
+    return p;
+}
+
+static process_t *exec_load(const char *name, uint32_t cwd_cluster, int start_blocked, const char *arg, int *err) {
     int dummy_err;
     if (!err) err = &dummy_err;
     *err = 0;

@@ -30,14 +30,19 @@
 
 #define CMD_READ_CONFIG  0x20
 #define CMD_WRITE_CONFIG 0x60
+#define CMD_DISABLE_AUX  0xA7
 #define CMD_ENABLE_AUX   0xA8
+#define CMD_DISABLE_KBD  0xAD
+#define CMD_ENABLE_KBD   0xAE
 #define CMD_WRITE_AUX    0xD4   /* the next byte written to 0x60 goes to the mouse */
 
 #define CFG_AUX_IRQ      0x02   /* IRQ 12 for mouse bytes */
+#define CFG_KBD_CLOCK_OFF 0x10  /* set = the keyboard port is disabled */
 #define CFG_AUX_CLOCK_OFF 0x20  /* set = the mouse port is disabled */
 
 #define MOUSE_SET_DEFAULTS 0xF6
 #define MOUSE_ENABLE       0xF4   /* start sending packets */
+#define MOUSE_DISABLE      0xF5   /* stop sending packets */
 #define MOUSE_ACK          0xFA
 
 /* Polls on the status port. Each inb() is roughly a microsecond on real
@@ -134,30 +139,51 @@ static void mouse_irq(uint32_t int_no) {
     ps2_mouse_byte(inb(PS2_DATA));
 }
 
+/* Drops whatever waits in the output buffer. */
+static void drain(void) {
+    for (int i = 0; i < 16 && (inb(PS2_STATUS) & ST_OUT_FULL); i++) (void)inb(PS2_DATA);
+}
+
+/* The controller's configuration byte, or -1. The keyboard port is disabled
+   and the buffer drained first: a scancode read as the configuration and
+   written back can turn the keyboard off. */
+static int read_config(void) {
+    drain();
+    if (controller_cmd(CMD_READ_CONFIG) < 0) return -1;
+    for (int i = 0; i < WAIT_LOOPS; i++) {
+        uint8_t st = inb(PS2_STATUS);
+        if (st & ST_OUT_FULL) {
+            uint8_t b = inb(PS2_DATA);
+            if (!(st & ST_AUX)) return b;
+        }
+    }
+    return -1;
+}
+
 int ps2_mouse_init(void) {
     uint32_t flags = irq_save();
     int ok = -1;
 
-    if (controller_cmd(CMD_ENABLE_AUX) == 0 &&
+    if (controller_cmd(CMD_DISABLE_KBD) == 0 &&
+        controller_cmd(CMD_ENABLE_AUX) == 0 &&
         mouse_cmd(MOUSE_SET_DEFAULTS) == 0 &&
         mouse_cmd(MOUSE_ENABLE) == 0) {
         /* Only now let mouse bytes raise IRQ 12: the answers above were
            polled. */
-        int cfg = -1;
-        if (controller_cmd(CMD_READ_CONFIG) == 0) {
-            for (int i = 0; i < WAIT_LOOPS; i++) {
-                uint8_t st = inb(PS2_STATUS);
-                if (st & ST_OUT_FULL) {
-                    uint8_t b = inb(PS2_DATA);
-                    if (!(st & ST_AUX)) { cfg = b; break; }
-                }
-            }
-        }
+        int cfg = read_config();
         if (cfg >= 0 && controller_cmd(CMD_WRITE_CONFIG) == 0 && wait_write() == 0) {
-            outb(PS2_DATA, (uint8_t)((cfg | CFG_AUX_IRQ) & ~CFG_AUX_CLOCK_OFF));
+            outb(PS2_DATA, (uint8_t)((cfg | CFG_AUX_IRQ) & ~(CFG_AUX_CLOCK_OFF | CFG_KBD_CLOCK_OFF)));
             ok = 0;
         }
     }
+    if (ok != 0) {
+        /* A half set up mouse must not keep sending: its bytes would sit in
+           the output buffer the keyboard shares. */
+        (void)mouse_cmd(MOUSE_DISABLE);
+        (void)controller_cmd(CMD_DISABLE_AUX);
+        drain();
+    }
+    (void)controller_cmd(CMD_ENABLE_KBD);
 
     if (ok == 0) {
         g_have = 0;

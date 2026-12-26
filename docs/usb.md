@@ -53,8 +53,8 @@ hardware.
 ## Controller bring-up (26-A)
 
 1. Find the controller by PCI class `0C/03/30` (each in turn, see above), put
-   it in D0, take BAR0 (a memory BAR below
-   4 GB; at most 1 MB of it is mapped), turn on memory decode and bus
+   it in D0, take BAR0 (a memory BAR, above
+   4 GB too; at most 1 MB of it is mapped), turn on memory decode and bus
    mastering.
 2. If the extended capabilities list has a USB Legacy Support entry, set the
    OS-owned semaphore and wait up to 1 s for the BIOS to clear its own, then
@@ -103,7 +103,7 @@ Per connected port, with every step checked:
    `log2(bInterval * 8)` clamped to 3..10 for low and full speed and
    `bInterval - 1` for high and super speed.
 
-Up to 4 devices are kept (`XHCI_MAX_DEVICES`). A device that is not a HID
+Up to 16 devices are kept (`XHCI_MAX_DEVICES`, the number of slots enabled). A device that is not a HID
 boot keyboard or mouse is still addressed, configured and listed by `lsusb`
 as "(no driver)". Control transfers are a Setup, an optional Data and a Status
 TRB, queued so that a transfer never straddles the ring's Link TRB.

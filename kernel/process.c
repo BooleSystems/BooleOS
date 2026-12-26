@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-BooleOS-syscall-exception
 // booleos/kernel/process.c
 #include "process.h"
+#include "scheduler.h"
 #include "syscall.h"
 #include "fs/fat16.h"
 #include "hal.h"
@@ -93,6 +94,8 @@ void process_init(void) {
         process_table[i].stdin_redirect = -1;
         process_table[i].stdout_redirect = -1;
         process_table[i].reserved_by = 0;
+        process_table[i].hold = 0;
+        process_table[i].doomed = 0;
         process_table[i].kbuf[0] = 0;
         process_table[i].kbuf[1] = 0;
         process_table[i].waiting_for_pid = 0;
@@ -138,6 +141,8 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
             process_table[i].dying = 0;
+            process_table[i].hold = 0;
+            process_table[i].doomed = 0;
             process_table[i].end_code = 0;
             process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
@@ -197,6 +202,31 @@ void process_track_kbuf(int slot, void *buf) {
         cur->kbuf[slot] = buf;
 }
 
+void process_hold(void) {
+    process_t *p = process_current();
+    if (!p) return;
+    for (;;) {
+        uint32_t f = irq_save();
+        /* A process being killed starts no new held section, so its killer
+           is not kept waiting by one call after another. */
+        if (p->hold || !p->dying) {
+            p->hold++;
+            irq_restore(f);
+            return;
+        }
+        irq_restore(f);
+        scheduler_sleep_current(1);
+    }
+}
+
+void process_unhold(void) {
+    process_t *p = process_current();
+    if (!p) return;
+    uint32_t f = irq_save();
+    if (p->hold) p->hold--;
+    irq_restore(f);
+}
+
 void process_make_ready(process_t *p) {
     if (p && p->state == PROCESS_BLOCKED) {
         p->reserved_by = 0;
@@ -228,6 +258,8 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
             process_table[i].end_how = 0;
             process_table[i].pipe_wait = 0;
             process_table[i].dying = 0;
+            process_table[i].hold = 0;
+            process_table[i].doomed = 0;
             process_table[i].end_code = 0;
             process_table[i].input_tick = 0;
             process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
@@ -304,9 +336,8 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
         child->pid   = 0;
         return 0;
     }
-    irq_restore(flags);
-
     child->cr3 = child_cr3;
+    irq_restore(flags);
 
     /* ── 3. fabricate the child's kernel stack ─────────────────────
        The first time the scheduler runs this process it returns to user
@@ -359,15 +390,6 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
         irq_restore(f);
         if (!same) return;
     }
-    /* A program that took the screen (SYS_FB_TAKE) gives it back when it
-       exits, however it exits, so the console is drawn again. */
-    if (process) {
-        uint32_t f = irq_save();
-        if ((!expect_pid || process->pid == expect_pid) && vga_fb_owner() == (int)process->pid)
-            vga_fb_release((int)process->pid);
-        irq_restore(f);
-    }
-
     /* Frees the whole address space right here (Phase 23-B): the process's
        reference to each user page (a page still shared copy-on-write with
        another process stays allocated), its page tables and its directory,
@@ -409,6 +431,11 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
         irq_restore(flags);   /* gone, another exit of it is already finishing, or the slot was reused */
         return;
     }
+    /* A program that took the screen (SYS_FB_TAKE) gives it back when it
+       exits, however it exits, so the console is drawn again. In the same
+       section as the state change, so it cannot take it again. */
+    if (vga_fb_owner() == (int)process->pid)
+        vga_fb_release((int)process->pid);
     uint32_t cr3 = process->cr3;
     process->cr3 = 0;   /* no stored copy of the freed directory survives */
     if (cr3 && cr3 != vmm_get_kernel_directory())

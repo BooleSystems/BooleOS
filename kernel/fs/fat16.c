@@ -672,6 +672,30 @@ static void dirent_display_name(const fat16_dirent_t *e, char out[13]) {
     out[p] = '\0';
 }
 
+static void entry_key(const fat16_dirent_t *e, char out[FAT16_SHORT_MAX]) {
+    uint8_t n[11];
+    entry_name83(e, n);
+    out[0] = FAT16_KEY_MARK;
+    for (int i = 0; i < 11; i++) {
+        out[1 + 2 * i] = "0123456789abcdef"[n[i] >> 4];
+        out[2 + 2 * i] = "0123456789abcdef"[n[i] & 15];
+    }
+    out[23] = '\0';
+}
+
+/* 1 if name is an entry key, with out set to the 11 bytes it stands for. */
+static int key_bytes(const char *name, uint8_t out[11]) {
+    if (name[0] != FAT16_KEY_MARK) return 0;
+    for (int i = 0; i < 22; i++) {
+        char c = name[1 + i];
+        int v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
+        if (v < 0) return 0;
+        if (i & 1) out[i / 2] = (uint8_t)(out[i / 2] | v);
+        else       out[i / 2] = (uint8_t)(v << 4);
+    }
+    return name[23] == '\0';
+}
+
 /* The long-name entries seen so far while walking a directory: they come
    last piece first, each numbered, and belong to the short entry right
    after them only if none is missing and their checksum matches it. */
@@ -788,7 +812,8 @@ typedef struct {
    a Phase 10 bug, docs/filesystem.md). */
 static int dir_find(uint32_t dir_cluster, const char *name, found_t *f) {
     uint8_t want[11];
-    int has_short = short_form(name, want);
+    int by_key = key_bytes(name, want);
+    int has_short = by_key || short_form(name, want);
     slot_iter_t s;
     slot_init(&s, dir_cluster);
     fat16_dirent_t *e;
@@ -804,7 +829,7 @@ static int dir_find(uint32_t dir_cluster, const char *name, found_t *f) {
         const char *ln = lfn_take(&g_lfn, e);
         uint8_t n83[11];
         entry_name83(e, n83);
-        int match = ln && name_eq_ci(ln, name);
+        int match = !by_key && ln && name_eq_ci(ln, name);
         if (!match && has_short) {
             match = 1;
             for (int j = 0; j < 11; j++) if (n83[j] != want[j]) { match = 0; break; }
@@ -1118,7 +1143,7 @@ static int fat16_find_l(uint32_t dir_cluster, const char *path,
     if (first_cluster)      *first_cluster      = de_first(&f.e);
     if (size)               *size               = f.e.size;
     if (out_parent_cluster) *out_parent_cluster = parent;
-    if (out_short)          dirent_display_name(&f.e, out_short);
+    if (out_short)          entry_key(&f.e, out_short);
     return 1;
 }
 
@@ -1175,7 +1200,7 @@ static int fat16_create_l(uint32_t dir_cluster, const char *path, uint32_t *out_
     if (found == 1) {
         if (f.e.attr & ATTR_DIRECTORY) return -NOS_EISDIR;
         if (out_parent_cluster) *out_parent_cluster = parent;
-        if (out_short) dirent_display_name(&f.e, out_short);
+        if (out_short) entry_key(&f.e, out_short);
         return 0;
     }
     if (found < 0) return -NOS_EIO;
@@ -1190,7 +1215,7 @@ static int fat16_create_l(uint32_t dir_cluster, const char *path, uint32_t *out_
     if (r < 0) return r;
 
     if (out_parent_cluster) *out_parent_cluster = parent;
-    if (out_short) dirent_display_name(&e, out_short);
+    if (out_short) entry_key(&e, out_short);
     return 0;
 }
 
@@ -1752,7 +1777,7 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
 /* ── deletion (unlink / rmdir) ────────────────────────────────────── */
 
 void fat16_name83(const char *name, uint8_t out[11]) {
-    to_8_3(name, out);
+    if (!key_bytes(name, out)) to_8_3(name, out);
 }
 
 static int name83_is_dot(const uint8_t name83[11]) {
@@ -1981,7 +2006,7 @@ static void fs_lock(void) {
         uint32_t f = irq_save();
         /* A process being killed takes no new operation: its killer is
            waiting for it to be outside one (sys_kill()). */
-        if (g_fs_owner == me || (!g_fs_owner && !me->dying)) {
+        if (g_fs_owner == me || (!g_fs_owner && (!me->dying || me->hold))) {
             g_fs_owner = me;
             g_fs_depth++;
             irq_restore(f);

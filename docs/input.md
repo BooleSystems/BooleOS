@@ -23,11 +23,12 @@ the PS/2 mouse (0.31) and 16 plus the xHCI slot id for a USB device.
 
 `kernel/drivers/ps2_mouse.c` drives the mouse on the i8042's second
 (auxiliary) port, the same controller as the PS/2 keyboard. At boot, with
-interrupts still off, it enables the port (0xA8), sends the mouse Set
+interrupts still off and the keyboard port disabled (0xAD, so a key press is
+not read as the config byte), it enables the port (0xA8), sends the mouse Set
 Defaults (0xF6) and Enable (0xF4) and waits for each ACK by polling, then
 sets the aux IRQ bit in the controller's config byte and installs IRQ 12.
-No answer means no mouse: the boot line says `none` and nothing else
-changes. It uses the standard 3-byte packet only (no wheel). Bytes are
+No answer means no mouse: the mouse port is switched off again (0xF5, 0xA7),
+the keyboard port re-enabled and the boot line says `none`. It uses the standard 3-byte packet only (no wheel). Bytes are
 collected per packet; a first byte without bit 3 set is dropped to get back
 in step; a packet with an overflow bit set gives its buttons but no move.
 PS/2 counts Y up, so the driver flips it: Deflection's dy is positive

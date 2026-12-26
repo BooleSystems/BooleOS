@@ -236,7 +236,7 @@ The FAT driver reads and writes VFAT long names (LFN), the same entries Windows,
 
 **Deleting.** `delete_entry()` marks the short entry and every long-name entry in front of it `0xE5`, so no orphan is left for fsck to report.
 
-**Open files.** A `vfs_fd_t` keeps the 8.3 name (or alias) of its file, not the long name: writes find the entry by it, and the "in use" check of `unlink`/`rmdir` compares it exactly. The `tools/test/cases/lfn.py` case checks all of this on FAT16 and FAT32, and checks the disk afterwards with `fsck.vfat` and mtools.
+**Open files.** A `vfs_fd_t` keeps the 11 name bytes of its entry (a "key", `FAT16_KEY_MARK` and hex), not a name read as text: writes find the entry by them, and the "in use" check of `unlink`/`rmdir` compares it exactly. The `tools/test/cases/lfn.py` case checks all of this on FAT16 and FAT32, and checks the disk afterwards with `fsck.vfat` and mtools.
 
 ## Reading a big file out of order (1.0.0-rc.1)
 

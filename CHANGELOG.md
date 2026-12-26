@@ -24,9 +24,22 @@ at the time.
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-25 - Phase 35: review of the fifth release candidate
+
+The sixth release candidate of 1.0, from a review of rc.5. It has security fixes in the kernel: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system calls, structures and error codes of rc.5 are unchanged.
+
 ### Changed
-- `kernel/version.h` is `1.0.0-nightly`.
+- `kernel/version.h` is `1.0.0-rc.6`.
 - `tools/prev/` holds the v1.0.0-rc.5 snapshot.
+- A `kill` waits while its target is in `fork`, `exec`, `spawn`, a whole-file write, a rename or a directory listing, and ends it as soon as the call is over.
+- Up to 16 USB devices are kept (was 4), so a device without a driver no longer leaves a keyboard or mouse out.
+- The selftest has 56 tests.
+
+### Fixed
+- Security: fixes in the kernel, in how a process is made and ended and in how an open file on the disk is named (details in a later advisory).
+- SATA (AHCI): a disk that stops answering is reset (COMRESET), the port is started in the order the specification asks, and the waits are timed instead of counting register reads, so a slow command no longer loses the disk.
+- USB: an xHCI controller with its registers above 4 GB is used.
+- PS/2 mouse: its setup no longer reads a pressed key as the controller's configuration, and a mouse that fails to start is switched off, either of which could leave the keyboard dead.
 
 ## [1.0.0-rc.5] - 2026-12-23 - Phase 35: review of the fourth release candidate
 

@@ -605,18 +605,17 @@ static int controller_init(void) {
     uint32_t bar0 = pci_config_read32(g_pci_bus, g_pci_dev, g_pci_fn, 0x10);
     uint32_t size = pci_bar_size(g_pci_bus, g_pci_dev, g_pci_fn, 0);
     if (bar0 & 1) return fail("BAR0 is not a memory BAR");
-    if (((bar0 >> 1) & 3) == 2 &&
-        pci_config_read32(g_pci_bus, g_pci_dev, g_pci_fn, 0x14) != 0)
-        return fail("BAR0 is above 4 GB");
+    uint32_t bar_hi = ((bar0 >> 1) & 3) == 2
+                    ? pci_config_read32(g_pci_bus, g_pci_dev, g_pci_fn, 0x14) : 0;
     g_base = bar0 & 0xFFFFFFF0u;
-    if (g_base < 0x00800000u || size < 0x1000u) return fail("bad BAR0");
+    if ((!bar_hi && g_base < 0x00800000u) || size < 0x1000u) return fail("bad BAR0");
     if (size > MMIO_MAX) size = MMIO_MAX;
 
     uint16_t pcmd = pci_config_read16(g_pci_bus, g_pci_dev, g_pci_fn, 0x04);
     pci_config_write16(g_pci_bus, g_pci_dev, g_pci_fn, 0x04,
                        (uint16_t)(pcmd | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
 
-    uintptr_t regs = (uintptr_t)vmm_map_mmio(g_base, size);
+    uintptr_t regs = (uintptr_t)vmm_map_mmio64(((uint64_t)bar_hi << 32) | g_base, size);
     if (!regs) return fail("cannot map the registers");
     g_regs = regs;
 
@@ -694,7 +693,7 @@ static int controller_init(void) {
     log_s("[USB] xHCI ");
     log_x(pci_config_read16(g_pci_bus, g_pci_dev, g_pci_fn, 0x00), 4); log_s(":");
     log_x(pci_config_read16(g_pci_bus, g_pci_dev, g_pci_fn, 0x02), 4);
-    log_s(" at 0x"); log_x(g_base, 8);
+    log_s(" at 0x"); if (bar_hi) log_x(bar_hi, 8); log_x(g_base, 8);
     log_s(", "); log_u(g_max_ports); log_s(" ports, "); log_u(hcs1 & 0xFF);
     log_s(" slots, "); log_u(g_ctx_size); log_s("-byte contexts, ");
     log_u(nscratch); log_s(" scratchpad pages\n");

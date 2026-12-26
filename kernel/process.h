@@ -72,6 +72,8 @@ typedef struct process {
                                (or by the waiter itself right after waking)
                                — see docs/scheduler.md → "waitpid()". */
     uint32_t dying;         /* being killed: starts no new file system operation */
+    uint32_t hold;          /* > 0: in a call that must finish before a kill takes effect (process_hold()) */
+    uint32_t doomed;        /* its killer is taking it apart: never scheduled again */
     uint32_t pipe_wait;     /* 0, or 1 + pipe*2 + direction (0 read, 1 write) while blocked on a pipe;
                                pipe.c wakes every process with the key, process_exit() clears it */
     uint32_t end_how;       /* NOS_END_* (wait_status.h) set by the exit path right before
@@ -137,6 +139,13 @@ void process_track_kbuf(int slot, void *buf);
 process_t *process_at(uint32_t index);
 process_t *process_current(void);
 void process_set_current(process_t *process);
+/* Brackets a system call that keeps kernel resources nobody else could free (a
+   half-built child, an address space, a heap buffer) or takes a process apart:
+   a kill of the caller waits until the matching process_unhold(). Nestable.
+   No effect without a current process. */
+void process_hold(void);
+void process_unhold(void);
+
 void process_exit(process_t *process);
 
 /* Like process_exit(), but does nothing unless the slot still holds expect_pid
