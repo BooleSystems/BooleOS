@@ -20,6 +20,12 @@
 #define HBA_GHC        0x04
 #define HBA_IS         0x08
 #define HBA_PI         0x0C
+#define HBA_CAP2       0x24
+#define HBA_BOHC       0x28
+#define CAP2_BOH       (1u << 0)   /* BIOS/OS handoff supported */
+#define BOHC_BOS       (1u << 0)   /* BIOS owns the controller */
+#define BOHC_OOS       (1u << 1)   /* OS asks for ownership */
+#define BOHC_BB        (1u << 4)   /* BIOS still busy cleaning up */
 #define HBA_PORT(n)    (0x100u + (n) * 0x80u)
 
 #define GHC_AE         0x80000000u
@@ -242,6 +248,15 @@ static int find_controller(uint8_t *bus, uint8_t *dev, uint8_t *fn) {
     return 0;
 }
 
+/* Takes the controller from the firmware where it says it has to be asked
+   (AHCI 1.3, 10.6.3). A firmware that never lets go is logged and ignored. */
+static void bios_handoff(void) {
+    if (!(rd(HBA_CAP2) & CAP2_BOH)) return;
+    wr(HBA_BOHC, rd(HBA_BOHC) | BOHC_OOS);
+    if (wait_reg(HBA_BOHC, BOHC_BOS | BOHC_BB, 0, 2000) != 0)
+        log_s("[AHCI] firmware did not release the controller\n");
+}
+
 int ahci_init(void) {
     uint8_t bus, dev, fn;
     g_ready = 0;
@@ -257,6 +272,7 @@ int ahci_init(void) {
         (uint16_t)(pci_config_read16(bus, dev, fn, 0x04) | PCI_CMD_MEM_SPACE | PCI_CMD_BUS_MASTER));
 
     wr(HBA_GHC, rd(HBA_GHC) | GHC_AE);
+    bios_handoff();
     uint32_t pi = rd(HBA_PI);
 
     g_port = -1;

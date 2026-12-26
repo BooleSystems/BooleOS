@@ -37,7 +37,7 @@ The sixth release candidate of 1.0, from a review of rc.5. It has security fixes
 
 ### Fixed
 - Security: fixes in the kernel, in how a process is made and ended and in how an open file on the disk is named (details in a later advisory).
-- SATA (AHCI): a disk that stops answering is reset (COMRESET), the port is started in the order the specification asks, and the waits are timed instead of counting register reads, so a slow command no longer loses the disk.
+- SATA (AHCI): a disk that stops answering is reset (COMRESET), the port is started in the order the specification asks, and the waits are timed instead of counting register reads, so a slow command no longer loses the disk. A controller still held by the firmware is asked for (BIOS/OS handoff).
 - USB: an xHCI controller with its registers above 4 GB is used.
 - PS/2 mouse: its setup no longer reads a pressed key as the controller's configuration, and a mouse that fails to start is switched off, either of which could leave the keyboard dead.
 

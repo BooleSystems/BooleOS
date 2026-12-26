@@ -29,6 +29,8 @@ IDE wins when both exist, so a machine that booted before keeps its disk.
   (class `01:06`, prog-if `01`), without the PCI table (that is built much
   later in boot). BAR5 (the ABAR) holds the registers. The driver turns on
   Memory Space and Bus Master in the PCI command register and sets `GHC.AE`.
+  Where `CAP2.BOH` says the firmware may still own the controller, the driver
+  asks for it (`BOHC.OOS`) and waits up to 2 s.
 - **Finding the disk.** The first port that is implemented (`PI`), has a device
   with the link up (`SSTS.DET = 3`, `IPM = 1`) and the ATA signature
   (`0x00000101`; ATAPI and port multipliers are skipped).
@@ -47,7 +49,7 @@ IDE wins when both exist, so a machine that booted before keeps its disk.
   `PxSCTL.DET`). Waits read the register a while and then count time with the
   polled timer, up to 10 s for a busy disk. Starting a port sets `FRE` before
   it waits for `BSY` to clear: the task file is only updated once the port can
-  receive from the disk., the call returns -1
+  receive from the disk. On failure the call returns -1
   and `[AHCI] command failed or timed out` goes to the serial port.
 - **Interrupts off for the whole command.** A sector takes microseconds, so
   the driver does not block the calling process, takes no lock and cannot be
