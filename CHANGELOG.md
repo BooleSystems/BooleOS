@@ -22,6 +22,11 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+### Added
+- `CHANGELOG.md` in Portuguese, Spanish, Simplified Chinese, Hindi and French, in `translations/`. Each entry is translated on its own and carries the hash of its English text, so a new release only needs its new entry translated. `release_checklist` fails when an entry has no up-to-date translation.
+
 ## [1.0.0-rc.7] - 2026-12-26 - Phase 35: review of the sixth release candidate
 
 The seventh release candidate of 1.0, from a review of rc.6. It includes the fix of 0.34.7, a security fix in the kernel: everyone on an earlier candidate should upgrade; its details follow in a later advisory. The system calls, structures and error codes of rc.6 are unchanged.
