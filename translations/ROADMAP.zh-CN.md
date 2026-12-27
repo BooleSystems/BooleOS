@@ -1,13 +1,13 @@
-<!-- translation-source-sha256: e5855369b2fec445 -->
+<!-- translation-source-sha256: 2093d286c02a6638 -->
 # 路线图
 
 这里列出计划中的工作。已经发布的内容见 [CHANGELOG.md](../CHANGELOG.md)，各个系统的工作原理见 [docs/](../docs/README.md)。
 
 ## v1.0.0
 
-`v1.0.0-rc.6` 包含 ABI 1.0 的候选版本（[docs/abi-review-1.0.md](../docs/abi-review-1.0.md)）和可以直接运行的 DOOM。
+`v1.0.0-rc.7` 包含 ABI 1.0 的候选版本（[docs/abi-review-1.0.md](../docs/abi-review-1.0.md)）和可以直接运行的 DOOM。
 
-- 项目所有者在真实的 PC 上测试候选版本，包括 DOOM。如果发现问题，就发布 `v1.0.0-rc.7`，依此类推；在候选版本测试期间，ABI 仍可能改变。
+- 项目所有者在真实的 PC 上测试候选版本，包括 DOOM。如果发现问题，就发布 `v1.0.0-rc.8`，依此类推；在候选版本测试期间，ABI 仍可能改变。
 - 只有在项目所有者测试并确认之后，才会打上 `v1.0.0` 标签。从那以后，改动遵循第 29 阶段的规则：使用新的编号，保留旧的调用并标记为 `obsolete`；保存下来的 `compat` 程序（`tools/compat/1.0/`）就是每个 1.x 内核都必须在 CI 中通过的测试套件。
 
 ## 不阻碍发布的工作

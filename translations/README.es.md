@@ -1,4 +1,4 @@
-<!-- translation-source-sha256: 79e16d5fdfc2c3e2 -->
+<!-- translation-source-sha256: 3d95fc8aedb575ff -->
 # BooleOS
 
 [English](../README.md) | [Português](README.pt-BR.md) | **Español** | [简体中文](README.zh-CN.md) | [हिन्दी](README.hi.md) | [Français](README.fr.md)
@@ -10,7 +10,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v1.0.0-rc.6 - Phase 35: ABI 1.0 release candidate
+ BooleOS v1.0.0-rc.7 - Phase 35: ABI 1.0 release candidate
 ```
 
 BooleOS es un sistema operativo pequeño para PC, escrito desde cero. Tiene su propio kernel, así que no hay Linux ni BSD por debajo. Lo inicias, aparece un lanzador y desde ahí llegas a un shell, un editor de texto y DOOM.

@@ -22,14 +22,26 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
-## [Unreleased]
+## [1.0.0-rc.7] - 2026-12-26 - Phase 35: review of the sixth release candidate
+
+The seventh release candidate of 1.0, from a review of rc.6. It includes the fix of 0.34.7, a security fix in the kernel: everyone on an earlier candidate should upgrade; its details follow in a later advisory. The system calls, structures and error codes of rc.6 are unchanged.
 
 ### Added
+- `README.md` and `ROADMAP.md` in Portuguese, Spanish, Simplified Chinese, Hindi and French, in `translations/`, with language links in the README. `CLAUDE.md` asks for translations before any push outside `nightly`, and `release_checklist` fails when one is out of date.
+- Test case `dir_loop`: a directory whose FAT chain loops.
 
-- `README.md` and `ROADMAP.md` in Portuguese, Spanish, Simplified Chinese,
-  Hindi and French, in `translations/`, with language links in the README.
-  `CLAUDE.md` asks for translations before any push outside `nightly`, and
-  `release_checklist` fails when one is out of date.
+### Changed
+- `kernel/version.h` is `1.0.0-rc.7`.
+- `tools/prev/` holds the v1.0.0-rc.6 snapshot.
+- A directory is read up to 65536 entries, the limit FAT itself has. A listing asked for one entry after another carries on from the last one instead of walking the directory again each time.
+- A machine whose PIT raises no interrupt stops at boot with a message that says so, instead of stopping silently at the first wait.
+- USB: 50 ms of recovery after a port reset and 10 ms after a device gets its address, and up to three attempts to address a device.
+
+### Fixed
+- Security: a fix in the kernel, in how a process is made (details in a later advisory).
+- A directory whose cluster chain loops (a damaged disk) no longer hangs `ls`; a name not found in it is an I/O error, and nothing is written into it.
+- A process whose killer ends before the kill is over is no longer left unable to use the disk.
+- An open file records the state of the disk from before it was looked up, so a change made during the lookup is seen at the next read.
 
 ## [1.0.0-rc.6] - 2026-12-26 - Phase 35: review of the fifth release candidate
 
