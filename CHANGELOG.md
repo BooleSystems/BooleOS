@@ -175,6 +175,16 @@ Includes the fixes of 0.34.1 (UEFI boot, entry below).
 - The kernel copies the bootloader's information block before paging starts. GRUB may leave it above 8 MB, where reading the command line later ended in a page fault at boot.
 - The `uefi_boot` test reads the GRUB menu of firmware with a wide console (Fedora's OVMF).
 
+## [0.34.7] - 2026-12-26 - Security fix [release-0.34]
+
+A sixth maintenance release on the 0.34 line: a security fix in the kernel, the same as in 1.0.0-rc.7, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.6 should upgrade; the details of the fix follow in a later advisory.
+
+### Changed
+- `kernel/version.h` is `0.34.7`.
+
+### Fixed
+- Security: a fix in the kernel, in how a process is made (details in a later advisory).
+
 ## [0.34.6] - 2026-12-26 - Security fixes [release-0.34]
 
 A fifth maintenance release on the 0.34 line: security fixes in the kernel backported from 1.0.0-rc.5 and 1.0.0-rc.6, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.5 should upgrade; the details of the fixes follow in a later advisory.
