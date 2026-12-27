@@ -107,12 +107,38 @@ static int slot_claim(uint32_t reserved_by) {
     return slot;
 }
 
+/* Wakes every process specifically waiting (via sys_wait(), Phase
+   16) for THIS pid — not a generic "some child exited" signal, so
+   a process with several children waiting on one specific pid is
+   never woken by an unrelated sibling's exit. Each slot is read and written
+   with interrupts off: the timer may switch to a process that claims
+   the slot between the two. */
+static void wake_waiters(uint32_t exited_pid) {
+    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
+        process_t *p = &process_table[i];
+        uint32_t flags = irq_save();
+        if (p->state == PROCESS_BLOCKED && p->waiting_for_pid == exited_pid) {
+            p->waiting_for_pid = 0;
+            p->state = PROCESS_READY;
+        }
+        irq_restore(flags);
+    }
+}
+
 /* Gives a slot back: pid and state change together. */
 static void slot_release(process_t *p) {
     uint32_t flags = irq_save();
     p->pid = 0;
     p->state = PROCESS_UNUSED;
     irq_restore(flags);
+}
+
+/* The same for a slot whose process was never born (a fork that failed):
+   a process that already waits for its pid is woken. */
+static void slot_abandon(process_t *p) {
+    uint32_t pid = p->pid;
+    slot_release(p);
+    wake_waiters(pid);
 }
 
 void process_init(void) {
@@ -274,7 +300,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
        one short of its mappings. Nothing in the pass blocks. */
     uint32_t child_cr3 = vmm_create_directory();
     if (!child_cr3) {
-        slot_release(child);
+        slot_abandon(child);
         return 0;
     }
 
@@ -288,7 +314,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
            writable in place (vmm_cow_break()). */
         vmm_destroy_directory(child_cr3);
         irq_restore(flags);
-        slot_release(child);
+        slot_abandon(child);
         return 0;
     }
     child->cr3 = child_cr3;
@@ -430,21 +456,7 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
 
     slot_release(process);
 
-    /* Wakes every process specifically waiting (via sys_wait(), Phase
-       16) for THIS pid — not a generic "some child exited" signal, so
-       a process with several children waiting on one specific pid is
-       never woken by an unrelated sibling's exit. Each slot is read and written
-       with interrupts off: the timer may switch to a process that claims
-       the slot between the two. */
-    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
-        process_t *p = &process_table[i];
-        flags = irq_save();
-        if (p->state == PROCESS_BLOCKED && p->waiting_for_pid == exited_pid) {
-            p->waiting_for_pid = 0;
-            p->state = PROCESS_READY;
-        }
-        irq_restore(flags);
-    }
+    wake_waiters(exited_pid);
 }
 
 void process_sleep(process_t *process, uint32_t now, uint32_t ticks) {
