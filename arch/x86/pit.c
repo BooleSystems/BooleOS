@@ -31,8 +31,13 @@ static uint64_t cycles(void) {
 int arch_timer_wait_tick(const volatile uint32_t *t) {
     uint32_t first = *t;
     uint64_t start = cycles();
-    while (*t == first)
-        if (cycles() - start > 4000000000ull) return 0;
+    while (*t == first) {
+        if (cycles() - start <= 4000000000ull) continue;
+        /* The CPU itself may have been stopped (a paused host, a long SMI):
+           a tick that is waiting gets in now. */
+        for (volatile uint32_t i = 0; i < 1000000; i++) { }
+        return *t != first;
+    }
     return 1;
 }
 

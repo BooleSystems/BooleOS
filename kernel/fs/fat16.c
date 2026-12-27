@@ -502,8 +502,8 @@ typedef struct {
     uint32_t cluster;         /* current cluster (subdirectory only) */
     uint32_t cluster_sector;  /* next sector within the current cluster */
     uint32_t sectors;         /* sectors handed out, up to DIR_MAX_SECTORS */
-    uint32_t mark;            /* Brent's cycle detection: a cluster passed, */
-    uint32_t power, lam;      /* moved on every power-of-two links */
+    uint32_t left;            /* distinct clusters of the chain from this one on */
+    uint32_t loops;           /* the chain comes back on itself after them */
 } dir_iter_t;
 
 /* FAT allows no more than 65536 entries in a directory: a longer chain is
@@ -519,6 +519,37 @@ static int dir_write(uint32_t lba) {
     return block_write_sector(lba, dir_buf);
 }
 
+static int dir_cluster_ok(uint32_t c) {
+    return c >= 2 && c < g_total_clusters && !fat_is_end(c);
+}
+
+/* How many distinct clusters the chain from `first` has, and whether it then
+   loops (Brent's method, on the FAT in memory), so that a loop is known
+   before any cluster is read twice. */
+static uint32_t dir_chain_span(uint32_t first, uint32_t *loops) {
+    *loops = 0;
+    if (!dir_cluster_ok(first)) return 0;
+    uint32_t power = 1, lam = 1, n = 1;
+    uint32_t mark = first, c = fat16_next_cluster(first);
+    while (dir_cluster_ok(c) && c != mark && n / 4 < g_total_clusters) {
+        if (lam == power) { mark = c; power *= 2; lam = 0; }
+        c = fat16_next_cluster(c);
+        lam++;
+        n++;
+    }
+    if (!dir_cluster_ok(c)) return n;
+    /* lam is the loop's length; mu, the clusters before it */
+    uint32_t p = first, q = first, mu = 0;
+    for (uint32_t i = 0; i < lam; i++) q = fat16_next_cluster(q);
+    while (p != q && mu < g_total_clusters) {
+        p = fat16_next_cluster(p);
+        q = fat16_next_cluster(q);
+        mu++;
+    }
+    *loops = 1;
+    return mu + lam;
+}
+
 static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
     it->dir_cluster    = dir_cluster;
     it->root_sector    = 0;
@@ -527,9 +558,8 @@ static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
     it->cluster        = (dir_cluster == 0 && g_fat_type == 32) ? g_root_clus : dir_cluster;
     it->cluster_sector = 0;
     it->sectors        = 0;
-    it->mark           = it->cluster;
-    it->power          = 1;
-    it->lam            = 0;
+    it->loops          = 0;
+    it->left           = (dir_cluster == 0 && g_fat_type == 16) ? 0 : dir_chain_span(it->cluster, &it->loops);
 }
 
 /* Loads the next 512-byte sector of dirents into buf. Returns 1 on
@@ -539,7 +569,11 @@ static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
    exhausted; subdirectory: end of the FAT chain or DIR_MAX_SECTORS), -1 on
    I/O error or a chain that loops. */
 static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba) {
-    if (it->sectors >= DIR_MAX_SECTORS) return 0;
+    if (it->sectors >= DIR_MAX_SECTORS) {
+        /* a chain that goes on past the largest directory is damaged */
+        if (it->dir_cluster == 0 && g_fat_type == 16) return 0;
+        return dir_cluster_ok(fat16_next_cluster(it->cluster)) ? -1 : 0;
+    }
     if (it->dir_cluster == 0 && g_fat_type == 16) {
         if (it->root_sector >= g_root_sector_count) return 0;
         uint32_t lba = g_root_start_lba + it->root_sector;
@@ -554,12 +588,8 @@ static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba)
     if (it->cluster_sector >= g_sectors_per_cluster) {
         uint32_t next = fat16_next_cluster(it->cluster);
         if (next < 2 || next >= g_total_clusters || fat_is_end(next)) return 0;
-        if (next == it->mark) return -1;               /* the chain loops */
-        if (++it->lam == it->power) {
-            it->mark = next;
-            it->power *= 2;
-            it->lam = 0;
-        }
+        if (it->left <= 1) return it->loops ? -1 : 0;  /* every cluster seen */
+        it->left--;
         it->cluster = next;
         it->cluster_sector = 0;
     }
