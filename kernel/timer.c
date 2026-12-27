@@ -54,6 +54,10 @@ void timer_init(uint32_t freq_hz) {
     arch_timer_init(freq_hz, timer_callback);
 }
 
+int timer_ticking(void) {
+    return arch_timer_wait_tick(&ticks);
+}
+
 uint32_t timer_get_ticks(void) {
     return ticks;
 }

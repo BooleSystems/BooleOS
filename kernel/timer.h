@@ -4,6 +4,8 @@
 #define TIMER_H
 #include <stdint.h>
 void timer_init(uint32_t freq_hz);
+/* 1 if a tick arrives (interrupts on); 0 if the timer's IRQ never comes. */
+int timer_ticking(void);
 uint32_t timer_get_ticks(void);
 uint64_t timer_get_ticks64(void);   /* ticks since boot, does not wrap */
 uint32_t timer_freq(void);          /* ticks per second (100) */

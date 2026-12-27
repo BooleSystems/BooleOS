@@ -71,7 +71,7 @@ typedef struct process {
                                before blocking, cleared by process_exit()
                                (or by the waiter itself right after waking)
                                — see docs/scheduler.md → "waitpid()". */
-    uint32_t dying;         /* being killed: starts no new file system operation */
+    uint32_t dying;         /* pid of who is killing it (starts no new file system operation); 0: nobody */
     uint32_t hold;          /* > 0: in a call that must finish before a kill takes effect (process_hold()) */
     uint32_t doomed;        /* its killer is taking it apart: never scheduled again */
     uint32_t pipe_wait;     /* 0, or 1 + pipe*2 + direction (0 read, 1 write) while blocked on a pipe;

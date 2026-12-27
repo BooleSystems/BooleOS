@@ -82,7 +82,8 @@ For each root hub port with a device connected (`CCS`): a USB 2 port is reset
 enabled by link training. The change bits are cleared, the port must be
 enabled (`PED`), and the speed comes from `PORTSC` bits 13:10. Writes to
 `PORTSC` keep `PED` and the write-1-to-clear change bits at 0, so a write
-never disables the port or clears a change by accident.
+never disables the port or clears a change by accident. After a reset the
+driver waits 50 ms before the first request to the device.
 
 ## Enumeration (26-C)
 
@@ -91,7 +92,10 @@ Per connected port, with every step checked:
 1. Enable Slot.
 2. Address Device with an input context for the slot and endpoint 0; the
    initial max packet size is 8 for low and full speed, 64 for high speed,
-   512 for super speed.
+   512 for super speed. The device then gets 10 ms before the next step. If
+   Address Device or the first 8 bytes of the descriptor fail, the slot is
+   given back (Disable Slot), the port is reset again and steps 1 to 3 are
+   tried up to three times in all.
 3. GET_DESCRIPTOR(device, 8 bytes); if `bMaxPacketSize0` differs, Evaluate
    Context; then the full 18 bytes (vendor and product id).
 4. GET_DESCRIPTOR(configuration, 9 bytes), then the whole configuration (up

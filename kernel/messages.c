@@ -29,6 +29,9 @@ static const char *const g_msgs[] = {
     [MSG_BOOT_INSTALLING_VECTORS] = "Installing vectors...\n",
     [MSG_TAG_TIMER] = "[TIMER]",
     [MSG_BOOT_TIMER_INIT] = "PIT @ 100Hz... ",
+    [MSG_BOOT_NO_TICK] = "no interrupt from the PIT (IRQ 0). BooleOS cannot run on this\n"
+                         "        machine as it is set up. Stopped. Check the firmware settings for a\n"
+                         "        legacy timer (HPET/8254).\n",
     [MSG_TAG_KB] = "[KB]   ",
     [MSG_BOOT_KEYBOARD_INIT] = "PS/2 keyboard... ",
     [MSG_TAG_PMM] = "[PMM]  ",

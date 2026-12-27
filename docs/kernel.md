@@ -6,7 +6,7 @@
 - GDT with ring 0 and ring 3 segments (code + data)
 - IDT with handlers for CPU exceptions (0–31), IRQs (32–33 timer/keyboard, 46–47 ATA primary/secondary), and the syscall gate (`int 0x80`, DPL=3)
 - Remapped 8259 PIC (IRQs 0–15 → vectors 32–47)
-- PIT configured at 100 Hz
+- PIT configured at 100 Hz. If no IRQ 0 arrives after interrupts are on (a limit counted by the TSC), boot stops with a message instead of hanging at the first wait
 - PS/2 keyboard driver (`kernel/keyboard.c`): translates scan code set 1, including the `E0` prefixed keys, to BooleOS key codes and pushes key down and key up events to the kernel input queue. Since Phase 26 the queue (`kernel/input.c`, [input.md](input.md)) tracks Ctrl, Shift and Caps Lock for every keyboard, builds the ASCII characters `SYS_READ` returns from two US-QWERTY tables, and keeps the PS/2-style raw codes `SYS_READ_RAW` returns, so a USB keyboard gives the same characters and raw codes.
 - Serial driver (`kernel/serial.c/h`): `serial_init()` runs first in `kmain`, before VGA; `vga_putchar()` mirrors every character to serial automatically (see CLAUDE.md's debug-instrumentation rules — never write to serial manually after a call that already goes through `vga_puts()`/`vga_putchar()`, or output gets duplicated)
 - Version string centralized in `kernel/version.h` (`BOOLEOS_VERSION`/`BOOLEOS_PHASE`/`BOOLEOS_PHASE_DESC`, plus the composed `BOOLEOS_BANNER`/`BOOLEOS_SHORT_BANNER`) — the boot banner (`kernel/main.c`), the userland shell's `fetch`/`uname` (`user/shell.c`, which includes this header directly since it's plain text macros with no kernel types), and the GRUB menu label (`tools/grub.cfg`, generated at build time from `tools/grub.cfg.in`) all read from this one place

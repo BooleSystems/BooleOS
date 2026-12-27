@@ -1423,15 +1423,16 @@ static void end_process_slot(uint32_t i, uint32_t pid) {
            short leaves the slot ZOMBIE for good. The caller holds nothing
            while it waits, so two processes killing each other cannot
            deadlock. */
-        uint32_t f = irq_save();
-        if (p->pid == pid) p->dying = 1;
-        irq_restore(f);
         for (;;) {
-            f = irq_save();
+            uint32_t f = irq_save();
             if (p->pid != pid || p->state == PROCESS_UNUSED || p->state == PROCESS_ZOMBIE || p->doomed) {
                 irq_restore(f);
                 return;   /* gone, or someone else is ending it */
             }
+            /* The killer's pid, cleared if it dies first (process_exit_pid()),
+               so the victim is not left unable to take a lock for good. Set on
+               each turn: another killer's death may have cleared it. */
+            p->dying = me ? me->pid : PROCESS_RESERVED_KERNEL;
             if (!p->hold && !fat16_held_by(p)) {
                 p->doomed = 1;
                 if (me) me->hold++;

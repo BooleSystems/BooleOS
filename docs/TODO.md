@@ -17,6 +17,10 @@ only) whenever a version is closed.
 
 Known, NOT blocking any phase:
 
+- TODO: a LAPIC timer as the tick source. A machine whose PIT raises no IRQ 0
+  (some firmware gates the 8254) stops at boot with a message
+  (`kernel/main.c`); the local APIC timer would let it run.
+
 - TODO: a VirtualBox test driver (Phase 33's second hypervisor). VirtualBox
   needs VT-x or AMD-V, and neither the cloud hosts the suite runs on nor
   GitHub's standard runners offer it, so `--driver virtualbox` reports every
