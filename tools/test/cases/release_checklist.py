@@ -7,6 +7,7 @@ left in the CHANGELOG, a stale banner or SECURITY line, docs out of step with
 the code). Every problem is listed, not only the first."""
 
 import glob
+import hashlib
 import os
 import re
 import subprocess
@@ -160,7 +161,18 @@ def run(ctx):
         if n not in ("TODO.md", "README.md") and "(%s)" % n not in index:
             bad.append("docs/README.md does not link %s" % n)
 
-    # everything committed is English
+    # translations/ follow the English files (CLAUDE.md, "Translations")
+    for name in ("README.md", "ROADMAP.md"):
+        with open(os.path.join(ROOT, name), "rb") as fh:
+            stamp = "<!-- translation-source-sha256: %s -->" % hashlib.sha256(fh.read()).hexdigest()[:16]
+        for lang in ("pt-BR", "es", "zh-CN", "hi", "fr"):
+            rel = "translations/%s.%s.md" % (name[:-3], lang)
+            if not os.path.exists(os.path.join(ROOT, rel)):
+                bad.append("%s is missing" % rel)
+            elif read("translations", os.path.basename(rel)).split("\n", 1)[0] != stamp:
+                bad.append("%s is out of date: translate the change to %s, then update the stamp" % (rel, name))
+
+    # everything committed is English, translations/ apart
     acc = re.compile("[àáâãçéêíóôõúÀÁÂÃÇÉÊÍÓÔÕÚ]")
     for pat in ("CLAUDE.md", "README.md", "ROADMAP.md", "PROGRESS.md", "SECURITY.md",
                 "boot/*", "kernel/**/*.[ch]", "user/*.[ch]", "tools/*.sh", "tools/*.py",
@@ -171,7 +183,8 @@ def run(ctx):
                     t = open(f, encoding="utf-8").read()
                 except UnicodeDecodeError:
                     continue
-                hit = [l for l in t.splitlines() if acc.search(l)]
+                # the README's line of language links names each language
+                hit = [l for l in t.splitlines() if acc.search(l) and "](translations/" not in l]
                 if hit:
                     bad.append("%s: accented text (Portuguese?): %s" % (os.path.relpath(f, ROOT), hit[0][:60]))
 
@@ -208,6 +221,6 @@ def run(ctx):
     elif out.strip() and not os.environ.get("BOOLEOS_TEST_DIRTY_OK"):
         bad.append("working tree has uncommitted changes")
 
-    ctx.note("version %s, %d check group(s), %d problem(s)" % (ver, 9, len(bad)))
+    ctx.note("version %s, %d check group(s), %d problem(s)" % (ver, 10, len(bad)))
     if bad:
         raise TestFailure("release checklist: %d problem(s):\n  - %s" % (len(bad), "\n  - ".join(bad)))

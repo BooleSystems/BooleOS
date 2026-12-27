@@ -79,6 +79,8 @@ All the items below, none skipped silently:
   file, not from memory.
 - [ ] README.md banner edited by hand, its text still true; docs/README.md
   (docs index and source layout) up to date.
+- [ ] `translations/` up to date with `README.md` and `ROADMAP.md`, stamps
+  included (see "Translations"). Due before the push to `current`.
 - [ ] ROADMAP.md in sync: finished work removed, what is left still accurate.
 - [ ] `kernel/version.h` updated (`-nightly` suffix removed, phase and
   description).
@@ -322,7 +324,8 @@ there that a check enforces belongs in this list too.
 - User prompts in the planning chat may still be in Portuguese (that does not
   change); only the code/output of the system itself must be 100% English from
   now on. Everything committed to the repository (code, docs, this file) is
-  in English.
+  in English, except the files in `translations/` and the language links in
+  `README.md` (see "Translations").
 - **Centralized text output (from the phase that introduces the hardware
   abstraction layer):** every string that appears to the person using the
   system (boot message, shell error, Safe Mode menu text, etc.) must go
@@ -783,6 +786,25 @@ file.)
   starts with the `SPDX-License-Identifier:` line of its directory (copy it from
   a neighbour). The `release_checklist` case fails a file without one. Do not
   copy code from a project with an incompatible license into the tree.
+
+## Translations
+
+- `README.md` and `ROADMAP.md` have translations in `translations/` (pt-BR,
+  es, zh-CN, hi, fr). The website builds its translated pages from them.
+  `CHANGELOG.md` and `docs/` stay English only (Simplified Chinese docs may
+  come later). The English file is always the source.
+- **Translate before pushing** (owner's rule): before any push to `current`,
+  `stable` or a `release-*` branch, every change to an English source file is
+  translated into all the other languages. `nightly` has no such duty.
+- A translation starts with `<!-- translation-source-sha256: HASH -->`, the
+  first 16 characters of the SHA-256 of the English file it was made from
+  (`sha256sum README.md | cut -c1-16`). Change the stamp only after
+  translating the change. The website shows a translation only when the stamp
+  matches, and `release_checklist` fails when it does not.
+- A translation keeps the structure of the source (same headings in the same
+  order), keeps code and commands as they are, and has links relative to
+  `translations/`. The line of language links under the title of each README
+  stays.
 
 ## Writing discipline: no AI-generated look
 
