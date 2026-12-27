@@ -20,6 +20,27 @@ void arch_timer_init(uint32_t hz, irq_handler_t handler) {
     arch_irq_install(PIT_IRQ, handler);
 }
 
+static uint64_t cycles(void) {
+    uint32_t lo, hi;
+    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+/* The limit is in TSC cycles: 4e9 is 0.8 s at 5 GHz and 4 s at 1 GHz, far
+   past the 10 ms a tick takes. */
+int arch_timer_wait_tick(const volatile uint32_t *t) {
+    uint32_t first = *t;
+    uint64_t start = cycles();
+    while (*t == first) {
+        if (cycles() - start <= 4000000000ull) continue;
+        /* The CPU itself may have been stopped (a paused host, a long SMI):
+           a tick that is waiting gets in now. */
+        for (volatile uint32_t i = 0; i < 1000000; i++) { }
+        return *t != first;
+    }
+    return 1;
+}
+
 /* Latches and reads channel 0's current count. */
 static uint32_t pit_read_count(void) {
     outb(PIT_CMD, 0x00);

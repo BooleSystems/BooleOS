@@ -1,13 +1,13 @@
-<!-- translation-source-sha256: e5855369b2fec445 -->
+<!-- translation-source-sha256: 2093d286c02a6638 -->
 # Roadmap
 
 O que está planejado. O que já saiu está no [CHANGELOG.md](../CHANGELOG.md), e como cada sistema funciona está em [docs/](../docs/README.md).
 
 ## v1.0.0
 
-A `v1.0.0-rc.6` traz a candidata a ABI 1.0 ([docs/abi-review-1.0.md](../docs/abi-review-1.0.md)) e o DOOM pronto pra rodar.
+A `v1.0.0-rc.7` traz a candidata a ABI 1.0 ([docs/abi-review-1.0.md](../docs/abi-review-1.0.md)) e o DOOM pronto pra rodar.
 
-- O dono testa a versão candidata num PC de verdade, com o DOOM incluído. Se aparecer um problema, a correção sai como `v1.0.0-rc.7` e assim por diante; enquanto as candidatas estão em teste, a ABI ainda pode mudar.
+- O dono testa a versão candidata num PC de verdade, com o DOOM incluído. Se aparecer um problema, a correção sai como `v1.0.0-rc.8` e assim por diante; enquanto as candidatas estão em teste, a ABI ainda pode mudar.
 - A `v1.0.0` só ganha a tag depois que o dono testar e disser que pode. Dali em diante, uma mudança segue a Fase 29: um número novo, a chamada antiga mantida e marcada como `obsolete`, e os programas `compat` guardados (`tools/compat/1.0/`) são a suíte em que todo kernel 1.x precisa passar no CI.
 
 ## Não bloqueia a versão

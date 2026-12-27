@@ -111,6 +111,11 @@ filled it.
   back from `process_exit()` (`fat16_process_exited()`), next to the ATA
   gate's own cleanup. What it had half written stays as half written; the
   lock does not make a write atomic on disk.
+- A directory is read up to 65536 entries (FAT's own limit). A chain that
+  loops, on a corrupt disk, or goes on past that limit, is found before the
+  walk (Brent's method): each entry is listed once and a name not found by then is an I/O error, so nothing is written into it.
+  A listing asked for one index after another carries on from where the last
+  call stopped.
 - Code with no current process (boot, the idle loop) takes no lock. Nothing
   else runs then.
 - Selftest 45 has two processes write six multi-cluster files each at the

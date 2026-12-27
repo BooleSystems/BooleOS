@@ -458,8 +458,16 @@ static int setup_hid_endpoint(int i) {
     return 1;
 }
 
-static void enumerate_port(uint32_t port, uint32_t speed) {
-    if (g_ndev >= XHCI_MAX_DEVICES) return;
+static void disable_slot(uint32_t slot) {
+    if (command(0, 0, 0, TRB_TYPE(TRB_DISABLE_SLOT) | (slot << 24), 0) != CC_SUCCESS)
+        log_s("[USB] Disable Slot failed\n");
+    g_dcbaa[slot * 2] = 0;
+    g_dcbaa[slot * 2 + 1] = 0;
+}
+
+/* One try at a device: a slot, an address and the first 8 bytes of its
+   descriptor. 1 with the slot kept in g_dev[g_ndev], 0 with it given back. */
+static int address_port(uint32_t port, uint32_t speed) {
     int i = g_ndev;
     xhci_device_t *d = &g_dev[i];
     zero(d, sizeof *d);
@@ -472,7 +480,7 @@ static void enumerate_port(uint32_t port, uint32_t speed) {
     uint32_t cc = command(0, 0, 0, TRB_TYPE(TRB_ENABLE_SLOT), &slot);
     if (cc != CC_SUCCESS || slot == 0 || slot > g_max_slots) {
         log_s("[USB] port "); log_u(port); log_s(": Enable Slot failed\n");
-        return;
+        return 0;
     }
     d->slot = (uint8_t)slot;
 
@@ -495,11 +503,36 @@ static void enumerate_port(uint32_t port, uint32_t speed) {
     if (cc != CC_SUCCESS) {
         log_s("[USB] port "); log_u(port); log_s(": Address Device failed, code ");
         log_u(cc); log_s("\n");
-        return;
+        disable_slot(slot);
+        return 0;
+    }
+    /* The device gets time to take its new address before the first request
+       to it (USB 2.0, 9.2.6.3; some need more than the 2 ms it says). */
+    timer_poll_delay_ms(10);
+
+    if (get_descriptor(i, 1, 0, 8) < 0) {
+        disable_slot(slot);
+        return 0;
+    }
+    return 1;
+}
+
+static uint32_t port_reset(uint32_t p, int again);
+
+static void enumerate_port(uint32_t port, uint32_t speed) {
+    if (g_ndev >= XHCI_MAX_DEVICES) return;
+    int i = g_ndev;
+    /* A device that does not answer is often fine after another reset. */
+    for (int tries = 1; !address_port(port, speed); tries++) {
+        if (tries == 3) return;
+        speed = port_reset(port, 1);
+        if (!speed) return;
     }
     g_ndev++;   /* from here on the slot is ours: list it even if a later step fails */
-
-    if (get_descriptor(i, 1, 0, 8) < 0) return;
+    xhci_device_t *d = &g_dev[i];
+    volatile uint32_t *ep0 = in_ep(i, 1);
+    uint32_t slot = d->slot;
+    uint32_t mps0 = (speed == SPEED_SS) ? 512 : (speed == SPEED_HS) ? 64 : 8;
     uint32_t real_mps = (speed == SPEED_SS) ? (1u << g_ctl_buf[7]) : g_ctl_buf[7];
     if (real_mps && real_mps != mps0) {
         in_ctrl(i)[0] = 0;
@@ -702,12 +735,13 @@ static int controller_init(void) {
 
 /* ── 26-B: port reset ──────────────────────────────────────────────── */
 
-/* Returns the port speed after a successful reset, 0 if nothing usable. */
-static uint32_t port_reset(uint32_t p) {
+/* Returns the port speed after a successful reset, 0 if nothing usable.
+   again: reset even a port that is already enabled. */
+static uint32_t port_reset(uint32_t p, int again) {
     uint32_t a = g_op + OP_PORTSC(p);
     uint32_t v = rd(a);
     if (!(v & PORTSC_CCS)) return 0;
-    if (!(v & PORTSC_PED)) {
+    if (again || !(v & PORTSC_PED)) {
         /* USB 2 port: the reset is what enables it. A USB 3 port is
            enabled by link training and arrives here already enabled. */
         wr(a, (v & PORTSC_KEEP_MASK) | PORTSC_PR);
@@ -723,6 +757,9 @@ static uint32_t port_reset(uint32_t p) {
         log_s("[USB] port "); log_u(p); log_s(": not enabled after reset\n");
         return 0;
     }
+    /* Reset recovery: the device may ignore requests until then (USB 2.0,
+       7.1.7.3 asks 10 ms; some need far more). */
+    timer_poll_delay_ms(50);
     return (v >> 10) & 0xF;
 }
 
@@ -806,7 +843,7 @@ static void enumerate_ports(void) {
     timer_poll_delay_ms(50);
 
     for (uint32_t p = 1; p <= g_max_ports; p++) {
-        uint32_t speed = port_reset(p);
+        uint32_t speed = port_reset(p, 0);
         if (!speed) continue;
         log_s("[USB] port "); log_u(p); log_s(": "); log_s(speed_name(speed));
         log_s("-speed device\n");

@@ -77,29 +77,106 @@ static void copy_name(char *dst, const char *src) {
     dst[i] = '\0';
 }
 
+/* Every field of a slot but pid and state, as a new process starts: nothing
+   of the slot's last owner is left for anyone to read. */
+static void slot_clear(uint32_t slot) {
+    process_t *p = &process_table[slot];
+    p->entry = 0;
+    p->arg = 0;
+    p->esp = 0;
+    p->stack = process_stacks[slot];
+    p->stack_size = PROCESS_STACK_SIZE;
+    p->cr3 = 0;
+    p->user_stack = 0;
+    p->user_esp = 0;
+    p->wake_tick = 0;
+    p->ticks_run = 0;
+    p->runs = 0;
+    p->cwd_cluster = 0;
+    p->stdin_redirect = -1;
+    p->stdout_redirect = -1;
+    p->reserved_by = 0;
+    p->focus_group = 0;
+    p->waiting_for_pid = 0;
+    p->dying = 0;
+    p->hold = 0;
+    p->doomed = 0;
+    p->pipe_wait = 0;
+    p->end_how = 0;
+    p->end_code = 0;
+    p->input_tick = 0;
+    p->kbuf[0] = 0;
+    p->kbuf[1] = 0;
+    p->name[0] = '\0';
+    p->exec_arg[0] = '\0';
+}
+
+/* Takes a free slot for a new process, in one interrupt-off section, so two
+   spawns or forks cannot take the same one and nothing sees it half
+   cleared. It leaves PROCESS_UNUSED as PROCESS_BLOCKED ("reserved, not
+   runnable") with a new pid, its fields cleared and reserved_by set, so the
+   creator's death cannot leave a blocked slot that nobody reaps.
+   -1: the table is full. */
+static int slot_claim(uint32_t reserved_by) {
+    int slot = -1;
+    uint32_t flags = irq_save();
+    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
+        if (process_table[i].state != PROCESS_UNUSED) continue;
+        slot = (int)i;
+        slot_clear(i);
+        process_table[i].reserved_by = reserved_by;
+        process_table[i].pid = alloc_pid();
+        process_table[i].state = PROCESS_BLOCKED;
+        syscall_slot_claimed(slot);
+        break;
+    }
+    irq_restore(flags);
+    return slot;
+}
+
+/* Wakes every process specifically waiting (via sys_wait(), Phase
+   16) for THIS pid — not a generic "some child exited" signal, so
+   a process with several children waiting on one specific pid is
+   never woken by an unrelated sibling's exit. A process it was in the
+   middle of killing is not dying any more. Each slot is read and written
+   with interrupts off: the timer may switch to a process that claims
+   the slot between the two. */
+static void wake_waiters(uint32_t exited_pid) {
+    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
+        process_t *p = &process_table[i];
+        uint32_t flags = irq_save();
+        if (p->dying == exited_pid) p->dying = 0;
+        if (p->state == PROCESS_BLOCKED && p->waiting_for_pid == exited_pid) {
+            p->waiting_for_pid = 0;
+            p->state = PROCESS_READY;
+        }
+        irq_restore(flags);
+    }
+}
+
+/* Gives a slot back: pid and state change together. */
+static void slot_release(process_t *p) {
+    uint32_t flags = irq_save();
+    p->pid = 0;
+    p->state = PROCESS_UNUSED;
+    irq_restore(flags);
+}
+
+/* The same for a slot whose process was never born (a fork that failed):
+   a process that already waits for its pid is woken. */
+static void slot_abandon(process_t *p) {
+    uint32_t pid = p->pid;
+    slot_release(p);
+    wake_waiters(pid);
+}
+
 void process_init(void) {
     for (uint32_t i = 0; i < PROCESS_MAX; i++) {
         process_table[i].pid = 0;
-        process_table[i].name[0] = '\0';
         process_table[i].state = PROCESS_UNUSED;
-        process_table[i].entry = 0;
-        process_table[i].arg = 0;
-        process_table[i].esp = 0;
+        slot_clear(i);
         process_table[i].stack = 0;
         process_table[i].stack_size = 0;
-        process_table[i].wake_tick = 0;
-        process_table[i].ticks_run = 0;
-        process_table[i].runs = 0;
-        process_table[i].cwd_cluster = 0;
-        process_table[i].stdin_redirect = -1;
-        process_table[i].stdout_redirect = -1;
-        process_table[i].reserved_by = 0;
-        process_table[i].hold = 0;
-        process_table[i].doomed = 0;
-        process_table[i].kbuf[0] = 0;
-        process_table[i].kbuf[1] = 0;
-        process_table[i].waiting_for_pid = 0;
-        process_table[i].cr3 = 0;
     }
 
     current_process = 0;
@@ -112,44 +189,9 @@ process_t *process_spawn_user(const char *name, uint32_t user_entry,
                               const char *arg, void (*bootstrap)(void)) {
     if (!bootstrap) return 0;
 
-    /* ── 1. atomically reserve a free slot ────────────────────────
-       Same discipline as process_fork(): the scan and the claim happen
-       inside one interrupt-off section, so two spawns interleaved by
-       the preemptive timer can't both pick the same PROCESS_UNUSED
-       slot, and the slot leaves PROCESS_UNUSED already marked
-       PROCESS_BLOCKED ("reserved, not runnable"). pid and
-       waiting_for_pid are also set here, while interrupts are still
-       off: a reserved-but-unfilled slot still carries the previous
-       occupant's stale values, and a stale pid would make sys_wait()'s
-       liveness scan think a long-dead pid is alive, while a stale
-       waiting_for_pid could let process_exit() wake this half-built
-       slot to READY. */
-    int slot = -1;
-    uint32_t flags = irq_save();
-    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
-        if (process_table[i].state == PROCESS_UNUSED) {
-            slot = (int)i;
-            process_table[i].state = PROCESS_BLOCKED;
-            process_table[i].pid = alloc_pid();
-            process_table[i].waiting_for_pid = 0;
-            /* With the claim, so the creator's death cannot leave a blocked
-               slot that nobody reaps. */
-            process_table[i].reserved_by = (start_blocked && process_current()) ? process_current()->pid
-                                                                                 : PROCESS_RESERVED_KERNEL;
-            syscall_slot_claimed((int)i);
-            process_table[i].focus_group = 0;
-            process_table[i].end_how = 0;
-            process_table[i].pipe_wait = 0;
-            process_table[i].dying = 0;
-            process_table[i].hold = 0;
-            process_table[i].doomed = 0;
-            process_table[i].end_code = 0;
-            process_table[i].input_tick = 0;
-            process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
-            break;
-        }
-    }
-    irq_restore(flags);
+    /* ── 1. atomically reserve a free slot ─────────────────────── */
+    int slot = slot_claim((start_blocked && process_current()) ? process_current()->pid
+                                                               : PROCESS_RESERVED_KERNEL);
     if (slot < 0) return 0;
 
     /* ── 2. fill in every field while the slot is unschedulable ─── */
@@ -238,35 +280,8 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
     if (!parent || !saved_frame)
         return 0;
 
-    /* ── 1. atomically claim a free process slot ──────────────────
-       Protected by cli/sti so two fork()s interleaved by the
-       preemptive timer can't both pick the same slot —
-       process_spawn_user() claims its slot the same way. */
-    int slot = -1;
-    cpu_irq_disable();
-    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
-        if (process_table[i].state == PROCESS_UNUSED) {
-            slot = (int)i;
-            process_table[i].pid = alloc_pid();
-            /* PROCESS_BLOCKED: reserved but not runnable yet — cr3 and
-               the kernel stack below aren't built. Only flipped to
-               PROCESS_READY once the child is fully formed, so
-               scheduler_run_once() can't pick it up half-built. */
-            process_table[i].state = PROCESS_BLOCKED;
-            process_table[i].reserved_by = parent->pid;
-            syscall_slot_claimed((int)i);
-            process_table[i].end_how = 0;
-            process_table[i].pipe_wait = 0;
-            process_table[i].dying = 0;
-            process_table[i].hold = 0;
-            process_table[i].doomed = 0;
-            process_table[i].end_code = 0;
-            process_table[i].input_tick = 0;
-            process_table[i].cr3 = 0;   /* no address space yet: see process_exit() */
-            break;
-        }
-    }
-    cpu_irq_enable();
+    /* ── 1. atomically claim a free process slot ────────────────── */
+    int slot = slot_claim(parent->pid);
     if (slot < 0)
         return 0;   /* table full — nothing allocated yet, nothing to undo */
 
@@ -297,8 +312,6 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
     arch_fpu_save(child->fpu);
     for (uint32_t i = 0; i < PROCESS_ARG_MAX; i++) child->exec_arg[i] = parent->exec_arg[i];
     child->reserved_by = parent->pid;   /* sys_fork() makes it READY once its fds are copied; if the parent dies first, the exit path reaps it */
-    /* per-syscall-in-progress state, not identity — never inherited */
-    child->waiting_for_pid = 0;
 
     /* ── 2. share the address space copy-on-write ─────────────────
        Walks every present user PTE beyond the shared kernel mapping
@@ -317,8 +330,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
        one short of its mappings. Nothing in the pass blocks. */
     uint32_t child_cr3 = vmm_create_directory();
     if (!child_cr3) {
-        child->state = PROCESS_UNUSED;
-        child->pid   = 0;
+        slot_abandon(child);
         return 0;
     }
 
@@ -332,8 +344,7 @@ process_t *process_fork(process_t *parent, const uint32_t *saved_frame) {
            writable in place (vmm_cow_break()). */
         vmm_destroy_directory(child_cr3);
         irq_restore(flags);
-        child->state = PROCESS_UNUSED;
-        child->pid   = 0;
+        slot_abandon(child);
         return 0;
     }
     child->cr3 = child_cr3;
@@ -477,27 +488,9 @@ void process_exit_pid(process_t *process, uint32_t expect_pid) {
     if (kbuf0) kfree(kbuf0);
     if (kbuf1) kfree(kbuf1);
 
-    flags = irq_save();
-    process->pid   = 0;
-    process->state = PROCESS_UNUSED;
-    irq_restore(flags);
+    slot_release(process);
 
-    /* Wakes every process specifically waiting (via sys_wait(), Phase
-       16) for THIS pid — not a generic "some child exited" signal, so
-       a process with several children waiting on one specific pid is
-       never woken by an unrelated sibling's exit. No cli/sti guard
-       here, matching process_wake_sleepers() right below (also a full
-       table scan with no protection) — process_exit() only ever runs
-       synchronously inside sys_exit()/sys_kill(), never from IRQ
-       context, so there's no concurrent mutator to race against here,
-       unlike ata_wait_irq()'s real async-IRQ case. */
-    for (uint32_t i = 0; i < PROCESS_MAX; i++) {
-        process_t *p = &process_table[i];
-        if (p->state == PROCESS_BLOCKED && p->waiting_for_pid == exited_pid) {
-            p->waiting_for_pid = 0;
-            p->state = PROCESS_READY;
-        }
-    }
+    wake_waiters(exited_pid);
 }
 
 void process_sleep(process_t *process, uint32_t now, uint32_t ticks) {

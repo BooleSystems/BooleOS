@@ -23,7 +23,7 @@ int vfs_refresh(vfs_fd_t *fd) {
     fd->first = cluster;
     fd->size  = size;
     if (fd->pos > size) fd->pos = size;
-    fd->gen = fat16_generation();
+    fd->gen = g;   /* from before the lookup: a change during it is seen next time */
     return 0;
 }
 
@@ -53,6 +53,7 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     if (fat16_available()) {
         uint32_t cluster = 0, size = 0, parent = 0;
         char short_name[FAT16_SHORT_MAX];
+        uint32_t gen = fat16_generation();   /* before the lookup, as vfs_refresh() */
         int found = fat16_find(cwd_cluster, name, &cluster, &size, &parent, short_name);
         if (found == 1) {
             fd->used    = 1;
@@ -61,6 +62,7 @@ int vfs_open(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
             fd->size    = size;
             fd->pos     = 0;
             fd->parent_cluster = parent;
+            fd->gen     = gen;
             vfs_store_name(fd, short_name);
             return 0;
         }
@@ -86,6 +88,7 @@ int vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     if (r < 0) return r;
 
     uint32_t cluster = 0, size = 0;
+    uint32_t gen = fat16_generation();
     if (fat16_find(parent, short_name, &cluster, &size, 0, 0) != 1) return -NOS_EIO;
 
     fd->used    = 1;
@@ -93,7 +96,7 @@ int vfs_create(uint32_t cwd_cluster, const char *name, vfs_fd_t *fd) {
     fd->first   = cluster;
     fd->size    = size;
     fd->pos     = 0;
-    fd->gen     = fat16_generation();
+    fd->gen     = gen;
     fd->parent_cluster = parent;
     vfs_store_name(fd, short_name);
     return 0;
@@ -170,11 +173,12 @@ int vfs_write_all(vfs_fd_t *fd, const char *buf, uint32_t len) {
        this fd's first cluster and size, or a later stream read or write on
        the same fd would follow freed clusters (found in Phase 31). */
     uint32_t cluster = 0, size = 0;
+    uint32_t gen = fat16_generation();
     if (fat16_find(fd->parent_cluster, fd->name, &cluster, &size, 0, 0) == 1) {
         fd->first = cluster;
         fd->size  = size;
         if (fd->pos > size) fd->pos = size;
-        fd->gen   = fat16_generation();
+        fd->gen   = gen;
     }
     return r;
 }

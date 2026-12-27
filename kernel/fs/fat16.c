@@ -501,8 +501,54 @@ typedef struct {
     uint32_t root_sector;     /* next root sector index (root only) */
     uint32_t cluster;         /* current cluster (subdirectory only) */
     uint32_t cluster_sector;  /* next sector within the current cluster */
-    uint32_t hops;            /* clusters walked: a looping chain stops at the volume size */
+    uint32_t sectors;         /* sectors handed out, up to DIR_MAX_SECTORS */
+    uint32_t left;            /* distinct clusters of the chain from this one on */
+    uint32_t loops;           /* the chain comes back on itself after them */
 } dir_iter_t;
+
+/* FAT allows no more than 65536 entries in a directory: a longer chain is
+   read no further. */
+#define DIR_MAX_SECTORS (65536u * 32u / 512u)
+
+/* Bumped on every directory sector written: a listing's remembered place
+   (fat16_readdir_l()) is only used while it is unchanged. */
+static uint32_t g_dir_gen = 1;
+
+static int dir_write(uint32_t lba) {
+    g_dir_gen++;
+    return block_write_sector(lba, dir_buf);
+}
+
+static int dir_cluster_ok(uint32_t c) {
+    return c >= 2 && c < g_total_clusters && !fat_is_end(c);
+}
+
+/* How many distinct clusters the chain from `first` has, and whether it then
+   loops (Brent's method, on the FAT in memory), so that a loop is known
+   before any cluster is read twice. */
+static uint32_t dir_chain_span(uint32_t first, uint32_t *loops) {
+    *loops = 0;
+    if (!dir_cluster_ok(first)) return 0;
+    uint32_t power = 1, lam = 1, n = 1;
+    uint32_t mark = first, c = fat16_next_cluster(first);
+    while (dir_cluster_ok(c) && c != mark && n / 4 < g_total_clusters) {
+        if (lam == power) { mark = c; power *= 2; lam = 0; }
+        c = fat16_next_cluster(c);
+        lam++;
+        n++;
+    }
+    if (!dir_cluster_ok(c)) return n;
+    /* lam is the loop's length; mu, the clusters before it */
+    uint32_t p = first, q = first, mu = 0;
+    for (uint32_t i = 0; i < lam; i++) q = fat16_next_cluster(q);
+    while (p != q && mu < g_total_clusters) {
+        p = fat16_next_cluster(p);
+        q = fat16_next_cluster(q);
+        mu++;
+    }
+    *loops = 1;
+    return mu + lam;
+}
 
 static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
     it->dir_cluster    = dir_cluster;
@@ -511,21 +557,30 @@ static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
        only FAT16 has the fixed root region. */
     it->cluster        = (dir_cluster == 0 && g_fat_type == 32) ? g_root_clus : dir_cluster;
     it->cluster_sector = 0;
-    it->hops           = 0;
+    it->sectors        = 0;
+    it->loops          = 0;
+    it->left           = (dir_cluster == 0 && g_fat_type == 16) ? 0 : dir_chain_span(it->cluster, &it->loops);
 }
 
 /* Loads the next 512-byte sector of dirents into buf. Returns 1 on
    success (*out_lba set, if non-NULL, to the sector's LBA — so a caller
    that needs to rewrite this exact sector can do so without re-deriving
    it), 0 when the directory has no more sectors (root: fixed region
-   exhausted; subdirectory: end of the FAT chain), -1 on I/O error. */
+   exhausted; subdirectory: end of the FAT chain or DIR_MAX_SECTORS), -1 on
+   I/O error or a chain that loops. */
 static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba) {
+    if (it->sectors >= DIR_MAX_SECTORS) {
+        /* a chain that goes on past the largest directory is damaged */
+        if (it->dir_cluster == 0 && g_fat_type == 16) return 0;
+        return dir_cluster_ok(fat16_next_cluster(it->cluster)) ? -1 : 0;
+    }
     if (it->dir_cluster == 0 && g_fat_type == 16) {
         if (it->root_sector >= g_root_sector_count) return 0;
         uint32_t lba = g_root_start_lba + it->root_sector;
         if (block_read_sector(lba, buf) < 0) return -1;
         if (out_lba) *out_lba = lba;
         it->root_sector++;
+        it->sectors++;
         return 1;
     }
 
@@ -533,7 +588,8 @@ static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba)
     if (it->cluster_sector >= g_sectors_per_cluster) {
         uint32_t next = fat16_next_cluster(it->cluster);
         if (next < 2 || next >= g_total_clusters || fat_is_end(next)) return 0;
-        if (++it->hops > g_total_clusters) return 0;   /* the chain loops */
+        if (it->left <= 1) return it->loops ? -1 : 0;  /* every cluster seen */
+        it->left--;
         it->cluster = next;
         it->cluster_sector = 0;
     }
@@ -541,6 +597,7 @@ static int dir_iter_next_sector(dir_iter_t *it, uint8_t *buf, uint32_t *out_lba)
     if (block_read_sector(lba, buf) < 0) return -1;
     if (out_lba) *out_lba = lba;
     it->cluster_sector++;
+    it->sectors++;
     return 1;
 }
 
@@ -1004,13 +1061,15 @@ static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *ents, uint32_t
                     for (uint32_t b = 0; b < sizeof(fat16_dirent_t); b++) dst[b] = src[b];
                     k++;
                 }
-                if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
+                if (dir_write(lba) < 0) return -NOS_EIO;
             }
             return 0;
         }
 
         if (dir_cluster == 0 && g_fat_type == 16)
             return -NOS_ENOSPC;   /* FAT16 root directory full, can't grow (FAT32's can) */
+        if (s.it.sectors >= DIR_MAX_SECTORS)
+            return -NOS_ENOSPC;   /* 65536 entries: as large as a directory gets */
 
         /* No free run long enough: allocate + zero a new cluster, link it at
            the end of the chain and look again (the run can start in the old
@@ -1020,7 +1079,7 @@ static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *ents, uint32_t
         for (int i = 0; i < 512; i++) dir_buf[i] = 0;
         uint32_t new_lba = fat16_cluster_to_lba(new_cluster);
         for (uint32_t sct = 0; sct < g_sectors_per_cluster; sct++) {
-            if (block_write_sector(new_lba + sct, dir_buf) < 0) {
+            if (dir_write(new_lba + sct) < 0) {
                 fat16_free_chain(new_cluster);
                 return -NOS_EIO;
             }
@@ -1147,14 +1206,38 @@ static int fat16_find_l(uint32_t dir_cluster, const char *path,
     return 1;
 }
 
+#define LIST_POS 4
+typedef struct {
+    uint32_t dir, idx, fat_gen, dir_gen, used;   /* used 0: empty */
+    slot_iter_t s;
+} list_pos_t;
+static list_pos_t g_list_pos[LIST_POS];
+static uint32_t   g_list_tick;
+
 static int fat16_readdir_l(uint32_t dir_cluster, uint32_t idx, char *name, uint32_t name_size,
                    uint32_t *size, uint8_t *is_dir) {
     if (!g_ready || !name || name_size == 0) return 0;
 
+    /* A listing asks for one index after another: carry on from where the
+       last call stopped instead of walking the directory again each time. */
+    list_pos_t *p = &g_list_pos[0];
+    for (int i = 0; i < LIST_POS; i++) {
+        list_pos_t *q = &g_list_pos[i];
+        if (q->used && q->dir == dir_cluster) { p = q; break; }
+        if (q->used < p->used) p = q;
+    }
+
     slot_iter_t s;
-    slot_init(&s, dir_cluster);
     fat16_dirent_t *e;
     uint32_t found = 0;
+    if (p->used && p->dir == dir_cluster && p->idx <= idx &&
+        p->fat_gen == g_fat_gen && p->dir_gen == g_dir_gen) {
+        s = p->s;
+        found = p->idx;
+        if (s.i < SLOTS_PER_SECTOR && block_read_sector(s.lba, dir_buf) < 0) return 0;
+    } else {
+        slot_init(&s, dir_cluster);
+    }
 
     lfn_reset(&g_lfn);
     while (slot_next(&s, &e) == 1) {
@@ -1170,6 +1253,12 @@ static int fat16_readdir_l(uint32_t dir_cluster, uint32_t idx, char *name, uint3
             entry_display(e, lfn_take(&g_lfn, e), name, name_size);
             if (size)   *size   = e->size;
             if (is_dir) *is_dir = (e->attr & ATTR_DIRECTORY) ? 1 : 0;
+            p->dir = dir_cluster;
+            p->idx = idx + 1;
+            p->s = s;
+            p->fat_gen = g_fat_gen;
+            p->dir_gen = g_dir_gen;
+            p->used = ++g_list_tick;
             return 1;
         }
         found++;
@@ -1254,7 +1343,7 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     for (int i = 0; i < 512; i++) dir_buf[i] = 0;
     uint32_t new_lba = fat16_cluster_to_lba(new_cluster);
     for (uint32_t s = 0; s < g_sectors_per_cluster; s++) {
-        if (block_write_sector(new_lba + s, dir_buf) < 0) {
+        if (dir_write(new_lba + s) < 0) {
             fat16_free_chain(new_cluster);
             return -NOS_EIO;
         }
@@ -1280,7 +1369,7 @@ static int fat16_mkdir_l(uint32_t dir_cluster, const char *path) {
     de_set_first(&entries[1], parent);  /* 0 if parent is root */
     entries[1].size = 0;
 
-    if (block_write_sector(new_lba, dir_buf) < 0) {
+    if (dir_write(new_lba) < 0) {
         fat16_free_chain(new_cluster);
         return -NOS_EIO;
     }
@@ -1345,7 +1434,7 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
            freed or half-written clusters. */
         de_set_first(entry, 0);
         entry->size = 0;
-        if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
+        if (dir_write(lba) < 0) return -NOS_EIO;
         fat16_free_chain(old_first);
     }
 
@@ -1385,7 +1474,7 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
     /* update the dir entry: first_cluster and size */
     de_set_first(entry, (len == 0) ? 0 : first_new);
     entry->size          = len;
-    if (block_write_sector(lba, dir_buf) < 0) goto fail;
+    if (dir_write(lba) < 0) goto fail;
 
     /* the dirent now points at the new chain: the old one can go */
     if (!replace_in_place) fat16_free_chain(old_first);
@@ -1626,7 +1715,7 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
         fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + f.idx;
         de_set_first(entry, first);
         entry->size          = new_size;
-        if (block_write_sector(dlba, dir_buf) < 0) return -NOS_EIO;
+        if (dir_write(dlba) < 0) return -NOS_EIO;
     }
 
     if (out_first_cluster) *out_first_cluster = first;
@@ -1812,7 +1901,7 @@ static int mark_deleted(uint32_t lba, uint32_t idx, int want_lfn, const uint8_t 
         for (int j = 0; j < 11; j++) if (n[j] != n83[j]) return -NOS_ENOENT;
     }
     e->name[0] = DIRENT_DELETED;
-    return block_write_sector(lba, dir_buf) < 0 ? -NOS_EIO : 0;
+    return dir_write(lba) < 0 ? -NOS_EIO : 0;
 }
 
 /* Asks busy() with interrupts off, then deletes: marks the short entry
@@ -1980,7 +2069,7 @@ static int fat16_rename_l(uint32_t dir_cluster, const char *old_path, const char
         fat16_dirent_t *dd = &((fat16_dirent_t *)dir_buf)[1];
         if (dd->name[0] == '.' && dd->name[1] == '.') {
             de_set_first(dd, nparent);     /* 0 when the new parent is the root */
-            if (block_write_sector(lba, dir_buf) < 0) return -NOS_EIO;
+            if (dir_write(lba) < 0) return -NOS_EIO;
         }
     }
     return 0;

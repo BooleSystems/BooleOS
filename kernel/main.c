@@ -230,6 +230,14 @@ void kmain(uint32_t boot_magic, uint32_t boot_info) {
 
     cpu_irq_enable();
 
+    /* Everything after this waits by counting ticks: with no timer interrupt
+       the boot would stop without a word at the first wait. */
+    if (!timer_ticking()) {
+        print_tag(msg(MSG_TAG_TIMER));
+        console_puts(msg(MSG_BOOT_NO_TICK));
+        cpu_halt_forever();
+    }
+
     // ATA + boot failure counter (Phase 18-B). The disk comes up right after the
     // interrupts are on and BEFORE the PMM/VMM/heap/scheduler, so the counter can
     // be incremented before anything that could fail, and Safe Mode can be
