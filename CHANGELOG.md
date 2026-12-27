@@ -24,6 +24,13 @@ at the time.
 
 ## [Unreleased]
 
+### Added
+
+- `README.md` and `ROADMAP.md` in Portuguese, Spanish, Simplified Chinese,
+  Hindi and French, in `translations/`, with language links in the README.
+  `CLAUDE.md` asks for translations before any push outside `nightly`, and
+  `release_checklist` fails when one is out of date.
+
 ## [1.0.0-rc.6] - 2026-12-26 - Phase 35: review of the fifth release candidate
 
 The sixth release candidate of 1.0, from a review of rc.5 and further reviews of the candidate before its release. It has security fixes in the kernel: everyone on an earlier candidate should upgrade; their details follow in a later advisory. The system calls, structures and error codes of rc.5 are unchanged.

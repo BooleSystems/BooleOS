@@ -1,5 +1,7 @@
 # BooleOS
 
+**English** | [Português](translations/README.pt-BR.md) | [Español](translations/README.es.md) | [简体中文](translations/README.zh-CN.md) | [हिन्दी](translations/README.hi.md) | [Français](translations/README.fr.md)
+
 ```
   ____                 _         ___   ____  
  | __ )   ___    ___  | |  ___  / _ \ / ___| 
