@@ -1577,6 +1577,9 @@ static int fat16_get_path_l(uint32_t dir_cluster, char *out, uint32_t out_size) 
     return (int)len;
 }
 
+/* The chain the last stream write found, or left, without a loop. */
+static uint32_t g_sound_first, g_sound_gen;
+
 /* ── fat16_write_at ─────────────────────────────────────────── */
 
 /* Positional write, the counterpart of fat16_read_at_l(): stores len bytes
@@ -1629,10 +1632,13 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
     }
 
     /* A chain that loops would be written over itself: refused before any
-       cluster is allocated or written. */
-    uint32_t loops;
-    chain_span(first, &loops);
-    if (loops) return -NOS_EIO;
+       cluster is allocated or written. The walk is the whole chain, so it is
+       not repeated while the FAT stays as the last write of it left it. */
+    if (first != g_sound_first || g_fat_gen != g_sound_gen) {
+        uint32_t loops;
+        chain_span(first, &loops);
+        if (loops) return -NOS_EIO;
+    }
 
     uint32_t bpc      = g_sectors_per_cluster * 512;
     uint32_t written  = 0;
@@ -1733,6 +1739,9 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
 
     if (out_first_cluster) *out_first_cluster = first;
     if (out_size)          *out_size          = new_size;
+    /* This call added only clusters that were free: the chain still ends. */
+    g_sound_first = first;
+    g_sound_gen   = g_fat_gen;
     /* A short count (some bytes, then the disk filled up or failed) is
        returned as it is; the caller sees the reason on its next write. */
     if (written > 0) return (int)written;
