@@ -25,6 +25,8 @@
 #include "memory/vmm.h"
 #include "memory/heap.h"
 #include "fs/fat16.h"
+#include "drivers/cathode.h"
+#include "drivers/vga.h"
 
 #define KEY_ESC 27
 
@@ -315,9 +317,9 @@ static int g_t2_fat_ready = 0;
 
 // Brings up what FAT16 needs, in the same order as the normal boot: PMM, VMM
 // (paging), heap, then FAT16. (The scheduler is deliberately skipped — Safe
-// Mode has no processes.) Returns 1 when everything is ready, 0 after printing
-// which step failed.
-static int tier2_init(void) {
+// Mode has no processes.) Both functions return 1 when their steps are ready,
+// 0 after printing which one failed; this one stops after paging.
+static int tier2_paging(void) {
     if (g_t2_stage < T2_PMM) {
         int n = boot_get_memory_map(g_regions, (int)(sizeof(g_regions) / sizeof(g_regions[0])));
         pmm_init(g_regions, n);
@@ -335,10 +337,17 @@ static int tier2_init(void) {
         g_t2_stage = T2_PMM;
     }
     if (g_t2_stage < T2_VMM) {
+        cathode_suspend();             // the framebuffer's physical address stops working with paging
         vmm_init();                    // no return value: it works or the machine faults
         block_vmm_ready();             // an AHCI disk's registers need mapping
+        if (cathode_present() && cathode_map()) vga_repaint();
         g_t2_stage = T2_VMM;
     }
+    return 1;
+}
+
+static int tier2_init(void) {
+    if (!tier2_paging()) return 0;
     if (g_t2_stage < T2_HEAP) {
         heap_init();                   // returns void; an empty heap means it failed
         if (heap_free_bytes() == 0) {
@@ -458,6 +467,10 @@ static void draw_main_menu(void) {
 void safemode_enter(safemode_reason_t reason, uint32_t fail_count) {
     g_reason = reason;
     g_entry_fail_count = fail_count;
+
+    /* A framebuffer above 4 GB (UEFI on recent laptops) shows nothing until
+       paging maps it: the menu needs tier 2's memory stages first. */
+    if (cathode_present() && !cathode_active()) tier2_paging();
 
     for (;;) {
         draw_main_menu();

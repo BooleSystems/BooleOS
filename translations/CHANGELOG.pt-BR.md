@@ -22,11 +22,30 @@ numeração deste registro (seguindo o padrão `Phase N → v0.N.0` que o projet
 até a Fase 10), não uma versão que tenha aparecido de verdade no repositório na
 época.
 
-<!-- entry-sha256: bceb381c4aaafcc7 -->
-## [Unreleased]
+<!-- entry-sha256: fd08bd75ca758e5e -->
+## [1.0.0-rc.8] - 2026-12-29 - Fase 35: revisão do sétimo candidato a lançamento
+
+O oitavo candidato a lançamento da 1.0, a partir de uma revisão do rc.7. Nenhuma das correções é de segurança, então não há um novo release 0.34. As chamadas de sistema, estruturas e códigos de erro do rc.7 não mudaram.
 
 ### Adicionado
 - `CHANGELOG.md` em português, espanhol, chinês simplificado, hindi e francês, em `translations/`. Cada entrada é traduzida separadamente e carrega o hash do seu texto em inglês, então um release novo só precisa da própria entrada traduzida. O `release_checklist` falha quando uma entrada não tem tradução atualizada.
+- Testes: `uefi_boot` abre o shell restrito do Safe Mode; `dir_loop` também confere um arquivo em loop, uma cadeia cortada e um diretório num cluster inválido; `shell_files` confere o `edit` num arquivo grande; o selftest confere dois streams no mesmo arquivo e uma escrita cortada por disco cheio.
+
+### Alterado
+- `kernel/version.h` é `1.0.0-rc.8`.
+- `tools/prev/` guarda o snapshot da v1.0.0-rc.7.
+
+### Corrigido
+- O shell restrito do Safe Mode (opção 5) reiniciava a máquina com console gráfico, o que inclui todo boot UEFI: a paginação era ligada enquanto a tela ainda era escrita no endereço físico. Com um framebuffer acima de 4 GB, o Safe Mode não mostrava nada; agora ele liga a paginação antes do menu.
+- Com um arquivo aberto duas vezes, uma escrita que ficava dentro do último cluster não mudava o tamanho no outro descritor, e um append por ele escrevia por cima dos dados novos.
+- Um erro de leitura do disco, ou uma cadeia FAT mais curta que o arquivo, era lido como fim de arquivo. O `read` agora retorna `EIO`, então o `cp` não dá mais como feita uma cópia cortada.
+- Uma escrita num arquivo cuja cadeia FAT entra em loop escrevia por cima do próprio arquivo. Agora retorna `EIO` e não muda nada.
+- Criar um arquivo num diretório com o primeiro cluster inválido escrevia na FAT e perdia clusters.
+- O `edit` salvava os primeiros 4095 bytes de um arquivo maior, ou o que tinha lido antes de um erro, por cima do arquivo inteiro. Agora ele avisa e não salva.
+- `fwrite`, `fflush` e `fclose` indicavam sucesso quando o disco enchia no meio de uma escrita.
+- Um teclado PS/2 ficava mudo quando o firmware deixava a interrupção, a tradução para o set 1 ou o scanning desligados.
+- Uma porta serial que nunca ficava pronta travava o boot na primeira linha.
+- Uma tecla USB pressionada quando o dispositivo falhava ou era desconectado continuava repetindo.
 
 <!-- entry-sha256: bd8d0dc9a8c0175a -->
 ## [1.0.0-rc.7] - 2026-12-26 - Fase 35: revisão do sexto candidato a lançamento

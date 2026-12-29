@@ -59,6 +59,7 @@ static unsigned top_line = 0;
 static char     filename[256];   /* a path of up to 255 bytes (0.35) */
 static char     status[64];
 static int      file_fd = -1;   /* fd kept open for writing */
+static int      partial = 0;    /* the file did not load whole: never save it */
 
 /* ── navigation ───────────────────────────────────────────────────── */
 static unsigned line_of(unsigned p) {
@@ -190,22 +191,41 @@ static void move_down(void) {
 static void move_left(void)  { if (cur > 0) cur--; }
 static void move_right(void) { if (cur < buf_len) cur++; }
 
+static void set_status(const char *m) {
+    unsigned n = strlen(m);
+    if (n > sizeof(status) - 1) n = sizeof(status) - 1;
+    memcpy(status, m, n);
+    status[n] = '\0';
+}
+
 /* ── loads the file ─────────────────────────────────────────────── */
 static void load_file(void) {
     file_fd = nos_open(filename);
     if (file_fd < 0) {
-        /* new file: create it already open so it can be saved later */
-        file_fd = nos_create(filename);
+        /* new file: create it already open so it can be saved later. Any
+           other failure leaves what is on disk alone. */
+        if (file_fd == -NOS_ENOENT) file_fd = nos_create(filename);
         buf[0] = '\0'; buf_len = 0;
         return;
     }
     char tmp;
+    int r = 1;
     while (buf_len < BUF_SIZE - 1) {
-        int r = nos_read(file_fd, &tmp, 1);
+        r = nos_read(file_fd, &tmp, 1);
         if (r <= 0) break;
         buf[buf_len++] = tmp;
     }
     buf[buf_len] = '\0';
+    if (r > 0) r = nos_read(file_fd, &tmp, 1);   /* more than the buffer holds? */
+    if (r != 0) {
+        /* Saving replaces the whole file: with only part of it loaded, that
+           would drop the rest. */
+        nos_close(file_fd);
+        file_fd = -1;
+        partial = 1;
+        set_status(msg(UMSG_ED_PARTIAL));
+        return;
+    }
     /* keeps file_fd open for later writes via Ctrl+S */
 }
 
@@ -232,15 +252,12 @@ void _start(void) {
 
         if (ctrl) {
             if (sc == 0x1F) {      /* Ctrl+S: S = scancode 0x1F */
-                const char *m;
-                if (file_fd >= 0 && nos_write_file(file_fd, buf, buf_len) == 0)
-                    m = msg(UMSG_ED_SAVED);
+                if (partial)
+                    set_status(msg(UMSG_ED_PARTIAL));
+                else if (file_fd >= 0 && nos_write_file(file_fd, buf, buf_len) == 0)
+                    set_status(msg(UMSG_ED_SAVED));
                 else
-                    m = msg(UMSG_ED_SAVED_NO_DISK);
-                unsigned mlen = strlen(m);
-                if (mlen > 63) mlen = 63;
-                memcpy(status, m, mlen);
-                status[mlen] = '\0';
+                    set_status(msg(UMSG_ED_SAVED_NO_DISK));
             } else if (sc == 0x10) { /* Ctrl+Q: Q = scancode 0x10 */
                 nos_set_raw_mode(0);
                 if (file_fd >= 0) nos_close(file_fd);

@@ -7,11 +7,30 @@ Ce fichier a été reconstruit rétroactivement à partir de `git log` (messages
 
 **Une note sur les numéros de version :** la bannière de version du README du projet a été mise à jour de façon incohérente à quelques endroits, et n'a jamais dépassé `v0.10.1` alors même que les Phases 11–13 ont été terminées ensuite, jusqu'à la Phase 14 (ci-dessous), la première depuis la Phase 10 à mettre réellement la bannière à jour (maintenant `v0.14.0`). Ces anciennes incohérences sont signalées dans le texte au lieu d'être « corrigées » en silence, et `[0.11.0]`–`[0.13.0]` pour les Phases 11–13 sont la numérotation propre à ce journal (suivant le schéma `Phase N → v0.N.0` que le projet a utilisé jusqu'à la Phase 10), et non une chaîne de version qui ait réellement figuré dans le dépôt à l'époque.
 
-<!-- entry-sha256: bceb381c4aaafcc7 -->
-## [Unreleased]
+<!-- entry-sha256: fd08bd75ca758e5e -->
+## [1.0.0-rc.8] - 2026-12-29 - Phase 35: revue de la septième version candidate
+
+La huitième version candidate de la 1.0, issue d'une revue de la rc.7. Aucun de ses correctifs n'est un correctif de sécurité, il n'y a donc pas de nouvelle release 0.34. Les appels système, structures et codes d'erreur de la rc.7 sont inchangés.
 
 ### Ajouté
 - `CHANGELOG.md` en portugais, espagnol, chinois simplifié, hindi et français, dans `translations/`. Chaque entrée est traduite séparément et porte l'empreinte de son texte anglais, de sorte qu'une nouvelle release n'a besoin que de la traduction de sa nouvelle entrée. `release_checklist` échoue quand une entrée n'a pas de traduction à jour.
+- Tests : `uefi_boot` ouvre le shell restreint de Safe Mode ; `dir_loop` vérifie aussi un fichier en boucle, une chaîne coupée et un répertoire sur un cluster invalide ; `shell_files` vérifie `edit` sur un gros fichier ; le selftest vérifie deux flux sur un même fichier et une écriture interrompue par un disque plein.
+
+### Modifié
+- `kernel/version.h` est `1.0.0-rc.8`.
+- `tools/prev/` contient l'instantané de la v1.0.0-rc.7.
+
+### Corrigé
+- Le shell restreint de Safe Mode (option 5) redémarrait une machine à console graphique, ce qui inclut tout démarrage UEFI : la pagination s'activait alors que l'écran était encore écrit à son adresse physique. Avec un framebuffer au-dessus de 4 Go, Safe Mode n'affichait rien ; il active maintenant la pagination avant son menu.
+- Avec un fichier ouvert deux fois, une écriture restée dans son dernier cluster ne changeait pas la taille vue par l'autre descripteur, et un ajout depuis celui-ci écrasait les nouvelles données.
+- Une erreur de lecture disque, ou une chaîne FAT plus courte que le fichier, était lue comme la fin du fichier. `read` renvoie maintenant `EIO`, et `cp` n'annonce plus comme réussie une copie tronquée.
+- Une écriture dans un fichier dont la chaîne FAT boucle écrivait par-dessus le fichier lui-même. Elle renvoie maintenant `EIO` et ne change rien.
+- Créer un fichier dans un répertoire au premier cluster invalide écrivait dans la FAT et perdait des clusters.
+- `edit` enregistrait les 4095 premiers octets d'un fichier plus grand, ou ce qu'il avait lu avant une erreur, par-dessus le fichier entier. Il le signale maintenant et n'enregistre pas.
+- `fwrite`, `fflush` et `fclose` indiquaient un succès quand le disque se remplissait au milieu d'une écriture.
+- Un clavier PS/2 restait muet quand le firmware laissait son interruption, la traduction vers le set 1 ou le balayage désactivés.
+- Un port série qui n'était jamais prêt bloquait le démarrage à la première ligne.
+- Une touche USB enfoncée au moment où son périphérique tombait en panne ou était débranché continuait à se répéter.
 
 <!-- entry-sha256: bd8d0dc9a8c0175a -->
 ## [1.0.0-rc.7] - 2026-12-26 - Phase 35: revue de la sixième version candidate

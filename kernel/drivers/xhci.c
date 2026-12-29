@@ -879,6 +879,7 @@ static void handle_transfer(const trb_t *e) {
                marked inactive so the rest keep working. */
             g_xfer_errors++;
             d->active = 0;
+            usb_hid_detach(d->slot);
             log_s("[USB] slot "); log_u(slot); log_s(": transfer error, code ");
             log_u(cc); log_s(", device stopped\n");
         }

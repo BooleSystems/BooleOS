@@ -11,6 +11,7 @@
 #include <cpuid.h>
 
 const char *selftest_libc(int have_disk);   /* selftest_libc.c */
+int selftest_short_fwrite(const char *name, const void *p, unsigned n);
 #endif
 
 /* ── tiny helpers (no libc) ───────────────────────────────────────── */
@@ -345,6 +346,29 @@ static int st_under_hypervisor(void) {
 #endif
 }
 
+/* "run selftest fsdamage": the damaged entries of the disk that
+   tools/test/cases/dir_loop.py makes. Returns 0, or what went wrong. */
+static const char *st_fsdamage(void) {
+    static char big[32768];
+    memset(big, 'Z', sizeof big);
+    int fd = nos_open("loopf.bin");
+    if (fd < 0) return "open loopf.bin failed";
+    if (nos_write(fd, big, sizeof big) != -NOS_EIO) return "a stream write to a looping chain did not return -EIO";
+    if (nos_write_file(fd, big, sizeof big) != -NOS_EIO) return "a rewrite of a looping chain did not return -EIO";
+    nos_close(fd);
+
+    fd = nos_open("short.bin");
+    if (fd < 0) return "open short.bin failed";
+    int total = 0, r;
+    while ((r = nos_read(fd, big, 512)) > 0) total += r;
+    nos_close(fd);
+    if (total == 0) return "nothing of short.bin was read";
+    if (r != -NOS_EIO) return "a cut chain read as the end of the file";
+
+    if (nos_create("bad/new.txt") >= 0) return "a file was made in a directory with no cluster";
+    return 0;
+}
+
 /* Phase 31 start state (docs/sdk.md "Starting a program"): the kernel lays
    out argc, argv and envp as if _start had been called with them. */
 void _start(int argc, char **argv, char **envp) {
@@ -354,6 +378,14 @@ void _start(int argc, char **argv, char **envp) {
         memset(&info, 0, sizeof info);
         info.size = sizeof info;
         g_have_disk = nos_disk_info(&info) == 0 && (info.flags & NOS_DISK_MOUNTED);
+    }
+
+    if (argc == 2 && argv[1] && strcmp(argv[1], "fsdamage") == 0) {
+        const char *why = st_fsdamage();
+        st_puts("fsdamage: ");
+        st_puts(why ? why : "ok");
+        st_puts("\n");
+        nos_exit(why ? 1 : 0);
     }
 
     /* Test 47 starts a second copy of this program with the argument
@@ -1859,6 +1891,17 @@ void _start(int argc, char **argv, char **envp) {
                 for (int i = 0; i < sm && !why; i++)
                     if (!st_full_check(1000 + i, 512)) why = "a 512-byte file reads back wrong";
                 if (why) break;
+                /* room for one 512-byte file again: stdio must not call a
+                   write that only fits in part a success */
+                if (sm > 0) {
+                    st_full_name(name, 1000);
+                    nos_unlink(name);
+                    st_full_fill(9, ST_FULL_CHUNK);
+                    int said_ok = selftest_short_fwrite("SHORT.BIN", g_full_buf, ST_FULL_CHUNK);
+                    nos_unlink("SHORT.BIN");
+                    if (said_ok) { why = "fwrite and fclose reported a cut write as a success"; break; }
+                    if (st_full_write(1000, 512) != 0) { why = "the freed 512-byte file did not fit again"; break; }
+                }
             } else {
                 n2 = n; s2 = sm;
             }

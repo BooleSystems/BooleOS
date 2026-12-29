@@ -120,7 +120,12 @@ static void fat_mark_dirty(uint32_t c) {
    cluster chain (fat16_read_at_l()) is only used while it is unchanged. */
 static uint32_t g_fat_gen = 1;
 
-uint32_t fat16_generation(void) { return g_fat_gen; }
+/* Bumped when a write changes a file's size in its directory entry. A write
+   that stays inside the last cluster leaves the FAT alone, and another fd of
+   the file still has to read the new size (vfs_refresh()). */
+static uint32_t g_size_gen = 0;
+
+uint32_t fat16_generation(void) { return g_fat_gen + g_size_gen; }
 
 static void fat_set(uint32_t c, uint32_t v) {
     if (c >= g_total_clusters) return;   /* never write outside the cached FAT */
@@ -449,14 +454,36 @@ static void fat16_free_chain(uint32_t cluster) {
     irq_restore(flags);
 }
 
-/* Number of clusters in the chain starting at `cluster` (0 for none). */
-static uint32_t fat16_chain_length(uint32_t cluster) {
-    uint32_t n = 0;
-    while (cluster >= 2 && !fat_is_end(cluster) && cluster < g_total_clusters && n < g_total_clusters) {
+/* A cluster a chain can go through (not free, reserved, end or outside). */
+static int dir_cluster_ok(uint32_t c) {
+    return c >= 2 && c < g_total_clusters && !fat_is_end(c);
+}
+
+/* How many distinct clusters the chain from `first` has, and whether it then
+   loops (Brent's method, on the FAT in memory), so that a loop is known
+   before any cluster is read twice. */
+static uint32_t chain_span(uint32_t first, uint32_t *loops) {
+    *loops = 0;
+    if (!dir_cluster_ok(first)) return 0;
+    uint32_t power = 1, lam = 1, n = 1;
+    uint32_t mark = first, c = fat16_next_cluster(first);
+    while (dir_cluster_ok(c) && c != mark && n / 4 < g_total_clusters) {
+        if (lam == power) { mark = c; power *= 2; lam = 0; }
+        c = fat16_next_cluster(c);
+        lam++;
         n++;
-        cluster = fat_get(cluster);
     }
-    return n;
+    if (!dir_cluster_ok(c)) return n;
+    /* lam is the loop's length; mu, the clusters before it */
+    uint32_t p = first, q = first, mu = 0;
+    for (uint32_t i = 0; i < lam; i++) q = fat16_next_cluster(q);
+    while (p != q && mu < g_total_clusters) {
+        p = fat16_next_cluster(p);
+        q = fat16_next_cluster(q);
+        mu++;
+    }
+    *loops = 1;
+    return mu + lam;
 }
 
 /* Number of free clusters (kept current, no scan). */
@@ -519,37 +546,6 @@ static int dir_write(uint32_t lba) {
     return block_write_sector(lba, dir_buf);
 }
 
-static int dir_cluster_ok(uint32_t c) {
-    return c >= 2 && c < g_total_clusters && !fat_is_end(c);
-}
-
-/* How many distinct clusters the chain from `first` has, and whether it then
-   loops (Brent's method, on the FAT in memory), so that a loop is known
-   before any cluster is read twice. */
-static uint32_t dir_chain_span(uint32_t first, uint32_t *loops) {
-    *loops = 0;
-    if (!dir_cluster_ok(first)) return 0;
-    uint32_t power = 1, lam = 1, n = 1;
-    uint32_t mark = first, c = fat16_next_cluster(first);
-    while (dir_cluster_ok(c) && c != mark && n / 4 < g_total_clusters) {
-        if (lam == power) { mark = c; power *= 2; lam = 0; }
-        c = fat16_next_cluster(c);
-        lam++;
-        n++;
-    }
-    if (!dir_cluster_ok(c)) return n;
-    /* lam is the loop's length; mu, the clusters before it */
-    uint32_t p = first, q = first, mu = 0;
-    for (uint32_t i = 0; i < lam; i++) q = fat16_next_cluster(q);
-    while (p != q && mu < g_total_clusters) {
-        p = fat16_next_cluster(p);
-        q = fat16_next_cluster(q);
-        mu++;
-    }
-    *loops = 1;
-    return mu + lam;
-}
-
 static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
     it->dir_cluster    = dir_cluster;
     it->root_sector    = 0;
@@ -559,7 +555,7 @@ static void dir_iter_init(dir_iter_t *it, uint32_t dir_cluster) {
     it->cluster_sector = 0;
     it->sectors        = 0;
     it->loops          = 0;
-    it->left           = (dir_cluster == 0 && g_fat_type == 16) ? 0 : dir_chain_span(it->cluster, &it->loops);
+    it->left           = (dir_cluster == 0 && g_fat_type == 16) ? 0 : chain_span(it->cluster, &it->loops);
 }
 
 /* Loads the next 512-byte sector of dirents into buf. Returns 1 on
@@ -1071,6 +1067,10 @@ static int dir_insert(uint32_t dir_cluster, const fat16_dirent_t *ents, uint32_t
         if (s.it.sectors >= DIR_MAX_SECTORS)
             return -NOS_ENOSPC;   /* 65536 entries: as large as a directory gets */
 
+        /* A walk that stopped on a cluster that is none (a damaged entry)
+           looks like a full directory: there is nothing to link to. */
+        if (!dir_cluster_ok(s.it.cluster)) return -NOS_EIO;
+
         /* No free run long enough: allocate + zero a new cluster, link it at
            the end of the chain and look again (the run can start in the old
            last cluster's free tail). */
@@ -1424,10 +1424,16 @@ static int fat16_write_file_l(uint32_t parent_cluster, const char *name, const c
        - Not enough free, but enough once the old chain is freed: the old
          way (free first); the old content cannot be kept anyway.
        - Not enough either way: -ENOSPC with nothing changed. */
+    /* A chain that loops counts no more clusters than it has, and is not a
+       file to replace: nothing is touched. */
+    uint32_t old_loops;
+    uint32_t old_len = chain_span(old_first, &old_loops);
+    if (old_loops) return -NOS_EIO;
+
     uint32_t free_now = fat16_free_cluster_count();
     int replace_in_place = 0;
     if (needed > free_now) {
-        if (needed > free_now + fat16_chain_length(old_first)) return -NOS_ENOSPC;
+        if (needed > free_now + old_len) return -NOS_ENOSPC;
         replace_in_place = 1;
         /* The file is emptied on disk before its clusters are reused: a
            write cut short leaves an empty file, never a name that points at
@@ -1622,6 +1628,12 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
         return 0;
     }
 
+    /* A chain that loops would be written over itself: refused before any
+       cluster is allocated or written. */
+    uint32_t loops;
+    chain_span(first, &loops);
+    if (loops) return -NOS_EIO;
+
     uint32_t bpc      = g_sectors_per_cluster * 512;
     uint32_t written  = 0;
     int      fat_dirty = 0;
@@ -1715,6 +1727,7 @@ static int fat16_write_at_l(uint32_t parent_cluster, const char *name, uint32_t 
         fat16_dirent_t *entry = (fat16_dirent_t *)dir_buf + f.idx;
         de_set_first(entry, first);
         entry->size          = new_size;
+        g_size_gen++;
         if (dir_write(dlba) < 0) return -NOS_EIO;
     }
 
@@ -1808,7 +1821,7 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
     }
     while (cluster_idx < target_idx) {
         uint32_t next = fat16_next_cluster(cluster);
-        if (next < 2 || fat_is_end(next)) return (int)read;  /* premature end */
+        if (next < 2 || fat_is_end(next)) return -1;   /* the chain ends before the size */
         cluster = next;
         cluster_idx++;
         if (rp && cluster_idx % READ_POS_STRIDE == 0) {
@@ -1831,7 +1844,8 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
 
         while (sec_idx < g_sectors_per_cluster && read < len) {
             if (block_read_sector(lba + sec_idx, sector_buf) < 0) {
-                return (int)read;
+                /* what was read so far; the next call starts here and fails */
+                return read ? (int)read : -1;
             }
 
             uint32_t avail = 512 - sec_off;
@@ -1860,7 +1874,8 @@ static int fat16_read_at_l(uint32_t first_cluster, uint32_t pos,
 
     if (cluster >= 2 && cluster < g_total_clusters && !fat_is_end(cluster))
         read_pos_keep(first_cluster, cluster_idx, cluster);
-    return (int)read;
+    /* nothing read with pos below the size is a damaged chain, not the end */
+    return read ? (int)read : -1;
 }
 
 /* ── deletion (unlink / rmdir) ────────────────────────────────────── */

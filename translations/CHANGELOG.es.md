@@ -23,11 +23,30 @@ de este registro (siguiendo el patrón `Phase N → v0.N.0` que el proyecto usó
 hasta la Fase 10), no una cadena de versión que haya aparecido nunca en el
 repositorio en aquel momento.
 
-<!-- entry-sha256: bceb381c4aaafcc7 -->
-## [Sin publicar]
+<!-- entry-sha256: fd08bd75ca758e5e -->
+## [1.0.0-rc.8] - 2026-12-29 - Fase 35: revisión de la séptima versión candidata
+
+La octava versión candidata de la 1.0, a partir de una revisión de la rc.7. Ninguna de sus correcciones es de seguridad, así que no hay una nueva release 0.34. Las llamadas al sistema, las estructuras y los códigos de error de la rc.7 no cambian.
 
 ### Añadido
 - `CHANGELOG.md` en portugués, español, chino simplificado, hindi y francés, en `translations/`. Cada entrada se traduce por separado y lleva el hash de su texto en inglés, así que una release nueva solo necesita traducir su entrada nueva. `release_checklist` falla cuando una entrada no tiene una traducción al día.
+- Pruebas: `uefi_boot` abre el shell restringido de Safe Mode; `dir_loop` también comprueba un archivo en bucle, una cadena cortada y un directorio en un clúster no válido; `shell_files` comprueba `edit` con un archivo grande; el selftest comprueba dos streams sobre un archivo y una escritura cortada por un disco lleno.
+
+### Cambiado
+- `kernel/version.h` es `1.0.0-rc.8`.
+- `tools/prev/` contiene la instantánea de la v1.0.0-rc.7.
+
+### Corregido
+- El shell restringido de Safe Mode (opción 5) reiniciaba una máquina con consola gráfica, lo que incluye todo arranque UEFI: la paginación se activaba mientras la pantalla seguía escribiéndose en su dirección física. Con un framebuffer por encima de 4 GB, Safe Mode no mostraba nada; ahora activa la paginación antes de su menú.
+- Con un archivo abierto dos veces, una escritura que quedaba dentro de su último clúster no cambiaba el tamaño en el otro descriptor, y un append desde él escribía sobre los datos nuevos.
+- Un error de lectura del disco, o una cadena FAT más corta que el archivo, se leía como fin de archivo. Ahora `read` devuelve `EIO`, así que `cp` ya no da por hecha una copia cortada.
+- Una escritura en un archivo cuya cadena FAT forma un bucle escribía sobre el propio archivo. Ahora devuelve `EIO` y no cambia nada.
+- Crear un archivo en un directorio con el primer clúster no válido escribía en la FAT y perdía clústeres.
+- `edit` guardaba los primeros 4095 bytes de un archivo mayor, o lo que había leído antes de un error, sobre el archivo entero. Ahora lo avisa y no guarda.
+- `fwrite`, `fflush` y `fclose` informaban éxito cuando el disco se llenaba a mitad de una escritura.
+- Un teclado PS/2 quedaba mudo cuando el firmware dejaba desactivada su interrupción, la traducción al set 1 o el escaneo.
+- Un puerto serie que nunca quedaba listo colgaba el arranque en la primera línea.
+- Una tecla USB pulsada cuando su dispositivo fallaba o se desconectaba seguía repitiéndose.
 
 <!-- entry-sha256: bd8d0dc9a8c0175a -->
 ## [1.0.0-rc.7] - 2026-12-26 - Fase 35: revisión de la sexta versión candidata

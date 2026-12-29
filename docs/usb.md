@@ -134,6 +134,10 @@ that device inactive (logged on serial) and leaves the others running.
 - **Mouse:** buttons 0-2 become button events (left, right, middle), the
   signed 8-bit dx and dy become a move event.
 
+A transfer error (an unplugged device, a stalled endpoint) stops the device:
+`usb_hid_detach()` releases the keys and buttons it held, so none keeps
+repeating.
+
 A USB device's id in the input queue is 16 plus its slot id. The PS/2 keyboard
 is 1.
 
