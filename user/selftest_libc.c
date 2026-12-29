@@ -123,7 +123,31 @@ static const char *files(void) {
     fclose(f);
     CHECK(!fopen("libc3.tmp", "r"), "the replaced file's old name is still there");
     CHECK(remove("libc2.tmp") == 0 && remove("libc2.tmp") == -1, "remove");
+
+    /* two streams on one file: the second has to see what the first wrote
+       inside the file's last cluster before it appends */
+    f = fopen("libc4.tmp", "w");
+    CHECK(f && fwrite("AAAAA", 1, 5, f) == 5 && fflush(f) == 0, "write through the first stream");
+    FILE *g = fopen("libc4.tmp", "r+");
+    CHECK(g && fwrite("BBBBB", 1, 5, f) == 5 && fflush(f) == 0, "write past the second stream's size");
+    CHECK(fseek(g, 0, SEEK_END) == 0 && fwrite("CCCCC", 1, 5, g) == 5 && fclose(g) == 0, "append through the second");
+    fclose(f);
+    char all[16] = { 0 };
+    f = fopen("libc4.tmp", "r");
+    CHECK(f && fread(all, 1, 15, f) == 15 && memcmp(all, "AAAAABBBBBCCCCC", 15) == 0,
+          "one stream overwrote what the other wrote");
+    fclose(f);
+    remove("libc4.tmp");
     return 0;
+}
+
+/* For the disk-full test (selftest.c): 1 if stdio said all of n bytes were
+   written to name. */
+int selftest_short_fwrite(const char *name, const void *p, unsigned n) {
+    FILE *f = fopen(name, "wb");
+    if (!f) return 0;
+    size_t w = fwrite(p, 1, n, f);
+    return fclose(f) == 0 && w == n;
 }
 
 /* have_disk: a FAT volume is mounted. Without one the FILE part cannot run

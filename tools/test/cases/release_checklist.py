@@ -172,6 +172,22 @@ def run(ctx):
             elif read("translations", os.path.basename(rel)).split("\n", 1)[0] != stamp:
                 bad.append("%s is out of date: translate the change to %s, then update the stamp" % (rel, name))
 
+    # the CHANGELOG is translated entry by entry: each entry of a translation
+    # names the English text it was made from
+    entries = re.split(r"(?m)^(?=## )", read("CHANGELOG.md"))
+    for lang in ("pt-BR", "es", "zh-CN", "hi", "fr"):
+        rel = "translations/CHANGELOG.%s.md" % lang
+        if not os.path.exists(os.path.join(ROOT, rel)):
+            bad.append("%s is missing" % rel)
+            continue
+        have = set(re.findall(r"(?m)^<!-- entry-sha256: ([0-9a-f]{16}) -->$", read(*rel.split("/"))))
+        for entry in entries:
+            head, _, body = entry.partition("\n")
+            head = re.sub(r"[ \t]*\[release-[0-9.]+\]", "", head)
+            key = hashlib.sha256((head + "\n" + body).strip().encode("utf-8")).hexdigest()[:16]
+            if body.strip() and key not in have:
+                bad.append("%s: no translation of \"%s\" with entry-sha256 %s" % (rel, head, key))
+
     # everything committed is English, translations/ apart
     acc = re.compile("[àáâãçéêíóôõúÀÁÂÃÇÉÊÍÓÔÕÚ]")
     for pat in ("CLAUDE.md", "README.md", "ROADMAP.md", "PROGRESS.md", "SECURITY.md",
@@ -221,6 +237,6 @@ def run(ctx):
     elif out.strip() and not os.environ.get("BOOLEOS_TEST_DIRTY_OK"):
         bad.append("working tree has uncommitted changes")
 
-    ctx.note("version %s, %d check group(s), %d problem(s)" % (ver, 10, len(bad)))
+    ctx.note("version %s, %d check group(s), %d problem(s)" % (ver, 11, len(bad)))
     if bad:
         raise TestFailure("release checklist: %d problem(s):\n  - %s" % (len(bad), "\n  - ".join(bad)))

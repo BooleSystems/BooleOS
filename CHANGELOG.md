@@ -22,6 +22,32 @@ called out inline rather than silently "corrected", and `[0.11.0]`–
 Phase 10), not a version string that ever actually appeared in the repo
 at the time.
 
+## [Unreleased]
+
+## [1.0.0-rc.8] - 2026-12-29 - Phase 35: review of the seventh release candidate
+
+The eighth release candidate of 1.0, from a review of rc.7. None of its fixes is a security fix, so there is no new 0.34 release. The system calls, structures and error codes of rc.7 are unchanged.
+
+### Added
+- `CHANGELOG.md` in Portuguese, Spanish, Simplified Chinese, Hindi and French, in `translations/`. Each entry is translated on its own and carries the hash of its English text, so a new release only needs its new entry translated. `release_checklist` fails when an entry has no up-to-date translation.
+- Tests: `uefi_boot` opens Safe Mode's restricted shell; `dir_loop` also checks a looping file, a cut chain and a directory on an invalid cluster; `shell_files` checks `edit` on a large file; the selftest checks two streams on one file and a write cut short by a full disk.
+
+### Changed
+- `kernel/version.h` is `1.0.0-rc.8`.
+- `tools/prev/` holds the v1.0.0-rc.7 snapshot.
+
+### Fixed
+- Safe Mode's restricted shell (option 5) reset a machine with a graphical console, which includes every UEFI boot: paging came on while the screen was still written at its physical address. With a framebuffer above 4 GB, Safe Mode showed nothing; it now turns paging on before its menu.
+- With a file open twice, a write that stayed inside its last cluster did not change the other descriptor's size, and an append from it wrote over the new data.
+- A disk read error, or a FAT chain shorter than the file, read as the end of the file. `read` now returns `EIO`, so `cp` no longer reports a cut copy as done.
+- A write to a file whose FAT chain loops wrote over the file itself. It now returns `EIO` and changes nothing.
+- Creating a file in a directory with an invalid first cluster wrote into the FAT and lost clusters.
+- `edit` saved the first 4095 bytes of a larger file, or what it had read before an error, over the whole file. It now says so and does not save.
+- `fwrite`, `fflush` and `fclose` reported success when the disk filled up part way through a write.
+- A PS/2 keyboard stayed silent when the firmware left its interrupt, the translation to set 1 or scanning off.
+- A serial port that never became ready hung the boot on the first line.
+- A USB key held when its device failed or was unplugged kept repeating.
+
 ## [1.0.0-rc.7] - 2026-12-26 - Phase 35: review of the sixth release candidate
 
 The seventh release candidate of 1.0, from a review of rc.6. It includes the fix of 0.34.7, a security fix in the kernel: everyone on an earlier candidate should upgrade; its details follow in a later advisory. The system calls, structures and error codes of rc.6 are unchanged.
@@ -174,6 +200,16 @@ Includes the fixes of 0.34.1 (UEFI boot, entry below).
 - `exec_pipe` no longer keeps a copy of its input open when it fails halfway.
 - The kernel copies the bootloader's information block before paging starts. GRUB may leave it above 8 MB, where reading the command line later ended in a page fault at boot.
 - The `uefi_boot` test reads the GRUB menu of firmware with a wide console (Fedora's OVMF).
+
+## [0.34.7] - 2026-12-26 - Security fix [release-0.34]
+
+A sixth maintenance release on the 0.34 line: a security fix in the kernel, the same as in 1.0.0-rc.7, with no change to the system call ABI and no new feature. Programs built for 0.34 run unchanged. Everyone on 0.34.6 should upgrade; the details of the fix follow in a later advisory.
+
+### Changed
+- `kernel/version.h` is `0.34.7`.
+
+### Fixed
+- Security: a fix in the kernel, in how a process is made (details in a later advisory).
 
 ## [0.34.6] - 2026-12-26 - Security fixes [release-0.34]
 

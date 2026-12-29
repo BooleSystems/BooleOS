@@ -1,4 +1,4 @@
-<!-- translation-source-sha256: 3d95fc8aedb575ff -->
+<!-- translation-source-sha256: 82af32479cc5ada1 -->
 # BooleOS
 
 [English](../README.md) | [Português](README.pt-BR.md) | [Español](README.es.md) | **简体中文** | [हिन्दी](README.hi.md) | [Français](README.fr.md)
@@ -10,7 +10,7 @@
  | |_) || (_) || (_) || ||  __/| |_| | ___) |
  |____/  \___/  \___/ |_| \___| \___/ |____/ 
 
- BooleOS v1.0.0-rc.7 - Phase 35: ABI 1.0 release candidate
+ BooleOS v1.0.0-rc.8 - Phase 35: ABI 1.0 release candidate
 ```
 
 BooleOS 是一个从零编写的小型 PC 操作系统。它有自己的内核，底层没有 Linux 或 BSD。启动后先进入一个启动器，从那里可以打开 shell、文本编辑器和 DOOM。

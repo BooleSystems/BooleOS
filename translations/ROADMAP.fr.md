@@ -1,13 +1,13 @@
-<!-- translation-source-sha256: 2093d286c02a6638 -->
+<!-- translation-source-sha256: 013ede889bcec230 -->
 # Feuille de route
 
 Ce qui est prévu. Ce qui est déjà sorti est dans [CHANGELOG.md](../CHANGELOG.md), et le fonctionnement de chaque système est dans [docs/](../docs/README.md).
 
 ## v1.0.0
 
-`v1.0.0-rc.7` contient la candidate de l'ABI 1.0 ([docs/abi-review-1.0.md](../docs/abi-review-1.0.md)) et DOOM prêt à lancer.
+`v1.0.0-rc.8` contient la candidate de l'ABI 1.0 ([docs/abi-review-1.0.md](../docs/abi-review-1.0.md)) et DOOM prêt à lancer.
 
-- Le propriétaire teste la version candidate sur un vrai PC, DOOM compris. Si un problème est trouvé, la correction sort en `v1.0.0-rc.8` et ainsi de suite ; pendant les tests des candidates, l'ABI peut encore changer.
+- Le propriétaire teste la version candidate sur un vrai PC, DOOM compris. Si un problème est trouvé, la correction sort en `v1.0.0-rc.9` et ainsi de suite ; pendant les tests des candidates, l'ABI peut encore changer.
 - Le tag `v1.0.0` n'est posé qu'une fois que le propriétaire a testé la version et l'a dit. À partir de là, un changement suit la Phase 29 : un nouveau numéro, l'ancien appel conservé et marqué `obsolete`, et les programmes `compat` archivés (`tools/compat/1.0/`) forment la suite que chaque noyau 1.x doit réussir en CI.
 
 ## Non bloquant

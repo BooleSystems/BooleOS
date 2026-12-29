@@ -22,6 +22,21 @@
    0xFF from port 0x64 forever, so the loop must stop on its own. */
 #define KB_FLUSH_MAX 64
 
+/* The i8042 and the keyboard behind it, for keyboard_setup(). */
+#define KB_COMMAND_PORT    0x64
+#define KB_STATUS_IN_FULL  0x02   /* the controller has not taken the last write */
+#define CMD_READ_CONFIG    0x20
+#define CMD_WRITE_CONFIG   0x60
+#define CMD_DISABLE_KBD    0xAD
+#define CMD_ENABLE_KBD     0xAE
+#define CFG_KBD_IRQ        0x01   /* IRQ 1 for keyboard bytes */
+#define CFG_KBD_CLOCK_OFF  0x10   /* set = the keyboard port is disabled */
+#define CFG_TRANSLATE      0x40   /* the controller turns set 2 into set 1 */
+#define KBD_ENABLE_SCAN    0xF4
+#define KBD_ACK            0xFA
+/* Status reads before giving up: about 0.1 s on real hardware. */
+#define KB_WAIT_LOOPS      100000
+
 /* Set-1 make code -> key code, no prefix. */
 static const uint8_t g_plain[128] = {
     [0x01] = KEY_ESC, [0x02] = KEY_1, [0x03] = KEY_2, [0x04] = KEY_3, [0x05] = KEY_4,
@@ -98,6 +113,59 @@ static void keyboard_callback(uint32_t int_no) {
     input_key(INPUT_DEV_PS2_KBD, code, !(sc & 0x80));
 }
 
+static void drain(void) {
+    for (int i = 0; i < KB_FLUSH_MAX && (inb(KB_STATUS_PORT) & KB_STATUS_OUT_FULL); i++) {
+        (void)inb(KB_DATA_PORT);
+        g_dropped++;
+    }
+}
+
+static int write_port(uint16_t port, uint8_t v) {
+    for (int i = 0; i < KB_WAIT_LOOPS; i++) {
+        if (!(inb(KB_STATUS_PORT) & KB_STATUS_IN_FULL)) {
+            outb(port, v);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+/* The next byte that is not from the mouse, or -1. */
+static int read_byte(void) {
+    for (int i = 0; i < KB_WAIT_LOOPS; i++) {
+        uint8_t st = inb(KB_STATUS_PORT);
+        if (!(st & KB_STATUS_OUT_FULL)) continue;
+        uint8_t b = inb(KB_DATA_PORT);
+        if (!(st & KB_STATUS_AUX)) return b;
+    }
+    return -1;
+}
+
+/* Firmware (fast boot above all) can hand over a controller with IRQ 1 or the
+   translation to set 1 off, or a keyboard that is not scanning: nothing would
+   ever arrive. Every wait is bounded, and a machine with no controller (0xFF
+   on the status port) is left alone. */
+static void keyboard_setup(void) {
+    if (inb(KB_STATUS_PORT) == 0xFF) return;
+    /* the port off and the buffer empty, or a scancode is read as the
+       configuration and written back */
+    if (write_port(KB_COMMAND_PORT, CMD_DISABLE_KBD) < 0) return;
+    drain();
+    if (write_port(KB_COMMAND_PORT, CMD_READ_CONFIG) == 0) {
+        int cfg = read_byte();
+        if (cfg >= 0 && write_port(KB_COMMAND_PORT, CMD_WRITE_CONFIG) == 0)
+            (void)write_port(KB_DATA_PORT,
+                             (uint8_t)((cfg | CFG_KBD_IRQ | CFG_TRANSLATE) & ~CFG_KBD_CLOCK_OFF));
+    }
+    if (write_port(KB_COMMAND_PORT, CMD_ENABLE_KBD) < 0) return;
+    if (write_port(KB_DATA_PORT, KBD_ENABLE_SCAN) < 0) return;
+    /* a key pressed meanwhile may come before the answer */
+    for (int i = 0; i < 8; i++) {
+        int b = read_byte();
+        if (b < 0 || b == KBD_ACK) break;
+    }
+}
+
 void keyboard_init(void) {
     arch_irq_install(1, keyboard_callback);   /* IRQ 1: the PS/2 keyboard */
 
@@ -108,9 +176,7 @@ void keyboard_init(void) {
        this the keyboard stays silent until a reboot. Interrupts are still
        off here (kmain enables them after keyboard_init), so the bytes are
        dropped, not handled: they are leftovers from before the kernel. */
-    while (g_dropped < KB_FLUSH_MAX && (inb(KB_STATUS_PORT) & KB_STATUS_OUT_FULL)) {
-        (void)inb(KB_DATA_PORT);
-        g_dropped++;
-    }
+    drain();
+    keyboard_setup();
     g_e0 = 0;
 }

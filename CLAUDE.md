@@ -790,9 +790,9 @@ file.)
 ## Translations
 
 - `README.md` and `ROADMAP.md` have translations in `translations/` (pt-BR,
-  es, zh-CN, hi, fr). The website builds its translated pages from them.
-  `CHANGELOG.md` and `docs/` stay English only (Simplified Chinese docs may
-  come later). The English file is always the source.
+  es, zh-CN, hi, fr), and so has `CHANGELOG.md`. The website builds its
+  translated pages from them. `docs/` stays English only (Simplified Chinese
+  docs may come later). The English file is always the source.
 - **Translate before pushing** (owner's rule): before any push to `current`,
   `stable` or a `release-*` branch, every change to an English source file is
   translated into all the other languages. `nightly` has no such duty.
@@ -801,6 +801,15 @@ file.)
   (`sha256sum README.md | cut -c1-16`). Change the stamp only after
   translating the change. The website shows a translation only when the stamp
   matches, and `release_checklist` fails when it does not.
+- The CHANGELOG is stamped entry by entry, so a new release only needs its
+  new entry translated. Each translated entry (and the preamble) has the line
+  `<!-- entry-sha256: HASH -->` above it. HASH is the first 16 characters of
+  the SHA-256 of the English entry, from its `## ` line to the next one,
+  without any `[release-X]` mark and without leading or trailing blank space:
+  `release_checklist` prints the hash of every entry that has no translation.
+  A changed English entry gets a new hash, so translate it again. An entry
+  copied from a maintenance branch is translated on `nightly`; the website
+  matches it to the release tag from there.
 - A translation keeps the structure of the source (same headings in the same
   order), keeps code and commands as they are, and has links relative to
   `translations/`. The line of language links under the title of each README

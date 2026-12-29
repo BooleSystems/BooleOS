@@ -19,6 +19,14 @@ void input_button(uint32_t device_id, uint16_t button, int down);
 the same for every keyboard. `device_id` is 1 for the PS/2 keyboard, 2 for
 the PS/2 mouse (0.31) and 16 plus the xHCI slot id for a USB device.
 
+### PS/2 keyboard setup
+
+`keyboard_init()` does not rely on the firmware: with the keyboard port
+disabled and the buffer drained, it sets the IRQ 1 and translation (set 1)
+bits of the controller's config byte and clears the clock-off bit, enables the
+port and tells the keyboard to scan (0xF4). Every wait is bounded, and a
+machine with no controller (status port 0xFF) is left alone.
+
 ### PS/2 mouse (0.31)
 
 `kernel/drivers/ps2_mouse.c` drives the mouse on the i8042's second

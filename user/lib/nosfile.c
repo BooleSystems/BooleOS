@@ -54,9 +54,15 @@ static int seek_fd(FILE *f, long offset, int whence, long *pos) {
 
 static int write_all(FILE *f, const char *p, size_t n) {
     if ((f->flags & F_APPEND) && n && seek_fd(f, 0, SEEK_END, 0) != 0) return EOF;
-    int r = nos_write(f->fd, p, (unsigned)n);
-    /* a file write returns the count; the screen and a pipe may return 0 */
-    if (r < 0) return fail(f, -r);
+    /* A short count is a disk that filled up or failed part way: writing the
+       rest says which. */
+    while (n) {
+        int r = nos_write(f->fd, p, (unsigned)n);
+        if (r < 0) return fail(f, -r);
+        if (r == 0) return fail(f, ENOSPC);
+        p += r;
+        n -= (size_t)r;
+    }
     return 0;
 }
 

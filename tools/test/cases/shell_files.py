@@ -15,10 +15,13 @@ still answer an echo, with no crash banner.
 Last, `run` (0.35): `run spintest` waits, so no prompt comes until Ctrl+C
 ends it (spintest never reads the keyboard); `run spintest &` gives the
 prompt back at once with "running: spintest", and Ctrl+C at the prompt ends
-it as before."""
+it as before.
+`edit` on a file larger than its buffer says it will not save, and Ctrl+S
+leaves the file whole."""
 
 import os
 import re
+import subprocess
 import tempfile
 
 from qemu_driver import booted_vm, TestFailure
@@ -39,7 +42,24 @@ def run(ctx):
     with open(src, "w", newline="\n") as f:
         f.write("\n".join(LINES) + "\n")
 
-    with booted_vm(ctx, disk_files=[(src, "SRC.TXT")]) as vm:
+    big = os.path.join(tmp, "BIG.TXT")
+    with open(big, "w", newline="\n") as f:
+        f.write("a line of a file too big for the editor\n" * 150)   # 6000 bytes
+
+    with booted_vm(ctx, disk_files=[(src, "SRC.TXT"), (big, "BIG.TXT")]) as vm:
+        vm.type_line("edit big.txt")
+        vm.wait_screen(r"will not save", 15)
+        vm.press("ctrl", "s")
+        vm.wait_screen(r"will not save", 10)
+        vm.press("ctrl", "q")
+        vm.command("echo left the editor")
+        kept = subprocess.run(["mcopy", "-i", vm.disk_path, "::/BIG.TXT", "-"],
+                              check=True, stdout=subprocess.PIPE).stdout
+        with open(big, "rb") as f:
+            if kept != f.read():
+                raise TestFailure("edit changed a file it had not loaded whole "
+                                  "(%d bytes now)" % len(kept))
+
         out = vm.command("cp src.txt cpy.txt")
         if out.strip():
             raise TestFailure("cp printed:\n%s" % out)

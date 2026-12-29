@@ -15,6 +15,7 @@ void usb_hid_attach(const xhci_device_t *dev);
 void usb_hid_report(const xhci_device_t *dev, const uint8_t *data, uint32_t len);
 
 /* Called every timer tick: host-side key repeat for USB keyboards. */
+void usb_hid_detach(uint8_t slot);
 void usb_hid_tick(void);
 
 #endif

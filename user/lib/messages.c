@@ -86,6 +86,7 @@ static const char *const g_umsgs[] = {
     [UMSG_ED_NO_NAME] = "[no name]",
     [UMSG_ED_SAVED] = "saved",
     [UMSG_ED_SAVED_NO_DISK] = "saved (no disk)",
+    [UMSG_ED_PARTIAL] = "too big or unreadable: will not save",
 
     /* cat (cat.c) */
     [UMSG_CAT_CANNOT_OPEN] = "cat: cannot open ",

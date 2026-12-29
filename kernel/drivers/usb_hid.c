@@ -148,6 +148,19 @@ void usb_hid_report(const xhci_device_t *dev, const uint8_t *data, uint32_t len)
     else if (s->kind == USB_KIND_MOUSE) mouse_report(s, id, data, len);
 }
 
+/* The device stopped reporting (unplugged, or a transfer error): what it held
+   down is released, or a key would repeat for good. */
+void usb_hid_detach(uint8_t slot) {
+    static const uint8_t idle[8];   /* a report with nothing pressed */
+    hid_state_t *s = find(slot);
+    if (!s) return;
+    uint32_t id = INPUT_DEV_USB_BASE + slot;
+    if (s->kind == USB_KIND_KEYBOARD) keyboard_report(s, id, idle, sizeof idle);
+    else if (s->kind == USB_KIND_MOUSE) mouse_report(s, id, idle, 3);
+    s->repeat_code = 0;
+    s->used = 0;
+}
+
 void usb_hid_tick(void) {
     g_ticks++;
     for (int i = 0; i < XHCI_MAX_DEVICES; i++) {

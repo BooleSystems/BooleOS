@@ -17,6 +17,10 @@ copies the firmware console), and the case checks that:
 - QEMU's screen (a screendump, what a monitor would show) has text on it,
   not a black screen with a cursor.
 
+On the Safe Mode entry the restricted shell (option 5) is opened too: it turns
+paging on, after which the framebuffer is reached through a mapping. Writing
+to the physical address there reset the machine (up to 1.0.0-rc.7).
+
 A framebuffer above 4 GB (what UEFI firmware on newer laptops can hand out,
 mapped with PSE-36 pages, docs/graphics.md) cannot be made in QEMU: its VGA
 BAR is 32-bit. That path is checked only on real hardware."""
@@ -67,6 +71,16 @@ def _boot_entry(ctx, title_re, done_re, where):
         if lit < MIN_LIT:
             raise TestFailure("%s: the screen is black under UEFI (%d lit samples, want >= %d; %s)"
                               % (title, lit, MIN_LIT, shot))
+        if "Safe Mode" in title_re:
+            vm.type_text("5")
+            vm.wait_screen(r"safe>\s*$", 30)
+            vm.type_text("ls")
+            vm.press("ret")
+            vm.wait_screen(r"(?i)readme\.txt[\s\S]*safe>\s*$", 10)
+            after = _lit_samples(vm.screendump(shot)[2])
+            if after < MIN_LIT:
+                raise TestFailure("%s: the screen is black in the restricted shell "
+                                  "(%d lit samples; %s)" % (title, after, shot))
         return title, lit
 
 

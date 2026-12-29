@@ -107,6 +107,7 @@ typedef enum {
     UMSG_ED_NO_NAME,
     UMSG_ED_SAVED,
     UMSG_ED_SAVED_NO_DISK,
+    UMSG_ED_PARTIAL,
 
     /* cat (cat.c) */
     UMSG_CAT_CANNOT_OPEN,
